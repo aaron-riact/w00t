@@ -128,3 +128,23 @@ def infer_asm(initial_state, script, iterations=2):
 
     return states, transitions
 
+
+############## LETS GO ###############
+
+initial = AbstractState(
+    door_state=DoorState.CLOSED,
+    door_lock=LockState.LOCKED,
+    player_holding=Holding.NOTHING,
+    key_location=KeyLocation.TABLE,
+)
+
+states, transitions = infer_asm(initial, SCRIPT)
+
+print("States:")
+for s, i in states.items():
+    print(i, s)
+
+print("\nTransitions:")
+for t in transitions:
+    print(t)
+
