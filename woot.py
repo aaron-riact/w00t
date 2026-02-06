@@ -106,9 +106,12 @@ SCRIPT = [
 
 ############### ASM Compiler ############
 
+from collections import defaultdict
+
+action_pre_states = defaultdict(list)
+
 def infer_asm(initial_state, script, iterations=2):
     state = initial_state
-
     states = {}
     transitions = []
 
@@ -120,6 +123,8 @@ def infer_asm(initial_state, script, iterations=2):
     for _ in range(iterations):
         for name, action in script:
             s_id = intern(state)
+            action_pre_states[name].append(state)
+
             next_state = action(state)
             t_id = intern(next_state)
 
@@ -128,6 +133,22 @@ def infer_asm(initial_state, script, iterations=2):
 
     return states, transitions
 
+
+def derive_guards(pre_states):
+    guards = {}
+
+    for action, states in pre_states.items():
+        guard = {}
+        fields = states[0].__dataclass_fields__.keys()
+
+        for field in fields:
+            values = {getattr(s, field) for s in states}
+            if len(values) == 1:
+                guard[field] = values.pop()
+
+        guards[action] = guard
+
+    return guards
 
 ############## LETS GO ###############
 
@@ -148,6 +169,12 @@ print("\nTransitions:")
 for t in transitions:
     print(t)
 
+
+print("\nGuards:")
+guards = derive_guards(action_pre_states)
+
+for action, guard in guards.items():
+    print(action, guard)
 
 ########### determine state from scene ##########
 
