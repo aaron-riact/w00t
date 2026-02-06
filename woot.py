@@ -91,3 +91,15 @@ def place_key(state):
         key_location=KeyLocation.TABLE,
     )
 
+
+############ SCRIPT #################
+
+SCRIPT = [
+    ("pick_key", pick_key),
+    ("unlock_door", unlock_door),
+    ("open_door", open_door),
+    ("close_door", close_door),
+    ("lock_door", lock_door),
+    ("place_key", place_key),
+]
+
