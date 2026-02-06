@@ -156,6 +156,18 @@ def guard_holds(state, guard):
 
 from collections import deque
 
+
+action_success = defaultdict(list)
+action_failure = defaultdict(list)
+
+def try_action(action, state):
+    try:
+        next_state = action(state)
+        return True, next_state
+    except AssertionError:
+        return False, state
+
+
 def find_path_to_known(start_state, known_states, guards, max_depth=6):
     visited = set([start_state])
     queue = deque([(start_state, [])])
@@ -169,19 +181,14 @@ def find_path_to_known(start_state, known_states, guards, max_depth=6):
         if len(path) >= max_depth:
             continue
 
-        for action_name, guard in guards.items():
+        for action in [pick_key, unlock_door, open_door, close_door, lock_door, place_key]:
+            success, next_state = try_action(action, state)
             print("TRY")
-            if guard_holds(state, guard):
+            if success:
                 print("HOLDS")
-                try:
-                    next_state = ACTIONS[action_name](state)
-                except AssertionError:
-                    print("IN>VALID")
-                    continue  # action failed unexpectedly
-
                 if next_state not in visited:
                     visited.add(next_state)
-                    queue.append((next_state, path + [action_name]))
+                    queue.append((next_state, [*path, action]))
 
     return None  # no repair found
 
