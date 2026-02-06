@@ -150,6 +150,42 @@ def derive_guards(pre_states):
 
     return guards
 
+
+def guard_holds(state, guard):
+    return all(getattr(state, k) == v for k, v in guard.items())
+
+from collections import deque
+
+def find_path_to_known(start_state, known_states, guards, max_depth=6):
+    visited = set([start_state])
+    queue = deque([(start_state, [])])
+
+    while queue:
+        state, path = queue.popleft()
+
+        if state in known_states:
+            return path  # found repair path
+
+        if len(path) >= max_depth:
+            continue
+
+        for action_name, guard in guards.items():
+            print("TRY")
+            if guard_holds(state, guard):
+                print("HOLDS")
+                try:
+                    next_state = ACTIONS[action_name](state)
+                except AssertionError:
+                    print("IN>VALID")
+                    continue  # action failed unexpectedly
+
+                if next_state not in visited:
+                    visited.add(next_state)
+                    queue.append((next_state, path + [action_name]))
+
+    return None  # no repair found
+
+
 ############## LETS GO ###############
 
 initial = AbstractState(
@@ -178,11 +214,36 @@ for action, guard in guards.items():
 
 ########### determine state from scene ##########
 
-#def observe_scene(scene) -> AbstractState:
+def observe_scene(scene) -> AbstractState:
+    # lets return an unknown state
+    return AbstractState(
+        door_state=DoorState.CLOSED,
+        door_lock=LockState.UNLOCKED,
+        player_holding=Holding.NOTHING,
+        key_location=KeyLocation.TABLE,
+    )
 #    # project real 3D scene → abstract state
 #    ...
 #
+scene = None
 #current = observe_scene(scene)
+
+observed = observe_scene(scene)
+
+if observed not in states:
+    repair = find_path_to_known(
+        observed,
+        known_states=set(states.keys()),
+        guards=guards
+    )
+
+    if repair:
+        for action in repair:
+            #execute(action)
+            print("ACT", action)
+    else:
+        print("No findy")
+
 #state_id = states[current]
 #
 #next_action = next(
