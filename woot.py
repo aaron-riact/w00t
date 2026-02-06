@@ -148,3 +148,17 @@ print("\nTransitions:")
 for t in transitions:
     print(t)
 
+
+########### determine state from scene ##########
+
+#def observe_scene(scene) -> AbstractState:
+#    # project real 3D scene → abstract state
+#    ...
+#
+#current = observe_scene(scene)
+#state_id = states[current]
+#
+#next_action = next(
+#    action for (s, action, _) in transitions if s == state_id
+#)
+
