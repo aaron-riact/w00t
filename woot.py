@@ -103,3 +103,28 @@ SCRIPT = [
     ("place_key", place_key),
 ]
 
+
+############### ASM Compiler ############
+
+def infer_asm(initial_state, script, iterations=2):
+    state = initial_state
+
+    states = {}
+    transitions = []
+
+    def intern(s):
+        if s not in states:
+            states[s] = len(states)
+        return states[s]
+
+    for _ in range(iterations):
+        for name, action in script:
+            s_id = intern(state)
+            next_state = action(state)
+            t_id = intern(next_state)
+
+            transitions.append((s_id, name, t_id))
+            state = next_state
+
+    return states, transitions
+
