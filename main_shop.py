@@ -108,6 +108,14 @@ def main():
     print(f"\nUnique states discovered: {len(compiler.states)}")
     print(f"Transitions recorded: {len(compiler.transitions)}")
     
+    print("\nStates:")
+    for state, idx in compiler.states.items():
+        print(f"  {idx}: {state}")
+    
+    print("\nTransitions:")
+    for from_id, action, to_id in compiler.transitions:
+        print(f"  {from_id} --{action}--> {to_id}")
+
     # Execute and show progress
     print(f"\n" + "=" * 60)
     print("EXECUTION TRACE")
