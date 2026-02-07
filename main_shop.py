@@ -9,8 +9,44 @@ def create_shop_state(num_parts: int = 3) -> GenericState:
     return create_initial_state(
         robot={"holding_count": 0, "holding_type": None, "capacity": 1},
         source_table={"parts_unmachined": num_parts, "parts_machined": 0},
-        dest_table={"parts_unmachined": 0, "parts_machined": 0},
+        dest_table={"parts_unmachined": 0, "parts_machined": 0, "capacity": num_parts},
         machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
+    )
+
+
+def project_shop_state(state: GenericState) -> GenericState:
+    """Project a concrete shop state into a qualitative ASM state.
+
+    We only care about:
+    - whether unmachined parts are available at the source
+    - whether the destination has capacity to receive parts
+    - robot holding status and machine/door states
+    """
+    source_unmachined = state.get("source_table", "parts_unmachined", 0) > 0
+    dest_capacity = state.get("dest_table", "capacity", None)
+    dest_unmachined = state.get("dest_table", "parts_unmachined", 0)
+    dest_machined = state.get("dest_table", "parts_machined", 0)
+    dest_total = dest_unmachined + dest_machined
+    dest_has_capacity = True if dest_capacity is None else dest_total < dest_capacity
+
+    holding_count = state.get("robot", "holding_count", 0)
+    holding_type = state.get("robot", "holding_type", None)
+    capacity = state.get("robot", "capacity", 1)
+
+    return create_initial_state(
+        robot={
+            "holding_count": 1 if holding_count > 0 else 0,
+            "holding_type": holding_type,
+            "capacity": capacity,
+        },
+        source_table={"has_unmachined": source_unmachined},
+        dest_table={"has_capacity": dest_has_capacity},
+        machine={
+            "door": state.get("machine", "door", "closed"),
+            "machine_state": state.get("machine", "machine_state", "idle"),
+            "has_part": state.get("machine", "has_part", False),
+            "part_state": state.get("machine", "part_state", None),
+        },
     )
 
 
@@ -63,7 +99,7 @@ def main():
     print(f"  ... (repeated {num_parts} times)")
     
     # Compile the script
-    compiler = GenericASMCompiler()
+    compiler = GenericASMCompiler(state_projection=project_shop_state)
     compiler.compile(initial_state, full_script, max_iterations=1)
     
     print(f"\n" + "=" * 60)
@@ -106,8 +142,8 @@ def main():
     # This never happens in normal script flow (door opens only when holding part)
     unknown_state = create_initial_state(
         robot={"holding_count": 0, "holding_type": None, "capacity": 1},
-        source_table={"parts_unmachined": 2, "parts_machined": 0},  # matches state after 1st pick
-        dest_table={"parts_unmachined": 0, "parts_machined": 1},    # 1 part done
+        source_table={"parts_unmachined": 2, "parts_machined": 3},  # includes extra machined parts
+        dest_table={"parts_unmachined": 0, "parts_machined": 1, "capacity": num_parts},
         machine={"door": "open", "machine_state": "idle", "has_part": False, "part_state": None},
     )
     
@@ -115,7 +151,7 @@ def main():
     for entity, props in sorted(unknown_state.entities().items()):
         print(f"  {entity}: {props}")
     
-    is_known = unknown_state in compiler.states
+    is_known = project_shop_state(unknown_state) in compiler.states
     print(f"\nState is known: {is_known}")
     
     if not is_known:
@@ -126,10 +162,17 @@ def main():
         )
         
         print(f"\nFound {len(paths)} repair path(s):")
-        for i, path in enumerate(paths):
-            print(f"\n  Path {i+1} ({len(path.steps)} steps):")
-            for step in path.steps:
-                print(f"    - {step}")
+        if not paths and compiler.last_repair_diagnostics:
+            diag = compiler.last_repair_diagnostics
+            print(f"  Reason: {diag.reason}")
+            print(f"  Searched states: {diag.searched_states}")
+            print(f"  Applicable actions: {diag.applicable_actions}")
+            print(f"  Depth limit: {diag.max_depth}")
+        else:
+            for i, path in enumerate(paths):
+                print(f"\n  Path {i+1} ({len(path.steps)} steps):")
+                for step in path.steps:
+                    print(f"    - {step}")
 
 
 if __name__ == "__main__":
