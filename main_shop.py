@@ -7,7 +7,7 @@ from asm.generic_compiler import GenericASMCompiler, ScriptStep, create_script
 def create_shop_state(num_parts: int = 3) -> GenericState:
     """Create initial machine shop state with N unmachined parts."""
     return create_initial_state(
-        robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+        robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
         source_table={"parts_unmachined": num_parts, "parts_machined": 0},
         dest_table={"parts_unmachined": 0, "parts_machined": 0, "capacity": num_parts},
         machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
@@ -38,6 +38,7 @@ def project_shop_state(state: GenericState) -> GenericState:
             "holding_count": 1 if holding_count > 0 else 0,
             "holding_type": holding_type,
             "capacity": capacity,
+            "can_act": state.get("robot", "can_act", False),
         },
         source_table={"has_unmachined": source_unmachined},
         dest_table={"has_capacity": dest_has_capacity},
@@ -149,7 +150,7 @@ def main():
     # Create a truly unknown state: robot not holding anything, but door is open
     # This never happens in normal script flow (door opens only when holding part)
     unknown_state = create_initial_state(
-        robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+        robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
         source_table={"parts_unmachined": 2, "parts_machined": 3},  # includes extra machined parts
         dest_table={"parts_unmachined": 0, "parts_machined": 1, "capacity": num_parts},
         machine={"door": "open", "machine_state": "idle", "has_part": False, "part_state": None},

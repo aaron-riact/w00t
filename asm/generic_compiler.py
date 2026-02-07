@@ -229,7 +229,7 @@ class GenericASMCompiler:
         
         # Find entities by role
         actors = [name for name, props in entities.items() 
-                  if "holding_count" in props or "capacity" in props]
+              if props.get("can_act") is True]
         surfaces = [name for name, props in entities.items()
                     if "parts_unmachined" in props or "parts_machined" in props]
         machines = [name for name, props in entities.items()

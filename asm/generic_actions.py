@@ -21,6 +21,38 @@ def check(condition: bool, message: str = "Precondition failed"):
         raise ActionError(message)
 
 
+def require_actor(state: GenericState, actor: str):
+    """Ensure the actor is a valid acting entity (e.g., robot)."""
+    can_act = state.get(actor, "can_act", False)
+    check(can_act is True, f"{actor} is not a valid actor")
+    holding_count = state.get(actor, "holding_count", None)
+    capacity = state.get(actor, "capacity", None)
+    check(holding_count is not None, f"{actor} missing holding_count")
+    check(capacity is not None, f"{actor} missing capacity")
+
+
+def require_surface(state: GenericState, surface: str):
+    """Ensure the target is a surface that can hold parts."""
+    parts_unmachined = state.get(surface, "parts_unmachined", None)
+    parts_machined = state.get(surface, "parts_machined", None)
+    check(
+        parts_unmachined is not None or parts_machined is not None,
+        f"{surface} is not a parts surface",
+    )
+
+
+def require_machine(state: GenericState, machine: str):
+    """Ensure the target is a machine entity."""
+    machine_state = state.get(machine, "machine_state", None)
+    check(machine_state is not None, f"{machine} is not a machine")
+
+
+def require_door(state: GenericState, target: str):
+    """Ensure the target has a door."""
+    door_state = state.get(target, "door", None)
+    check(door_state is not None, f"{target} has no door")
+
+
 # ============== Robot/Actor Actions ==============
 
 def pick_part(state: GenericState, actor: str, source: str) -> GenericState:
@@ -35,6 +67,8 @@ def pick_part(state: GenericState, actor: str, source: str) -> GenericState:
     - Actor holding_type = "unmachined"
     - Source parts_unmachined -= 1
     """
+    require_actor(state, actor)
+    require_surface(state, source)
     holding_count = state.get(actor, "holding_count", 0)
     capacity = state.get(actor, "capacity", 1)
     parts_available = state.get(source, "parts_unmachined", 0)
@@ -60,6 +94,8 @@ def pick_machined_part(state: GenericState, actor: str, source: str) -> GenericS
     - Actor is holding nothing
     - Source has at least one machined part
     """
+    require_actor(state, actor)
+    require_surface(state, source)
     holding_count = state.get(actor, "holding_count", 0)
     capacity = state.get(actor, "capacity", 1)
     parts_available = state.get(source, "parts_machined", 0)
@@ -88,6 +124,8 @@ def place_part(state: GenericState, actor: str, target: str) -> GenericState:
     - Actor holding_count -= 1
     - Target gains the part (machined or unmachined based on holding_type)
     """
+    require_actor(state, actor)
+    require_surface(state, target)
     holding_count = state.get(actor, "holding_count", 0)
     holding_type = state.get(actor, "holding_type", None)
     
@@ -126,6 +164,8 @@ def open_door(state: GenericState, actor: str, target: str) -> GenericState:
     Effects:
     - Door is open
     """
+    require_actor(state, actor)
+    require_door(state, target)
     door_state = state.get(target, "door", "closed")
     machine_state = state.get(target, "machine_state", "idle")
     
@@ -141,6 +181,8 @@ def close_door(state: GenericState, actor: str, target: str) -> GenericState:
     Preconditions:
     - Door is open
     """
+    require_actor(state, actor)
+    require_door(state, target)
     door_state = state.get(target, "door", "closed")
     
     check(door_state == "open", f"{target} door is not open")
@@ -162,6 +204,8 @@ def load_machine(state: GenericState, actor: str, machine: str) -> GenericState:
     - Actor holding_count -= 1
     - Machine has_part = True, part_state = "unmachined"
     """
+    require_actor(state, actor)
+    require_machine(state, machine)
     holding_count = state.get(actor, "holding_count", 0)
     holding_type = state.get(actor, "holding_type", None)
     door_state = state.get(machine, "door", "closed")
@@ -200,6 +244,8 @@ def start_machine(state: GenericState, actor: str, machine: str) -> GenericState
     Effects:
     - Machine state = "running"
     """
+    require_actor(state, actor)
+    require_machine(state, machine)
     has_part = state.get(machine, "has_part", False)
     part_state = state.get(machine, "part_state", None)
     door_state = state.get(machine, "door", "closed")
@@ -227,6 +273,7 @@ def machine_finishes(state: GenericState, machine: str) -> GenericState:
     - Machine state = "done"
     - Part state = "machined"
     """
+    require_machine(state, machine)
     machine_state = state.get(machine, "machine_state", "idle")
     
     check(machine_state == "running", f"{machine} is not running")
@@ -252,6 +299,8 @@ def unload_machine(state: GenericState, actor: str, machine: str) -> GenericStat
     - Actor holding_count += 1, holding_type = "machined"
     - Machine has_part = False, machine_state = "idle"
     """
+    require_actor(state, actor)
+    require_machine(state, machine)
     holding_count = state.get(actor, "holding_count", 0)
     capacity = state.get(actor, "capacity", 1)
     door_state = state.get(machine, "door", "closed")

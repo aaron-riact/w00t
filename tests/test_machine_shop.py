@@ -68,7 +68,7 @@ class TestPartActions:
     @pytest.fixture
     def initial_state(self):
         return create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
             source_table={"parts_unmachined": 3, "parts_machined": 0},
             dest_table={"parts_unmachined": 0, "parts_machined": 0},
         )
@@ -127,7 +127,7 @@ class TestMachineActions:
     @pytest.fixture
     def machine_state(self):
         return create_initial_state(
-            robot={"holding_count": 1, "holding_type": "unmachined", "capacity": 1},
+            robot={"holding_count": 1, "holding_type": "unmachined", "capacity": 1, "can_act": True},
             machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
         )
     
@@ -214,7 +214,7 @@ class TestMachineShopScript:
     def shop_state(self):
         """Initial state: 2 parts on source table."""
         return create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
             source_table={"parts_unmachined": 2, "parts_machined": 0},
             dest_table={"parts_unmachined": 0, "parts_machined": 0},
             machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
@@ -296,7 +296,7 @@ class TestRepairPaths:
     def compiled_shop(self):
         """Compiled machine shop script."""
         state = create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
             source_table={"parts_unmachined": 2, "parts_machined": 0},
             dest_table={"parts_unmachined": 0, "parts_machined": 0},
             machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
@@ -322,7 +322,7 @@ class TestRepairPaths:
     def test_known_state_returns_empty_path(self, compiled_shop):
         """Known state needs no repair."""
         known = create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
             source_table={"parts_unmachined": 2, "parts_machined": 0},
             dest_table={"parts_unmachined": 0, "parts_machined": 0},
             machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
@@ -336,7 +336,7 @@ class TestRepairPaths:
         """Can find repair paths from unknown state."""
         # Unknown: door is open but nothing else changed
         unknown = create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
             source_table={"parts_unmachined": 2, "parts_machined": 0},
             dest_table={"parts_unmachined": 0, "parts_machined": 0},
             machine={"door": "open", "machine_state": "idle", "has_part": False, "part_state": None},
@@ -353,7 +353,7 @@ class TestRepairPaths:
         # From a state where robot is holding but hasn't opened door yet
         # This is close to a known state (just need to open door)
         unknown = create_initial_state(
-            robot={"holding_count": 1, "holding_type": "unmachined", "capacity": 1},
+            robot={"holding_count": 1, "holding_type": "unmachined", "capacity": 1, "can_act": True},
             source_table={"parts_unmachined": 1, "parts_machined": 0},  # matches after pick
             dest_table={"parts_unmachined": 0, "parts_machined": 0},
             machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},

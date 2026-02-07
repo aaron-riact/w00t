@@ -12,7 +12,7 @@ class TestPartsTransfer:
     def transfer_state(self):
         """Initial state: 3 parts on source, none on dest."""
         return create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 1},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 1, "can_act": True},
             source={"parts_unmachined": 3, "parts_machined": 0},
             dest={"parts_unmachined": 0, "parts_machined": 0},
         )
@@ -93,7 +93,7 @@ class TestRobotWithHigherCapacity:
     def multi_capacity_state(self):
         """Robot with capacity 2."""
         return create_initial_state(
-            robot={"holding_count": 0, "holding_type": None, "capacity": 2},
+            robot={"holding_count": 0, "holding_type": None, "capacity": 2, "can_act": True},
             source={"parts_unmachined": 4, "parts_machined": 0},
             dest={"parts_unmachined": 0, "parts_machined": 0},
         )
