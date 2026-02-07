@@ -33,21 +33,38 @@ class RepairPath:
         return f"RepairPath({len(self.steps)} steps -> {self.end_state})"
 
 
+@dataclass
+class RepairDiagnostics:
+    """Diagnostics for repair path search."""
+    reason: str
+    searched_states: int
+    max_depth: int
+    max_paths: int
+    applicable_actions: int
+
+
 class GenericASMCompiler:
     """Compiles scripts with parameterized actions into state machines."""
     
-    def __init__(self, actions: Dict[str, Callable] = None):
+    def __init__(self, actions: Dict[str, Callable] = None, state_projection: Callable[[GenericState], GenericState] = None):
         self.actions = actions or GENERIC_ACTIONS
+        self.state_projection = state_projection or (lambda s: s)
         self.states: Dict[GenericState, int] = {}
         self.transitions: List[Tuple[int, ScriptStep, int]] = []
         self.action_success: Dict[str, List[GenericState]] = defaultdict(list)
         self.action_failure: Dict[str, List[GenericState]] = defaultdict(list)
+        self.last_repair_diagnostics: Optional[RepairDiagnostics] = None
     
     def _intern(self, state: GenericState) -> int:
         """Intern a state, returning its unique ID."""
-        if state not in self.states:
-            self.states[state] = len(self.states)
-        return self.states[state]
+        key = self.state_projection(state)
+        if key not in self.states:
+            self.states[key] = len(self.states)
+        return self.states[key]
+
+    def _key(self, state: GenericState) -> GenericState:
+        """Project a state for comparison purposes."""
+        return self.state_projection(state)
     
     def execute_step(self, state: GenericState, step: ScriptStep) -> Tuple[bool, GenericState]:
         """Execute a single script step."""
@@ -123,8 +140,17 @@ class GenericASMCompiler:
         """
         if known_states is None:
             known_states = set(self.states.keys())
+        else:
+            known_states = {self._key(s) for s in known_states}
         
-        if start_state in known_states:
+        if self._key(start_state) in known_states:
+            self.last_repair_diagnostics = RepairDiagnostics(
+                reason="Start state is already known.",
+                searched_states=1,
+                max_depth=max_depth,
+                max_paths=max_paths,
+                applicable_actions=0,
+            )
             return [RepairPath(steps=[], end_state=start_state)]
         
         # If no actions specified, we need entity names from the state
@@ -132,8 +158,13 @@ class GenericASMCompiler:
             available_actions = self._generate_action_candidates(start_state)
         
         paths_found: List[RepairPath] = []
-        visited: Dict[GenericState, int] = {start_state: 0}  # state -> shortest distance
+        visited: Dict[GenericState, int] = {self._key(start_state): 0}  # state -> shortest distance
         queue: deque = deque([(start_state, [])])
+        applicable_actions = 0
+        for step in available_actions:
+            ok, _ = self.execute_step(start_state, step)
+            if ok:
+                applicable_actions += 1
         
         while queue and len(paths_found) < max_paths:
             state, path = queue.popleft()
@@ -149,7 +180,7 @@ class GenericASMCompiler:
                 
                 new_path = path + [step]
                 
-                if next_state in known_states:
+                if self._key(next_state) in known_states:
                     paths_found.append(RepairPath(
                         steps=new_path,
                         end_state=next_state
@@ -158,12 +189,33 @@ class GenericASMCompiler:
                     continue
                 
                 # Only visit if we haven't seen this state or found a shorter path
-                if next_state not in visited or visited[next_state] > len(new_path):
-                    visited[next_state] = len(new_path)
+                next_key = self._key(next_state)
+                if next_key not in visited or visited[next_key] > len(new_path):
+                    visited[next_key] = len(new_path)
                     queue.append((next_state, new_path))
         
         # Sort by path length
         paths_found.sort(key=lambda p: len(p.steps))
+        if not paths_found:
+            if applicable_actions == 0:
+                reason = "No applicable actions from the start state."
+            else:
+                reason = f"No path to known states within depth {max_depth}."
+            self.last_repair_diagnostics = RepairDiagnostics(
+                reason=reason,
+                searched_states=len(visited),
+                max_depth=max_depth,
+                max_paths=max_paths,
+                applicable_actions=applicable_actions,
+            )
+        else:
+            self.last_repair_diagnostics = RepairDiagnostics(
+                reason="Found repair paths.",
+                searched_states=len(visited),
+                max_depth=max_depth,
+                max_paths=max_paths,
+                applicable_actions=applicable_actions,
+            )
         return paths_found
     
     def _generate_action_candidates(self, state: GenericState) -> List[ScriptStep]:
