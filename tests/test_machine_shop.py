@@ -136,12 +136,13 @@ class TestMachineActions:
         result = open_door(machine_state, actor="robot", target="machine")
         assert result.get("machine", "door") == "open"
     
-    def test_open_door_fails_if_already_open(self, machine_state):
-        """Cannot open already open door."""
+    def test_open_door_when_already_open(self, machine_state):
+        """Opening already open door is allowed (idempotent)."""
         state = machine_state.set("machine", "door", "open")
         
-        with pytest.raises(ActionError):
-            open_door(state, actor="robot", target="machine")
+        # Should succeed (action is idempotent)
+        result = open_door(state, actor="robot", target="machine")
+        assert result.get("machine", "door") == "open"
     
     def test_open_door_fails_if_running(self, machine_state):
         """Cannot open door while machine is running."""
