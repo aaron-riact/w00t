@@ -8,7 +8,7 @@ from .action_schema import ActionSchema, define_action, InvariantChecker
 from .generic_actions import (
     pick_part, place_part, pick_machined_part,
     open_door, close_door,
-    load_machine, start_machine, unload_machine
+    load_machine, start_machine, machine_finishes, unload_machine
 )
 from .generic_state import GenericState
 
@@ -122,15 +122,28 @@ START_MACHINE = define_action(
     func=start_machine,
     reads={
         ("actor", "can_act"),
+        ("machine", "door"),
         ("machine", "machine_state"),
         ("machine", "has_part"),
         ("machine", "part_state"),
     },
     writes={
         ("machine", "machine_state"),
-        ("machine", "part_state"),
     },
     params=("actor", "machine")
+)
+
+MACHINE_FINISHES = define_action(
+    name="machine_finishes",
+    func=machine_finishes,
+    reads={
+        ("machine", "machine_state"),
+    },
+    writes={
+        ("machine", "machine_state"),
+        ("machine", "part_state"),
+    },
+    params=("machine",)
 )
 
 UNLOAD_MACHINE = define_action(
@@ -140,10 +153,10 @@ UNLOAD_MACHINE = define_action(
         ("actor", "holding_count"),
         ("actor", "capacity"),
         ("actor", "can_act"),
-        ("machine", "door"),  # Commented out in impl
-        ("machine", "machine_state"),  # Commented out in impl
-        ("machine", "has_part"),  # Commented out in impl
-        ("machine", "part_state"),  # Commented out in impl
+        ("machine", "door"),
+        ("machine", "machine_state"),
+        ("machine", "has_part"),
+        ("machine", "part_state"),
     },
     writes={
         ("actor", "holding_count"),
@@ -164,6 +177,7 @@ ALL_SCHEMAS = {
     "close_door": CLOSE_DOOR,
     "load_machine": LOAD_MACHINE,
     "start_machine": START_MACHINE,
+    "machine_finishes": MACHINE_FINISHES,
     "unload_machine": UNLOAD_MACHINE,
 }
 

@@ -308,10 +308,10 @@ def unload_machine(state: GenericState, actor: str, machine: str) -> GenericStat
     has_part = state.get(machine, "has_part", False)
     part_state = state.get(machine, "part_state", None)
     
-    #check(holding_count < capacity, f"{actor} is at capacity")
-    #check(door_state == "open", f"{machine} door must be open")
-    #check(machine_state in ("done", "idle"), f"{machine} must be done or idle")
-    #check(has_part, f"{machine} has no part")
+    check(holding_count < capacity, f"{actor} is at capacity")
+    check(door_state == "open", f"{machine} door must be open")
+    check(machine_state in ("done", "idle"), f"{machine} must be done or idle")
+    check(has_part, f"{machine} has no part")
     #check(part_state == "machined", f"{machine} part must be machined")
     
     return state.update({

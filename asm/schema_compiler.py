@@ -5,10 +5,12 @@ This compiler:
 2. Validates global invariants after action sequences
 3. Detects potential parallelism opportunities
 4. Prunes search space using factored state representation
+5. Uses heuristics from original script to guide search
 """
-from typing import List, Dict, Any, Set, Tuple, Optional, Callable
+from typing import List, Dict, Any, Set, Tuple, Optional, Callable, Union
 from dataclasses import dataclass, field
 from collections import deque
+import heapq
 
 from .generic_state import GenericState
 from .action_schema import ActionSchema, InvariantChecker, Predicate
@@ -46,28 +48,84 @@ class SchemaCompiler:
     
     def __init__(self, 
                  schemas: Dict[str, ActionSchema],
-                 invariants: Optional[InvariantChecker] = None):
+                 invariants: Optional[InvariantChecker] = None,
+                 action_sequence_hint: Optional[List[Tuple[str, Dict[str, str]]]] = None):
         """Initialize compiler with action schemas and global invariants.
         
         Args:
             schemas: Map of action_name -> ActionSchema
             invariants: Global invariant checker (optional)
+            action_sequence_hint: Original script sequence to use as search heuristic
         """
         self.schemas = schemas
         self.invariants = invariants or InvariantChecker()
+        self.action_sequence_hint = action_sequence_hint or []
+        self._build_action_order_map()
+    
+    def _build_action_order_map(self):
+        """Build a map of action names to their typical position in the sequence.
+        
+        This creates a heuristic: actions that appear earlier in the original
+        script are preferred during search.
+        """
+        self.action_order = {}
+        self.action_with_bindings = {}  # Store full (action, bindings) for better matching
+        for idx, (action_name, bindings) in enumerate(self.action_sequence_hint):
+            if action_name not in self.action_order:
+                # First occurrence gets priority
+                self.action_order[action_name] = idx
+            # Store the expected bindings at this position
+            self.action_with_bindings[idx] = (action_name, bindings)
+    
+    def _heuristic_score(self, action_seq: List[Tuple[str, Dict[str, str]]]) -> float:
+        """Compute heuristic score for an action sequence.
+        
+        Lower is better. Strongly prefers sequences that follow the original script order.
+        """
+        if not self.action_order:
+            return len(action_seq)  # Just use depth if no hint
+        
+        score = len(action_seq)  # Base cost (path length)
+        
+        # Check how closely we're following the hint
+        exact_match_bonus = 0
+        for idx, (action_name, bindings) in enumerate(action_seq):
+            if idx < len(self.action_sequence_hint):
+                expected_action, expected_bindings = self.action_sequence_hint[idx]
+                
+                if action_name == expected_action:
+                    # Action name matches!
+                    exact_match_bonus += 1
+                    
+                    # Check if bindings also match
+                    if bindings == expected_bindings:
+                        exact_match_bonus += 2  # Strong bonus for exact match
+                else:
+                    # Wrong action at this position - heavy penalty
+                    score += 10
+            else:
+                # Beyond hint length
+                score += 2
+        
+        # Apply bonus for matching
+        score -= exact_match_bonus
+        
+        return max(score, 0.1)  # Never go negative
     
     def find_repair_paths(self,
                          initial_state: GenericState,
                          goal_check: Callable[[GenericState], bool],
                          available_entities: Dict[str, Any],
                          max_depth: int = 10,
-                         max_paths: int = 5) -> RepairDiagnostics:
+                         max_paths: int = 5,
+                         beam_width: Optional[int] = None) -> RepairDiagnostics:
         """Find repair paths using schema-based search.
         
         This uses local state reasoning:
         - Only projects states onto action-relevant predicates
         - Prunes based on read/write sets
         - Validates global invariants
+        - Uses A* with heuristic from original script
         
         Args:
             initial_state: Starting state
@@ -76,20 +134,38 @@ class SchemaCompiler:
                                e.g., {"actor": ["robot"], "source": ["table1", "table2"]}
             max_depth: Maximum search depth
             max_paths: Maximum number of paths to return
+            beam_width: If set, only keep top N candidates (beam search)
         
         Returns:
             RepairDiagnostics with found paths and search stats
         """
         paths_found = []
-        visited = set()  # Still need some deduplication
-        queue = deque([(initial_state, [], 0)])  # (state, action_sequence, depth)
+        visited = {}  # state hash -> best cost seen
+        
+        # Use A* search with heuristic if we have an action sequence hint
+        # Priority queue: (priority, counter, state, action_sequence, depth)
+        counter = 0  # For tie-breaking
+        initial_priority = self._heuristic_score([])
+        heap = [(initial_priority, counter, initial_state, [], 0)]
         searched_states = 0
         max_depth_reached = 0
         
-        while queue and len(paths_found) < max_paths:
-            state, action_seq, depth = queue.popleft()
+        while heap and len(paths_found) < max_paths:
+            # Beam search: only keep top beam_width candidates
+            if beam_width and len(heap) > beam_width:
+                heap = heapq.nsmallest(beam_width, heap)
+                heapq.heapify(heap)
+            
+            priority, _, state, action_seq, depth = heapq.heappop(heap)
+            counter += 1
             searched_states += 1
             max_depth_reached = max(max_depth_reached, depth)
+            
+            # State deduplication: skip if we've seen this state with equal or better cost
+            state_hash = hash(state)
+            if state_hash in visited and visited[state_hash] <= priority:
+                continue
+            visited[state_hash] = priority
             
             # Check goal
             if goal_check(state):
@@ -121,9 +197,11 @@ class SchemaCompiler:
                         if not self.invariants.validate(new_state):
                             continue
                         
-                        # Add to queue
+                        # Add to priority queue with heuristic score
                         new_seq = action_seq + [(action_name, bindings)]
-                        queue.append((new_state, new_seq, depth + 1))
+                        new_priority = self._heuristic_score(new_seq)
+                        heapq.heappush(heap, (new_priority, counter, new_state, new_seq, depth + 1))
+                        counter += 1
                         
                     except Exception:
                         # Action preconditions not met
@@ -215,9 +293,14 @@ class SchemaCompiler:
         return [[i, j] for i, j in independent_pairs]
 
 
-def create_shop_compiler() -> SchemaCompiler:
-    """Create a compiler for the machine shop domain."""
+def create_shop_compiler(action_sequence_hint: Optional[List[Tuple[str, Dict[str, str]]]] = None) -> SchemaCompiler:
+    """Create a compiler for the machine shop domain.
+    
+    Args:
+        action_sequence_hint: Optional original script sequence to guide search
+    """
     return SchemaCompiler(
         schemas=ALL_SCHEMAS,
-        invariants=create_shop_invariants()
+        invariants=create_shop_invariants(),
+        action_sequence_hint=action_sequence_hint
     )

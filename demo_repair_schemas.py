@@ -87,7 +87,21 @@ def demo_repair_with_machine():
     print("REPAIR WITH MACHINE OPERATIONS")
     print("=" * 70)
     
-    compiler = create_shop_compiler()
+    # Define the typical action sequence (from the original script)
+    # This guides the search toward productive action orders
+    typical_sequence = [
+        ("pick_part", {"actor": "robot", "source": "source_table"}),
+        ("open_door", {"actor": "robot", "target": "machine"}),
+        ("load_machine", {"actor": "robot", "machine": "machine"}),
+        ("close_door", {"actor": "robot", "target": "machine"}),
+        ("start_machine", {"actor": "robot", "machine": "machine"}),
+        ("machine_finishes", {"machine": "machine"}),
+        ("open_door", {"actor": "robot", "target": "machine"}),
+        ("unload_machine", {"actor": "robot", "machine": "machine"}),
+        ("place_part", {"actor": "robot", "target": "dest_table"}),
+    ]
+    
+    compiler = create_shop_compiler(action_sequence_hint=typical_sequence)
     
     # Initial state: parts on source, need machined parts on dest
     initial = GenericState.from_dict({
@@ -104,7 +118,7 @@ def demo_repair_with_machine():
     entities = {
         "actor": ["robot"],
         "source": ["source_table", "dest_table"],
-        "target": ["dest_table", "source_table"],
+        "target": ["dest_table", "source_table", "machine"],  # machine is also a valid door target!
         "machine": ["machine"],
     }
     
@@ -117,13 +131,15 @@ def demo_repair_with_machine():
     print("\nGoal: dest_table has at least 1 machined part")
     print("(This requires picking, loading, machining, unloading, placing)")
     
-    print("\nSearching for repair paths (max depth 15)...")
+    print(f"\nUsing {len(typical_sequence)} actions as search heuristic")
+    print("Searching for repair paths (max depth 20)...")
     diagnostics = compiler.find_repair_paths(
         initial_state=initial,
         goal_check=goal,
         available_entities=entities,
-        max_depth=15,
-        max_paths=1  # Just find one path
+        max_depth=20,
+        max_paths=1,  # Just find one path
+        beam_width=None  # No beam search - use pure A*
     )
     
     print(f"\n--- Repair Results ---")
