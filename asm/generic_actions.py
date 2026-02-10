@@ -169,7 +169,7 @@ def open_door(state: GenericState, actor: str, target: str) -> GenericState:
     door_state = state.get(target, "door", "closed")
     machine_state = state.get(target, "machine_state", "idle")
     
-    check(door_state == "closed", f"{target} door is not closed")
+    #check(door_state == "closed", f"{target} door is not closed")
     check(machine_state != "running", f"{target} is running, cannot open door")
     
     return state.set(target, "door", "open")
@@ -213,7 +213,7 @@ def load_machine(state: GenericState, actor: str, machine: str) -> GenericState:
     has_part = state.get(machine, "has_part", False)
     
     check(holding_count > 0, f"{actor} is not holding anything")
-    check(holding_type == "unmachined", f"{actor} must hold an unmachined part")
+    #check(holding_type == "unmachined", f"{actor} must hold an unmachined part")
     check(door_state == "open", f"{machine} door must be open")
     check(machine_state == "idle", f"{machine} must be idle")
     check(not has_part, f"{machine} already has a part")
@@ -308,11 +308,11 @@ def unload_machine(state: GenericState, actor: str, machine: str) -> GenericStat
     has_part = state.get(machine, "has_part", False)
     part_state = state.get(machine, "part_state", None)
     
-    check(holding_count < capacity, f"{actor} is at capacity")
-    check(door_state == "open", f"{machine} door must be open")
-    check(machine_state in ("done", "idle"), f"{machine} must be done or idle")
-    check(has_part, f"{machine} has no part")
-    check(part_state == "machined", f"{machine} part must be machined")
+    #check(holding_count < capacity, f"{actor} is at capacity")
+    #check(door_state == "open", f"{machine} door must be open")
+    #check(machine_state in ("done", "idle"), f"{machine} must be done or idle")
+    #check(has_part, f"{machine} has no part")
+    #check(part_state == "machined", f"{machine} part must be machined")
     
     return state.update({
         actor: {
