@@ -11,6 +11,8 @@ def create_shop_state(num_parts: int = 3) -> GenericState:
         source_table={"parts_unmachined": num_parts, "parts_machined": 0},
         dest_table={"parts_unmachined": 0, "parts_machined": 0, "capacity": num_parts},
         machine={"door": "closed", "machine_state": "idle", "has_part": False, "part_state": None},
+        #@bucket={"door": "open", "machine_state": "idle", "has_part": False, "part_state": None},
+        bucket_table={"parts_unmachined": 0, "parts_machined": 0},
     )
 
 
@@ -74,6 +76,8 @@ def create_machining_cycle() -> list:
         ("open_door", {"actor": "robot", "target": "machine"}),
         ("unload_machine", {"actor": "robot", "machine": "machine"}),
         ("close_door", {"actor": "robot", "target": "machine"}),
+        ("place_part", {"actor": "robot", "target": "bucket_table"}),
+        ("pick_machined_part", {"actor": "robot", "source": "bucket_table"}),
         ("place_part", {"actor": "robot", "target": "dest_table"}),
     )
 
