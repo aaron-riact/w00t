@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>petri — exploratory net runner</title>
+  <title>petri — coloured-net runner</title>
   <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
@@ -11,16 +11,16 @@
     <div class="brand">
       <span class="dot"></span>
       <h1>petri</h1>
-      <span class="tag" id="scenarioName">…</span>
+      <select id="scenarioPicker" class="picker" title="Scenario"></select>
     </div>
     <div class="controls">
-      <button id="btnStep"      class="btn">Step ▸</button>
-      <button id="btnAuto"      class="btn primary">Auto ▶</button>
-      <button id="btnReset"     class="btn ghost">Reset</button>
+      <button id="btnStep"  class="btn"        title="Advance one tick">Step ▸</button>
+      <button id="btnAuto"  class="btn primary" title="Run continuously">Auto ▶</button>
+      <button id="btnReset" class="btn ghost"   title="Reload scenario">Reset</button>
       <label class="speed">
         Speed
-        <input id="tickMs" type="range" min="40" max="800" value="250" step="20" />
-        <span id="tickMsLabel">250ms</span>
+        <input id="tickMs" type="range" min="80" max="1500" value="400" step="20" />
+        <span id="tickMsLabel">400ms</span>
       </label>
       <label class="sched">
         Scheduler
@@ -30,10 +30,19 @@
           <option value="random">random</option>
         </select>
       </label>
+      <label class="toggle" title="Show return arrows (resource frees)">
+        <input id="toggleReturns" type="checkbox" />
+        <span>returns</span>
+      </label>
+      <label class="toggle" title="Drag places &amp; transitions to reposition">
+        <input id="toggleEdit" type="checkbox" />
+        <span>edit</span>
+      </label>
     </div>
     <div class="meta">
       tick <strong id="tick">0</strong>
       · events <strong id="evCount">0</strong>
+      · <span id="connStatus" class="conn">…</span>
     </div>
   </header>
 
@@ -45,6 +54,10 @@
                   markerWidth="8" markerHeight="8" orient="auto-start-reverse">
             <path d="M0,0 L10,5 L0,10 Z" fill="currentColor" />
           </marker>
+          <marker id="arrow-return" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 Z" fill="currentColor" />
+          </marker>
         </defs>
         <g id="arcs"></g>
         <g id="places"></g>
@@ -53,16 +66,24 @@
     </section>
 
     <aside class="side">
-      <h3>Enabled</h3>
-      <ul id="enabledList" class="enabled"></ul>
-      <h3>Running</h3>
-      <ul id="runningList" class="running"></ul>
+      <section class="panel resources">
+        <h3>Resources</h3>
+        <ul id="resourceList"></ul>
+      </section>
+      <section class="panel details">
+        <h3 id="detailsTitle">Details</h3>
+        <div id="detailsBody" class="muted">Click a place, transition or resource.</div>
+      </section>
+      <section class="panel events">
+        <h3>Events <span class="muted small" id="eventCount"></span></h3>
+        <ol id="eventList"></ol>
+      </section>
     </aside>
   </main>
 
   <footer class="scrubber">
     <button id="btnLive" class="btn ghost small">Live</button>
-    <input id="scrub" type="range" min="-1" max="-1" value="-1" />
+    <input id="scrub" type="range" min="0" max="0" value="0" />
     <span id="scrubLabel">live</span>
   </footer>
 

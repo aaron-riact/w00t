@@ -5,16 +5,18 @@ import argparse
 
 import uvicorn
 
-from .scenarios import SCENARIOS
+from .scenarios import list_scenarios
 from .server import create_app
 
 
 def main() -> None:
+    scenarios = list_scenarios()
     parser = argparse.ArgumentParser(prog="petri")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument(
-        "--scenario", default="machine_tending", choices=list(SCENARIOS),
+        "--scenario", default=next(iter(scenarios)),
+        choices=list(scenarios),
         help="initial scenario to load",
     )
     parser.add_argument("--reload", action="store_true", help="dev autoreload")

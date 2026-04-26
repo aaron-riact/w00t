@@ -1,32 +1,60 @@
-// petri — frontend SPA. Polls /api/state on a tight cadence and renders SVG.
+// petri — SSE-driven SPA. State arrives push-style on /api/stream; we
+// render whatever marking is current and also let the user scrub history
+// via the events panel or the bottom slider.
+//
+// Conceptual flow:
+//   liveState    ← latest snapshot from SSE
+//   scrubSeq     ← null = live, otherwise an index into the history log
+//   viewState    ← what we actually render (live or a frozen history frame)
+//   editMode     ← drag places/transitions; on exit we POST /api/layout
+//
+// Single-flight click-to-fire: a fire request is rejected immediately if
+// another is in flight, so impatient clicks never queue up.
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
 
-const PLACE_R       = 28;          // place radius
-const TR_W          = 96;          // transition box width
-const TR_H          = 44;          // transition box height
-const POLL_LIVE_MS  = 250;
-const POLL_AUTO_MS  = 120;
+const PLACE_R = 28;
+const TR_W    = 96;
+const TR_H    = 44;
 
-let liveState = null;        // last state snapshot from /api/state
-let viewState = null;        // what we're rendering (live or scrubbed history frame)
-let scrubSeq  = null;        // null = live; otherwise -1..events-1
-let pollTimer = null;
+// --------------------------------------------------------------------------- //
+// State                                                                       //
+// --------------------------------------------------------------------------- //
+
+const state = {
+  live: null,        // last snapshot from SSE
+  scrubSeq: null,    // null | int  (event index)
+  selection: null,   // {kind:"place"|"transition"|"resource", id} | null
+  showReturns: false,
+  editMode: false,
+  pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
+  fireInFlight: false,
+  scenarios: {},
+};
 
 // --------------------------------------------------------------------------- //
 // Networking                                                                  //
 // --------------------------------------------------------------------------- //
 
+const _post = (url, body) => fetch(url, {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body || {}),
+});
+
 const api = {
-  state:    ()                => fetch("/api/state").then(r => r.json()),
-  fire:     (id, tokenIds)    => fetch("/api/fire", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ transition_id: id, token_ids: tokenIds }) }).then(r => r.json()),
-  step:     ()                => fetch("/api/step", { method: "POST" }).then(r => r.json()),
-  reset:    ()                => fetch("/api/reset", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).then(r => r.json()),
-  auto:     (enabled, ms)     => fetch("/api/auto", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ enabled, tick_ms: ms }) }).then(r => r.json()),
-  sched:    (name)            => fetch("/api/scheduler", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name }) }).then(r => r.json()),
-  history:  (seq)             => fetch(`/api/history/${seq}`).then(r => r.json()),
-  scenarios:()                => fetch("/api/scenarios").then(r => r.json()),
+  fire:     (id, tokenIds)     => _post("/api/fire", { transition_id: id, token_ids: tokenIds }),
+  step:     ()                 => _post("/api/step"),
+  reset:    (scenario)         => _post("/api/reset", scenario ? { scenario } : {}),
+  auto:     (enabled, tick_ms) => _post("/api/auto", { enabled, tick_ms }),
+  sched:    (name)             => _post("/api/scheduler", { name }),
+  manual:   (resource_id, m)   => _post("/api/manual-resource", { resource_id, manual: m }),
+  layout:   (layouts)          => _post("/api/layout", { layouts }),
+  complete: (instance_id)      => _post(`/api/complete-phase/${encodeURIComponent(instance_id)}`),
+  history:  (seq)              => fetch(`/api/history/${seq}`).then(r => r.json()),
+  events:   ()                 => fetch("/api/events").then(r => r.json()),
+  scenarios:()                 => fetch("/api/scenarios").then(r => r.json()),
 };
 
 // --------------------------------------------------------------------------- //
@@ -47,193 +75,536 @@ function el(tag, attrs = {}, kids = []) {
 function clear(g) { while (g.firstChild) g.removeChild(g.firstChild); }
 
 // --------------------------------------------------------------------------- //
-// Render                                                                      //
+// Rendering                                                                   //
 // --------------------------------------------------------------------------- //
 
-function render(state, mode /* "live" | "history" */) {
-  const net = state.net || liveState?.net;
-  if (!net) return;
+function viewState() {
+  // What we actually render: either the live snapshot or a history frame
+  // overlaid onto the last known net structure. History frames carry only
+  // marking + instances + tick — we splice in the structural net for layout.
+  if (state.scrubSeq === null) return state.live;
+  const live = state.live;
+  if (!live || !state._historyFrame) return live;
+  const f = state._historyFrame;
+  return {
+    ...live,
+    tick: f.tick,
+    instances: f.instances || [],
+    enabled: [],
+    _historyMarking: f.marking,
+    _scrubbed: true,
+  };
+}
 
-  // marking can come from history frame OR from snapshot's net.places[].tokens
-  const marking = mode === "history"
-    ? state.marking
-    : Object.fromEntries(net.places.map(p => [p.id, p.tokens]));
+function render() {
+  const s = viewState();
+  if (!s || !s.net) return;
+  renderArcs(s);
+  renderPlaces(s);
+  renderTransitions(s);
+  renderSidebar(s);
+  renderMeta(s);
+}
 
-  const instances = state.instances || [];
-  const enabledIds = new Set((state.enabled || []).map(e => e.transition_id));
-  const runningByTr = new Map();
-  const failedByTr  = new Set();
-  for (const i of instances) {
-    if (i.state === "running") runningByTr.set(i.transition_id, i);
-    if (i.state === "failed")  failedByTr.add(i.transition_id);
-  }
+function markingFor(s, placeId) {
+  if (s._historyMarking) return s._historyMarking[placeId] || [];
+  const p = s.net.places.find(p => p.id === placeId);
+  return p ? p.tokens : [];
+}
 
-  // ---- arcs ---- //
+function renderArcs(s) {
   const arcsG = $("arcs"); clear(arcsG);
-  for (const a of net.arcs) {
-    const src = nodeAt(net, a.src);
-    const dst = nodeAt(net, a.dst);
+  arcsG.classList.toggle("hide-returns", !state.showReturns);
+
+  const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
+  const runningTr  = new Set((s.instances || [])
+    .filter(i => i.state === "running").map(i => i.transition_id));
+
+  for (const a of s.net.arcs) {
+    const src = nodeOf(s.net, a.src);
+    const dst = nodeOf(s.net, a.dst);
     if (!src || !dst) continue;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
-    const live = runningByTr.has(a.dst) || runningByTr.has(a.src) ||
-                 enabledIds.has(a.dst);
+    const live = runningTr.has(a.dst) || runningTr.has(a.src) || enabledIds.has(a.dst);
+    const cls = ["arc"];
+    if (live) cls.push("live");
+    if (a.is_return) cls.push("return");
     arcsG.appendChild(el("line", {
-      x1, y1, x2, y2,
-      class: "arc" + (live ? " live" : ""),
-      "marker-end": "url(#arrow)",
+      x1, y1, x2, y2, class: cls.join(" "),
+      "marker-end": a.is_return ? "url(#arrow-return)" : "url(#arrow)",
     }));
   }
+}
 
-  // ---- places ---- //
+function renderPlaces(s) {
   const placesG = $("places"); clear(placesG);
-  for (const p of net.places) {
+  for (const p of s.net.places) {
     const x = p.layout.x, y = p.layout.y;
-    const toks = marking[p.id] || [];
-    const g = el("g", { transform: `translate(${x},${y})` });
+    const toks = markingFor(s, p.id);
+    const g = el("g", {
+      transform: `translate(${x},${y})`,
+      "data-id": p.id, "data-kind": "place",
+    });
+    g.classList.add("node");
+    const selected = state.selection?.kind === "place" && state.selection.id === p.id;
     g.appendChild(el("circle", {
-      class: "place" + (toks.length ? " has-tokens" : ""),
+      class: "place" + (toks.length ? " has-tokens" : "") + (selected ? " selected" : ""),
       r: PLACE_R, cx: 0, cy: 0,
     }));
     g.appendChild(el("text", {
       class: "place-label", x: 0, y: PLACE_R + 14, text: p.label,
     }));
-    // Render up to 3 tokens, then a count badge.
-    const shown = toks.slice(0, 3);
-    shown.forEach((tok, i) => {
-      const angle = (i / Math.max(shown.length, 1)) * Math.PI * 2 - Math.PI / 2;
-      const tx = shown.length === 1 ? 0 : Math.cos(angle) * 9;
-      const ty = shown.length === 1 ? 0 : Math.sin(angle) * 9;
-      const cls = "token" + (tok.resource_type ? ` resource ${tok.resource_type}` : "");
-      g.appendChild(el("circle", { class: cls, cx: tx, cy: ty, r: 7 }));
-      const label = (tok.resource_id || tok.data?.label || "").slice(0, 3);
-      if (label) g.appendChild(el("text", { class: "token-label", x: tx, y: ty + 3, text: label }));
+    drawTokensInside(g, toks, /*radius*/ PLACE_R - 8);
+
+    g.addEventListener("click", (ev) => {
+      if (state.editMode) return;
+      ev.stopPropagation();
+      selectNode("place", p.id);
     });
-    if (toks.length > 3) {
-      g.appendChild(el("text", {
-        class: "token-count", x: 0, y: 4, text: `${toks.length}`,
-      }));
-    }
     placesG.appendChild(g);
-  }
-
-  // ---- transitions ---- //
-  const trG = $("transitions"); clear(trG);
-  for (const t of net.transitions) {
-    const x = t.layout.x, y = t.layout.y;
-    const enabled = enabledIds.has(t.id);
-    const running = runningByTr.get(t.id);
-    const failed  = failedByTr.has(t.id);
-    const cls = ["transition"];
-    if (enabled && !running) cls.push("enabled");
-    if (running) cls.push("running");
-    if (failed)  cls.push("failed");
-    const g = el("g", { transform: `translate(${x},${y})` });
-    const rect = el("rect", {
-      class: cls.join(" "),
-      x: -TR_W / 2, y: -TR_H / 2, rx: 8, ry: 8,
-      width: TR_W, height: TR_H,
-    });
-    if (enabled && !running && mode === "live") {
-      rect.style.cursor = "pointer";
-      rect.addEventListener("click", () => fireTransition(t.id));
-    }
-    g.appendChild(rect);
-    g.appendChild(el("text", {
-      class: "transition-label", x: 0, y: -2, text: t.label,
-    }));
-    if (running) {
-      g.appendChild(el("text", {
-        class: "transition-phase", x: 0, y: 12,
-        text: `▸ ${running.phase_name} (${running.phase_remaining})`,
-      }));
-    } else {
-      g.appendChild(el("text", {
-        class: "transition-phase", x: 0, y: 12,
-        text: t.phases.map(p => p.name).join(" → "),
-      }));
-    }
-    trG.appendChild(g);
-  }
-
-  // ---- side panels ---- //
-  const enabledList = $("enabledList"); enabledList.innerHTML = "";
-  if (mode === "live") {
-    for (const e of state.enabled || []) {
-      const li = document.createElement("li");
-      const t = net.transitions.find(x => x.id === e.transition_id);
-      li.textContent = t?.label || e.transition_id;
-      const small = document.createElement("small");
-      small.style.color = "var(--muted)";
-      small.style.marginLeft = "8px";
-      small.textContent = `${e.bindings.length} binding${e.bindings.length > 1 ? "s" : ""}`;
-      li.appendChild(small);
-      li.addEventListener("click", () => fireTransition(e.transition_id));
-      enabledList.appendChild(li);
-    }
-    if ((state.enabled || []).length === 0) {
-      const li = document.createElement("li");
-      li.style.borderLeftColor = "var(--muted)";
-      li.style.color = "var(--muted)";
-      li.textContent = "(nothing enabled)";
-      enabledList.appendChild(li);
-    }
-  }
-
-  const runningList = $("runningList"); runningList.innerHTML = "";
-  for (const inst of instances) {
-    if (inst.state === "done") continue;
-    const t = net.transitions.find(x => x.id === inst.transition_id);
-    const li = document.createElement("li");
-    if (inst.state === "failed") li.classList.add("failed");
-    li.innerHTML = `<strong>${t?.label || inst.transition_id}</strong>` +
-      ` <span class="phase">${inst.phase_name || "…"} ${inst.phase_remaining ?? ""}</span>`;
-    runningList.appendChild(li);
-  }
-
-  // ---- meta ---- //
-  if (mode === "live") {
-    $("tick").textContent    = state.tick;
-    $("evCount").textContent = state.event_count;
-    const scrub = $("scrub");
-    scrub.max = Math.max(-1, state.event_count - 1);
-    if (scrubSeq === null) {
-      scrub.value = scrub.max;
-      $("scrubLabel").textContent = "live";
-    }
-    // sync auto button
-    $("btnAuto").textContent = state.auto ? "Auto ⏸" : "Auto ▶";
-    $("btnAuto").classList.toggle("primary", !state.auto);
-    $("scheduler").value = state.scheduler;
-    $("scenarioName").textContent = state.scenario;
   }
 }
 
-function nodeAt(net, id) {
+function renderTransitions(s) {
+  const trG = $("transitions"); clear(trG);
+  const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
+  const runningByTr = new Map();
+  const failedByTr  = new Set();
+  for (const i of (s.instances || [])) {
+    if (i.state === "running") runningByTr.set(i.transition_id, i);
+    if (i.state === "failed")  failedByTr.add(i.transition_id);
+  }
+
+  for (const t of s.net.transitions) {
+    const x = t.layout.x, y = t.layout.y;
+    const inst = runningByTr.get(t.id);
+    const enabled = enabledIds.has(t.id) && !inst;
+    const failed  = failedByTr.has(t.id);
+    const manualPending = inst && inst.phase_manual && inst.phase_remaining < 0;
+
+    const cls = ["transition"];
+    if (enabled)        cls.push("enabled");
+    if (inst)           cls.push("running");
+    if (failed)         cls.push("failed");
+    if (manualPending)  cls.push("manual-pending");
+    if (state.selection?.kind === "transition" && state.selection.id === t.id)
+      cls.push("selected");
+
+    const g = el("g", {
+      transform: `translate(${x},${y})`,
+      "data-id": t.id, "data-kind": "transition",
+    });
+    g.classList.add("node");
+    g.appendChild(el("rect", {
+      class: cls.join(" "),
+      x: -TR_W / 2, y: -TR_H / 2, rx: 8, ry: 8,
+      width: TR_W, height: TR_H,
+    }));
+    g.appendChild(el("text", {
+      class: "transition-label", x: 0, y: -2, text: t.label,
+    }));
+    g.appendChild(el("text", {
+      class: "transition-phase", x: 0, y: 12,
+      text: inst
+        ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `(${inst.phase_remaining})`}`
+        : t.phases.map(p => p.name).join(" → "),
+    }));
+
+    // Tokens-inside-transitions: while running we draw the consumed
+    // binding inside the transition box, so the user can see what is
+    // currently held by it. For composite resources this is essential.
+    if (inst && inst.binding) {
+      const held = Object.values(inst.binding);
+      drawTokensInside(g, held, /*radius*/ Math.min(TR_W, TR_H) / 2 - 6,
+                       /*offsetY*/ 0, /*compact*/ true);
+    }
+
+    g.addEventListener("click", (ev) => {
+      if (state.editMode) return;
+      ev.stopPropagation();
+      if (enabled && state.scrubSeq === null) {
+        fireTransition(t.id);
+      } else {
+        selectNode("transition", t.id);
+      }
+    });
+    trG.appendChild(g);
+  }
+}
+
+// Draw up to 4 tokens arranged inside a circular region of given radius.
+// For composite tokens, render a multi-coloured pie ("half green half blue").
+function drawTokensInside(g, toks, radius, offsetY = 0, compact = false) {
+  if (!toks || toks.length === 0) return;
+  const shown = toks.slice(0, 4);
+  const TR = compact ? 6 : 7;
+  shown.forEach((tok, i) => {
+    let tx = 0, ty = offsetY;
+    if (shown.length > 1) {
+      const angle = (i / shown.length) * Math.PI * 2 - Math.PI / 2;
+      const ring = Math.max(8, radius - TR - 2);
+      tx = Math.cos(angle) * ring;
+      ty = Math.sin(angle) * ring + offsetY;
+    }
+    drawSingleToken(g, tok, tx, ty, TR);
+  });
+  if (toks.length > shown.length) {
+    g.appendChild(el("text", {
+      class: "token-count", x: 0, y: offsetY + 4,
+      text: `+${toks.length - shown.length}`,
+    }));
+  }
+}
+
+function drawSingleToken(g, tok, tx, ty, r) {
+  const parts = tok.parts ? Object.values(tok.parts) : null;
+  if (parts && parts.length > 1) {
+    // Composite — draw an N-slice pie, one wedge per part.
+    parts.forEach((p, i) => {
+      const a0 = (i / parts.length) * Math.PI * 2 - Math.PI / 2;
+      const a1 = ((i + 1) / parts.length) * Math.PI * 2 - Math.PI / 2;
+      const x0 = tx + Math.cos(a0) * r, y0 = ty + Math.sin(a0) * r;
+      const x1 = tx + Math.cos(a1) * r, y1 = ty + Math.sin(a1) * r;
+      const large = (a1 - a0) > Math.PI ? 1 : 0;
+      const d = `M${tx},${ty} L${x0},${y0} A${r},${r} 0 ${large} 1 ${x1},${y1} Z`;
+      const cls = ["token", "composite", tokenColourClass(p)].join(" ");
+      const path = el("path", { d, class: cls });
+      path.appendChild(el("title", { text: tokenTooltip(p) }));
+      g.appendChild(path);
+    });
+    // Outer ring
+    const wrap = el("circle", { cx: tx, cy: ty, r: r + 0.5,
+                                fill: "none", stroke: "#000", "stroke-width": 1 });
+    g.appendChild(wrap);
+  } else {
+    const head = parts ? parts[0] : tok;   // 1-part composite ≈ ref token
+    const cls = ["token", tokenColourClass(head)].join(" ");
+    const c = el("circle", { class: cls, cx: tx, cy: ty, r });
+    c.appendChild(el("title", { text: tokenTooltip(tok) }));
+    g.appendChild(c);
+  }
+  const label = tokenShortLabel(tok);
+  if (label) g.appendChild(el("text", {
+    class: "token-label", x: tx, y: ty + 3, text: label,
+  }));
+}
+
+function tokenColourClass(tok) {
+  if (!tok) return "";
+  if (tok.resource_type) return `resource kind-resource-${tok.resource_type}`;
+  return `kind-${(tok.kind || "token").replace(":", "-")}`;
+}
+
+function tokenShortLabel(tok) {
+  const lab = tok.resource_id || tok.data?.label || tok.id;
+  return (lab || "").slice(0, 3);
+}
+
+function tokenTooltip(tok) {
+  const head = `${tok.kind || "token"} · ${tok.resource_id || tok.data?.label || tok.id}`;
+  if (!tok.parts) return head;
+  const sub = Object.entries(tok.parts)
+    .map(([role, p]) => `  ${role}: ${p.resource_id || p.data?.label || p.id} (${p.kind})`);
+  return `${head}\n${sub.join("\n")}`;
+}
+
+function nodeOf(net, id) {
   return net.places.find(p => p.id === id) || net.transitions.find(t => t.id === id);
 }
 
 function arcEndpoints(src, dst) {
-  // src/dst are place or transition (have .layout). Compute boundary points.
   const x1 = src.layout.x, y1 = src.layout.y;
   const x2 = dst.layout.x, y2 = dst.layout.y;
   const dx = x2 - x1, dy = y2 - y1;
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len;
-  const r1 = "phases" in src ? Math.max(TR_W, TR_H) / 2 : PLACE_R + 1;
-  const r2 = "phases" in dst ? Math.max(TR_W, TR_H) / 2 : PLACE_R + 1;
-  // Rect-aware shrink (rough): use bounding distance for transitions.
-  const sx1 = x1 + ux * (("phases" in src) ? clipRect(ux, uy, TR_W, TR_H) : r1);
-  const sy1 = y1 + uy * (("phases" in src) ? clipRect(ux, uy, TR_W, TR_H) : r1);
-  const sx2 = x2 - ux * (("phases" in dst) ? clipRect(ux, uy, TR_W, TR_H) : r2);
-  const sy2 = y2 - uy * (("phases" in dst) ? clipRect(ux, uy, TR_W, TR_H) : r2);
-  return [sx1, sy1, sx2, sy2];
+  const isTr = (n) => "phases" in n;
+  const offSrc = isTr(src) ? clipRect(ux, uy, TR_W, TR_H) : PLACE_R + 1;
+  const offDst = isTr(dst) ? clipRect(ux, uy, TR_W, TR_H) : PLACE_R + 1;
+  return [x1 + ux * offSrc, y1 + uy * offSrc, x2 - ux * offDst, y2 - uy * offDst];
 }
 
 function clipRect(ux, uy, w, h) {
-  // distance from rect center to edge along (ux,uy)
   const tx = Math.abs(ux) < 1e-6 ? Infinity : (w / 2) / Math.abs(ux);
   const ty = Math.abs(uy) < 1e-6 ? Infinity : (h / 2) / Math.abs(uy);
   return Math.min(tx, ty);
+}
+
+// --------------------------------------------------------------------------- //
+// Sidebar                                                                     //
+// --------------------------------------------------------------------------- //
+
+function renderSidebar(s) {
+  renderResources(s);
+  renderEvents(s);
+  renderDetails(s);
+}
+
+function renderResources(s) {
+  // Collect all resource tokens from places that declare a resource_pool.
+  const list = $("resourceList"); list.innerHTML = "";
+  const manualSet = new Set(s.manual_resources || []);
+  const seen = new Map(); // resource_id -> {tok, location, busy}
+
+  for (const p of s.net.places) {
+    if (!p.resource_pool) continue;
+    for (const tok of markingFor(s, p.id)) {
+      if (!tok.resource_id) continue;
+      seen.set(tok.resource_id, { tok, location: p.id, busy: false });
+    }
+  }
+  // Anything else holding the same resource_id (via composite or in_*) is busy.
+  for (const p of s.net.places) {
+    for (const tok of markingFor(s, p.id)) {
+      collectComposite(tok, (sub) => {
+        if (!sub.resource_id) return;
+        const e = seen.get(sub.resource_id);
+        if (!e) seen.set(sub.resource_id, { tok: sub, location: p.id, busy: true });
+        else if (p.resource_pool !== sub.resource_type) e.busy = true;
+      });
+    }
+  }
+  for (const inst of (s.instances || [])) {
+    if (inst.state !== "running") continue;
+    for (const v of Object.values(inst.binding || {})) {
+      collectComposite(v, (sub) => {
+        if (!sub.resource_id) return;
+        const e = seen.get(sub.resource_id);
+        if (e) e.busy = true;
+        else seen.set(sub.resource_id, { tok: sub, location: inst.transition_id, busy: true });
+      });
+    }
+  }
+
+  const sorted = [...seen.values()].sort((a, b) =>
+    a.tok.resource_id.localeCompare(b.tok.resource_id));
+  if (sorted.length === 0) {
+    const li = document.createElement("li");
+    li.className = "muted small"; li.textContent = "(no named resources)";
+    list.appendChild(li);
+    return;
+  }
+  for (const { tok, busy } of sorted) {
+    const li = document.createElement("li");
+    li.className = `resource-chip t-${tok.resource_type}`
+      + (busy ? " busy" : "")
+      + (manualSet.has(tok.resource_id) ? " manual" : "");
+    li.title = `${tok.resource_type}: ${tok.resource_id}` + (busy ? " (busy)" : " (free)");
+    li.innerHTML = `<span class="swatch"></span><span>${tok.resource_id}</span>`;
+    li.addEventListener("click", () => selectNode("resource", tok.resource_id));
+    list.appendChild(li);
+  }
+}
+
+function collectComposite(tok, visit) {
+  visit(tok);
+  if (tok.parts) for (const p of Object.values(tok.parts)) collectComposite(p, visit);
+}
+
+function renderEvents(s) {
+  const ev = $("eventList"); ev.innerHTML = "";
+  $("eventCount").textContent = `(${s.event_count || 0})`;
+  // We don't have the full log in SSE snapshots — fetch lazily.
+  state._eventsCache = state._eventsCache || { count: -1, items: [] };
+  if (state._eventsCache.count !== s.event_count) {
+    api.events().then(r => {
+      state._eventsCache = { count: r.count, items: r.events };
+      drawEvents(r.events);
+    }).catch(() => {});
+  } else {
+    drawEvents(state._eventsCache.items);
+  }
+}
+
+function drawEvents(events) {
+  const ev = $("eventList"); ev.innerHTML = "";
+  // Show newest first; cap to 200.
+  const slice = events.slice(-200);
+  for (let i = slice.length - 1; i >= 0; i--) {
+    const e = slice[i];
+    const seq = e.seq;
+    const li = document.createElement("li");
+    const cls = (e.type || "").toLowerCase().replace(/[^a-z]/g, "-");
+    li.className = cls;
+    if (state.scrubSeq === seq) li.classList.add("scrubbed");
+    const detail = e.payload?.transition_id || e.payload?.label
+      || JSON.stringify(e.payload).slice(0, 60);
+    li.innerHTML =
+      `<span class="t">#${seq}</span>` +
+      `<span><span class="k">${e.type}</span> ${escapeHTML(detail)}</span>`;
+    li.addEventListener("click", () => scrubTo(seq));
+    ev.appendChild(li);
+  }
+}
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function renderDetails(s) {
+  const sel = state.selection;
+  const title = $("detailsTitle");
+  const body  = $("detailsBody");
+  if (!sel) {
+    title.textContent = "Details";
+    body.innerHTML = `<span class="muted">Click a place, transition or resource.</span>`;
+    return;
+  }
+  if (sel.kind === "place") {
+    const p = s.net.places.find(p => p.id === sel.id);
+    if (!p) return;
+    const toks = markingFor(s, p.id);
+    title.textContent = `Place — ${p.label}`;
+    body.innerHTML =
+      `<dl>` +
+      `<dt>id</dt><dd>${p.id}</dd>` +
+      `<dt>capacity</dt><dd>${p.capacity ?? "∞"}</dd>` +
+      `<dt>tokens</dt><dd>${toks.length}</dd>` +
+      (p.resource_pool ? `<dt>pool</dt><dd>${p.resource_pool}</dd>` : "") +
+      `</dl>` +
+      `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre>`;
+  } else if (sel.kind === "transition") {
+    const t = s.net.transitions.find(t => t.id === sel.id);
+    if (!t) return;
+    const inst = (s.instances || []).find(
+      i => i.transition_id === t.id && i.state === "running");
+    title.textContent = `Transition — ${t.label}`;
+    const phases = t.phases.map(p =>
+      `${p.name}${p.manual ? " ⏸" : ` (${p.duration})`}`).join(" → ");
+    body.innerHTML =
+      `<dl>` +
+      `<dt>id</dt><dd>${t.id}</dd>` +
+      `<dt>phases</dt><dd>${phases}</dd>` +
+      (inst
+        ? `<dt>state</dt><dd>${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : inst.phase_remaining}</dd>`
+        : "") +
+      `</dl>`;
+    if (inst && inst.phase_remaining < 0) {
+      const btn = document.createElement("button");
+      btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
+      btn.addEventListener("click", () => api.complete(inst.id));
+      const wrap = document.createElement("div"); wrap.className = "actions";
+      wrap.appendChild(btn);
+      body.appendChild(wrap);
+    }
+  } else if (sel.kind === "resource") {
+    title.textContent = `Resource — ${sel.id}`;
+    const isManual = (s.manual_resources || []).includes(sel.id);
+    body.innerHTML = `<dl><dt>manual gate</dt><dd>${isManual ? "ON" : "off"}</dd></dl>`;
+    const btn = document.createElement("button");
+    btn.className = "btn small";
+    btn.textContent = isManual ? "Disable manual" : "Require manual confirm";
+    btn.addEventListener("click", async () => {
+      await api.manual(sel.id, !isManual);
+    });
+    const wrap = document.createElement("div"); wrap.className = "actions";
+    wrap.appendChild(btn);
+    body.appendChild(wrap);
+  }
+}
+
+function selectNode(kind, id) {
+  state.selection = { kind, id };
+  render();
+}
+
+// --------------------------------------------------------------------------- //
+// Header / scrubber                                                           //
+// --------------------------------------------------------------------------- //
+
+function renderMeta(s) {
+  $("tick").textContent    = s.tick;
+  $("evCount").textContent = s.event_count;
+  $("scenarioPicker").value = s.scenario;
+  $("scheduler").value = s.scheduler;
+  const max = Math.max(0, (s.event_count || 0) - 1);
+  const scrub = $("scrub");
+  scrub.max = max;
+  if (state.scrubSeq === null) {
+    scrub.value = max;
+    $("scrubLabel").textContent = "live";
+  } else {
+    scrub.value = state.scrubSeq;
+    $("scrubLabel").textContent = `event #${state.scrubSeq}`;
+  }
+  // Auto button: primary when stopped, ghost when running.
+  const auto = !!s.auto;
+  $("btnAuto").textContent = auto ? "Auto ⏸" : "Auto ▶";
+  $("btnAuto").classList.toggle("primary", !auto);
+}
+
+async function scrubTo(seq) {
+  const max = (state.live?.event_count ?? 0) - 1;
+  if (seq < 0 || seq >= max) {
+    state.scrubSeq = null;
+    state._historyFrame = null;
+  } else {
+    state.scrubSeq = seq;
+    state._historyFrame = await api.history(seq);
+  }
+  render();
+}
+
+// --------------------------------------------------------------------------- //
+// Edit mode (drag layout)                                                     //
+// --------------------------------------------------------------------------- //
+
+function setupEditMode() {
+  const svg = $("graph");
+  let dragging = null;
+
+  const toSvg = (ev) => {
+    const pt = svg.createSVGPoint();
+    pt.x = ev.clientX; pt.y = ev.clientY;
+    return pt.matrixTransform(svg.getScreenCTM().inverse());
+  };
+
+  svg.addEventListener("mousedown", (ev) => {
+    if (!state.editMode) return;
+    const node = ev.target.closest(".node");
+    if (!node) return;
+    ev.preventDefault();
+    const id   = node.getAttribute("data-id");
+    const kind = node.getAttribute("data-kind");
+    const start = toSvg(ev);
+    const liveNode = nodeOf(state.live.net, id);
+    if (!liveNode) return;
+    dragging = {
+      id, kind, node,
+      origX: liveNode.layout.x, origY: liveNode.layout.y,
+      startX: start.x, startY: start.y,
+    };
+    node.classList.add("dragging");
+  });
+
+  svg.addEventListener("mousemove", (ev) => {
+    if (!dragging) return;
+    const cur = toSvg(ev);
+    const x = dragging.origX + (cur.x - dragging.startX);
+    const y = dragging.origY + (cur.y - dragging.startY);
+    // Apply to the cached net so rendering follows the cursor.
+    const nodeRef = nodeOf(state.live.net, dragging.id);
+    nodeRef.layout = { x, y };
+    state.pendingLayout = state.pendingLayout || {};
+    state.pendingLayout[dragging.id] = { x, y };
+    render();
+  });
+
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging.node.classList.remove("dragging");
+    dragging = null;
+  };
+  svg.addEventListener("mouseup", endDrag);
+  svg.addEventListener("mouseleave", endDrag);
+}
+
+async function flushLayout() {
+  if (!state.pendingLayout) return;
+  const layouts = state.pendingLayout;
+  state.pendingLayout = null;
+  try { await api.layout(layouts); } catch (e) { console.warn("layout save failed", e); }
 }
 
 // --------------------------------------------------------------------------- //
@@ -241,57 +612,86 @@ function clipRect(ux, uy, w, h) {
 // --------------------------------------------------------------------------- //
 
 async function fireTransition(id) {
-  if (scrubSeq !== null) return;            // ignore in scrub mode
-  try {
-    liveState = (await api.fire(id)).state;
-    render(liveState, "live");
-  } catch (e) { console.warn(e); }
+  if (state.fireInFlight) return;          // single-flight, swallow extras
+  state.fireInFlight = true;
+  try { await api.fire(id); }
+  finally { state.fireInFlight = false; }
 }
 
-async function poll() {
-  try {
-    liveState = await api.state();
-    if (scrubSeq === null) render(liveState, "live");
-    else render(viewState, "history");      // keep meta in sync with live
-  } catch (e) { /* ignore transient */ }
-  pollTimer = setTimeout(poll, liveState?.auto ? POLL_AUTO_MS : POLL_LIVE_MS);
-}
+// --------------------------------------------------------------------------- //
+// SSE                                                                         //
+// --------------------------------------------------------------------------- //
 
-async function loadHistory(seq) {
-  const max = (liveState?.event_count ?? 0) - 1;
-  if (seq >= max) {                         // back to live
-    scrubSeq = null;
-    $("scrubLabel").textContent = "live";
-    render(liveState, "live");
-    return;
-  }
-  scrubSeq = seq;
-  viewState = await api.history(seq);
-  $("scrubLabel").textContent = seq < 0 ? "initial" : `event #${seq}`;
-  // merge in net structure for rendering
-  viewState.net = liveState.net;
-  viewState.enabled = [];
-  render(viewState, "history");
+let sse = null;
+function connectSSE() {
+  if (sse) sse.close();
+  $("connStatus").className = "conn"; $("connStatus").textContent = "connecting";
+  sse = new EventSource("/api/stream");
+  sse.addEventListener("state", (msg) => {
+    state.live = JSON.parse(msg.data);
+    $("connStatus").className = "conn live"; $("connStatus").textContent = "live";
+    render();
+  });
+  sse.onerror = () => {
+    $("connStatus").className = "conn dead"; $("connStatus").textContent = "reconnecting…";
+    // EventSource auto-reconnects; we just reflect status.
+  };
 }
 
 // --------------------------------------------------------------------------- //
 // Wiring                                                                      //
 // --------------------------------------------------------------------------- //
 
-$("btnStep").addEventListener("click", async () => { await api.step(); });
-$("btnReset").addEventListener("click", async () => { await api.reset(); scrubSeq = null; });
-$("btnAuto").addEventListener("click", async () => {
-  const enabled = !(liveState?.auto);
-  await api.auto(enabled, parseInt($("tickMs").value, 10));
-});
-$("btnLive").addEventListener("click", () => loadHistory(Infinity));
-$("scheduler").addEventListener("change", (e) => api.sched(e.target.value));
-$("tickMs").addEventListener("input", (e) => {
-  $("tickMsLabel").textContent = `${e.target.value}ms`;
-});
-$("tickMs").addEventListener("change", (e) => {
-  if (liveState?.auto) api.auto(true, parseInt(e.target.value, 10));
-});
-$("scrub").addEventListener("input", (e) => loadHistory(parseInt(e.target.value, 10)));
+async function init() {
+  state.scenarios = await api.scenarios();
+  const picker = $("scenarioPicker");
+  for (const sid of Object.keys(state.scenarios).sort()) {
+    const opt = document.createElement("option");
+    opt.value = sid; opt.textContent = state.scenarios[sid].name || sid;
+    picker.appendChild(opt);
+  }
+  picker.addEventListener("change", async (ev) => {
+    state.selection = null;
+    state.scrubSeq = null;
+    state._eventsCache = null;
+    await api.reset(ev.target.value);
+  });
 
-poll();
+  $("btnStep").addEventListener("click", () => api.step());
+  $("btnReset").addEventListener("click", async () => {
+    state.scrubSeq = null; state.selection = null;
+    state._eventsCache = null;
+    await api.reset();
+  });
+  $("btnAuto").addEventListener("click", () => {
+    const enabled = !(state.live?.auto);
+    api.auto(enabled, parseInt($("tickMs").value, 10));
+  });
+  $("btnLive").addEventListener("click", () => scrubTo(Infinity));
+
+  $("scheduler").addEventListener("change", (e) => api.sched(e.target.value));
+  $("tickMs").addEventListener("input", (e) => {
+    $("tickMsLabel").textContent = `${e.target.value}ms`;
+  });
+  $("tickMs").addEventListener("change", (e) => {
+    if (state.live?.auto) api.auto(true, parseInt(e.target.value, 10));
+  });
+  $("scrub").addEventListener("input", (e) => scrubTo(parseInt(e.target.value, 10)));
+
+  $("toggleReturns").addEventListener("change", (e) => {
+    state.showReturns = e.target.checked;
+    render();
+  });
+
+  $("toggleEdit").addEventListener("change", async (e) => {
+    state.editMode = e.target.checked;
+    $("graph").classList.toggle("editing", state.editMode);
+    if (!state.editMode) await flushLayout();
+  });
+
+  setupEditMode();
+  connectSSE();
+}
+
+init();
+
