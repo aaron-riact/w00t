@@ -1,0 +1,29 @@
+pulsating active transtions on mouse over are at an uncomfortable rate, it feels anxious.
+fetching the state continuously is annoying, use websockets or server-sent-events. Actually SSE because you thought about it already.
+Robot is not available while its holding a part.  For the robot to pick a part, it must already have reserved a destination, so the "Pick" transition requires also a "CNC Free" token.
+For some reason i often have to click the transition several times to get it to fire.
+
+Add another net, and let me choose between them in the UI.  The next one will contain just one CNC machine, but three washing stations, where the washing stations can be used in parallel, but typically take three times as long as machining, so we can see a kind of back pressure and resource contention.
+
+When a part is in the CNC machine (and possibly other places), i see only the part token, but I should see also the CNC token.  As these are now conceptually just one token, if its hard to represent visually, perhaps if i mouse over the token, it can show me that it consists of both a part and cnc tokens. Maybe it should be half green half blue?
+Likewise "in washer" only shows me the part, but no which washer is being used, but it should.
+
+
+Why dont i see the "return resource" arrows?  if its just to declutter, lets add a button that will let me toggle them on/off.
+
+Add an "edit" mode where i can drag around the nodes. When i leave edit mode, save a hidden file with the layout config, and load and use that file when the network is chosen.
+
+
+Add a details panel for each node.  When i click on a place or transition, it should show me its current status, and it should be kept up to date with each event.
+
+Add an events panel, like the scrubber I should be able to click on an event, and it will show be the net at that state.
+
+
+Add the resources to the main part.  eg in this first net, it will be the robot, CNC 1, CNC2 and the washer.  When i click on them, the details panel should show me the state of the resource, eg machining, or "reserved" etc
+
+
+"Auto" stops sometimes, I think its when there are only transitions left, and no internal steps to be made, i have to click "Auto" again for it to continue, but it should continue automatically.
+And the "Step" button seems to apply only to the internal steps, but it should work the same as auto, only one step per click.  Lets also add another mode to "Auto", its "Auto" but individual nodes like the CNC machine require clicking to confirm they have finished machining.  Actaully, this can be added to the resources themselves.  The default will be "Auto", but i should be able to toggle a button to have to click to, for example, "complete machining" after machining has started
+
+
+because the tokens are consumed immediately, and only output when the async transition completes, the transition itself should also be drawn with the tokens inside
