@@ -1,17 +1,24 @@
-"""End-to-end test: the machine-tending scenario should drive parts to output."""
+"""End-to-end tests for the YAML scenario loader + the bundled scenarios."""
 from __future__ import annotations
 
-from petri import PetriEngine, FirstAvailable, RoundRobin
-from petri.scenarios import machine_tending
+from pathlib import Path
+
+import pytest
+
+from petri import FirstAvailable, PetriEngine, ResourceToken, RoundRobin
+from petri.scenarios import list_scenarios, load_scenario
 
 
-def _run_until_idle(eng: PetriEngine, sched, max_ticks: int = 500) -> int:
+SCENARIOS = list_scenarios()
+
+
+def _drive_to_completion(eng: PetriEngine, sched, max_ticks: int = 2000) -> int:
+    """Fire any enabled transition; tick once per loop until idle."""
     for _ in range(max_ticks):
         choice = sched.choose(eng.enabled_transitions())
         if choice is not None:
-            t, binding = choice
-            eng.fire(t.id, [tok.id for tok in binding])
-        # Stop if nothing is enabled AND nothing is running.
+            t, consumed = choice
+            eng.fire(t.id, [tok.id for tok in consumed])
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
             return eng.tick
@@ -19,41 +26,103 @@ def _run_until_idle(eng: PetriEngine, sched, max_ticks: int = 500) -> int:
     raise RuntimeError("scenario did not finish in time")
 
 
-def test_machine_tending_drives_all_parts_to_output():
-    net = machine_tending.build()
+def test_yaml_scenarios_are_discovered() -> None:
+    assert "machine_tending" in SCENARIOS
+    assert "wash_heavy" in SCENARIOS
+
+
+@pytest.mark.parametrize("scenario_id", sorted(SCENARIOS))
+def test_yaml_scenario_loads_and_validates(scenario_id: str) -> None:
+    net = load_scenario(SCENARIOS[scenario_id])
+    assert net.places and net.transitions
+    # round-trip serialisation
+    d = net.to_dict()
+    assert d["name"] == scenario_id
+
+
+def test_machine_tending_runs_to_completion() -> None:
+    net = load_scenario(SCENARIOS["machine_tending"])
+    initial = len(net.places["raw"].tokens)
     eng = PetriEngine(net)
-    raw_count = len(net.places["raw"].tokens)
-    _run_until_idle(eng, FirstAvailable())
-    assert len(net.places["output"].tokens) == raw_count
-    # All resources returned to their free pools.
+    _drive_to_completion(eng, FirstAvailable())
+    assert len(net.places["output"].tokens) == initial
+    # All resources back in their free pools.
     assert len(net.places["robot_free"].tokens) == 1
     assert len(net.places["cnc_free"].tokens) == 2
     assert len(net.places["washer_free"].tokens) == 1
 
 
-def test_two_cncs_run_in_parallel():
-    """Both CNCs should be in use at some moment — that's the parallelism payoff."""
-    net = machine_tending.build()
+def test_machine_tending_uses_two_cncs_in_parallel() -> None:
+    """Both CNCs should be holding parts simultaneously — that's the parallelism
+    payoff. The robot serialises pick/load/unload, so machining itself often
+    runs sequentially; what matters is both CNC slots are in use at once."""
+    net = load_scenario(SCENARIOS["machine_tending"])
     eng = PetriEngine(net)
     sched = RoundRobin()
     seen_two_busy = False
-    for _ in range(500):
+    for _ in range(2000):
         choice = sched.choose(eng.enabled_transitions())
         if choice is not None:
-            t, b = choice
-            eng.fire(t.id, [tok.id for tok in b])
-        # Count parts currently in or done at CNCs.
-        in_cnc = len(net.places["in_cnc"].tokens) + len(net.places["cnc_done"].tokens)
-        # Plus parts being machined right now (running `machine` instances).
-        running_machine = sum(
-            1 for i in eng.instances.values()
-            if i.state.value == "running" and i.transition_id == "machine"
+            t, consumed = choice
+            eng.fire(t.id, [tok.id for tok in consumed])
+        cnc_in_use = (
+            len(net.places["in_cnc"].tokens)
+            + len(net.places["cnc_done"].tokens)
+            + sum(1 for i in eng.instances.values()
+                  if i.state.value == "running" and i.transition_id == "machine")
         )
-        if in_cnc + running_machine >= 2:
+        if cnc_in_use >= 2:
             seen_two_busy = True
             break
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
             break
         eng.step()
-    assert seen_two_busy, "expected both CNCs to be in use simultaneously"
+    assert seen_two_busy, "expected both CNC slots to be in use simultaneously"
+
+
+def test_wash_heavy_runs_to_completion() -> None:
+    net = load_scenario(SCENARIOS["wash_heavy"])
+    initial = len(net.places["raw"].tokens)
+    eng = PetriEngine(net)
+    _drive_to_completion(eng, FirstAvailable())
+    assert len(net.places["output"].tokens) == initial
+    assert len(net.places["washer_free"].tokens) == 3
+    assert len(net.places["cnc_free"].tokens) == 1
+
+
+def test_wash_heavy_uses_multiple_washers_in_parallel() -> None:
+    """The bottleneck inverts — multiple washer slots should be in use."""
+    net = load_scenario(SCENARIOS["wash_heavy"])
+    eng = PetriEngine(net)
+    sched = RoundRobin()
+    seen_two_washers = False
+    for _ in range(2000):
+        choice = sched.choose(eng.enabled_transitions())
+        if choice is not None:
+            t, consumed = choice
+            eng.fire(t.id, [tok.id for tok in consumed])
+        washers_in_use = (
+            len(net.places["in_washer"].tokens)
+            + len(net.places["washed"].tokens)
+            + sum(1 for i in eng.instances.values()
+                  if i.state.value == "running" and i.transition_id == "wash")
+        )
+        if washers_in_use >= 2:
+            seen_two_washers = True
+            break
+        running = any(i.state.value == "running" for i in eng.instances.values())
+        if choice is None and not running:
+            break
+        eng.step()
+    assert seen_two_washers, "expected at least two washer slots in use"
+
+
+def test_marking_creates_correct_token_kinds() -> None:
+    net = load_scenario(SCENARIOS["machine_tending"])
+    raw_tokens = net.places["raw"].tokens
+    assert all(t.kind == "part" for t in raw_tokens)
+    assert all(t.data["label"].startswith("P") for t in raw_tokens)
+    free = net.places["robot_free"].tokens
+    assert all(isinstance(t, ResourceToken) for t in free)
+    assert {t.resource_id for t in free} == {"R1"}

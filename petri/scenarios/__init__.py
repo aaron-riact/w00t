@@ -1,0 +1,162 @@
+"""YAML loader and registry for built-in scenarios.
+
+A scenario is a `PetriNet` plus an initial marking. The YAML schema is
+intentionally minimal — every field maps 1:1 to a dataclass in `petri.net`:
+
+  name: machine_tending
+  description: ...
+  places:
+    raw:        {label: "raw stock", x: 80, y: 240}
+    cnc_free:   {x: 420, y: 420, resource_pool: cnc}
+  transitions:
+    pick:
+      x: 160
+      y: 240
+      phases:
+        - {name: approach, duration: 1}
+        - {name: grasp,    duration: 1, manual: true}
+      consume:
+        - {place: raw,        bind: part}
+        - {place: robot_free, bind: robot}
+      produce:
+        - {place: holding, pack: [part, robot]}
+  marking:
+    raw:
+      - {label: P1}            # plain Token
+      - {label: P2}
+    robot_free:
+      - {resource: robot, id: R1}     # ResourceToken
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Mapping, Optional
+
+import yaml
+
+from ..net import (
+    InputArc, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place, Ref,
+    Transition,
+)
+from ..tokens import ResourceToken, Token
+
+
+SCENARIO_DIR = Path(__file__).parent
+SCENARIO_GLOB = "*.yaml"
+
+
+# --------------------------------------------------------------------------- #
+# Loader                                                                       #
+# --------------------------------------------------------------------------- #
+
+class ScenarioLoadError(ValueError):
+    """Raised when a YAML scenario fails to load."""
+
+
+def load_scenario(path: Path) -> PetriNet:
+    """Parse a YAML scenario file into a PetriNet with its initial marking."""
+    raw = yaml.safe_load(path.read_text())
+    if not isinstance(raw, Mapping):
+        raise ScenarioLoadError(f"{path}: top-level must be a mapping")
+
+    net = PetriNet(
+        name=str(raw.get("name", path.stem)),
+        description=str(raw.get("description", "")),
+    )
+    for pid, spec in (raw.get("places") or {}).items():
+        net.add_place(_build_place(pid, spec or {}))
+    for tid, spec in (raw.get("transitions") or {}).items():
+        net.add_transition(_build_transition(tid, spec or {}))
+
+    # Apply initial marking after structure is in place.
+    for pid, tokens in (raw.get("marking") or {}).items():
+        if pid not in net.places:
+            raise ScenarioLoadError(f"marking references unknown place: {pid!r}")
+        for tspec in tokens:
+            net.places[pid].add(_build_token(tspec))
+
+    return net
+
+
+def list_scenarios(directory: Path = SCENARIO_DIR) -> Dict[str, Path]:
+    """Return {scenario_id: path} for every YAML in the scenarios directory."""
+    return {p.stem: p for p in sorted(directory.glob(SCENARIO_GLOB))}
+
+
+# --------------------------------------------------------------------------- #
+# Builders (one per node kind — small, focused, testable)                     #
+# --------------------------------------------------------------------------- #
+
+def _build_place(pid: str, spec: Mapping[str, Any]) -> Place:
+    return Place(
+        id=pid,
+        label=str(spec.get("label", pid)),
+        capacity=spec.get("capacity"),
+        layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
+        resource_pool=spec.get("resource_pool"),
+    )
+
+
+def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
+    phases = [_build_phase(p) for p in spec.get("phases", [])] or [Phase("run", 1)]
+    consume = [_build_input_arc(a) for a in spec.get("consume", [])]
+    produce = [_build_output_arc(a) for a in spec.get("produce", [])]
+    return Transition(
+        id=tid,
+        label=str(spec.get("label", tid)),
+        consume=consume,
+        produce=produce,
+        phases=phases,
+        layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
+        metadata=dict(spec.get("metadata", {})),
+    )
+
+
+def _build_phase(spec: Mapping[str, Any]) -> Phase:
+    return Phase(
+        name=str(spec["name"]),
+        duration=int(spec.get("duration", 1)),
+        manual=bool(spec.get("manual", False)),
+    )
+
+
+def _build_input_arc(spec: Mapping[str, Any]) -> InputArc:
+    return InputArc(
+        place=str(spec["place"]),
+        bind=str(spec["bind"]),
+        unpack=tuple(spec.get("unpack") or ()),
+    )
+
+
+def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
+    if "ref" in spec:
+        expr = Ref(str(spec["ref"]))
+    elif "pack" in spec:
+        expr = Pack(tuple(spec["pack"]), kind=str(spec.get("kind", "composite")))
+    else:
+        raise ScenarioLoadError(f"output arc must specify ref or pack: {dict(spec)}")
+    return OutputArc(
+        place=str(spec["place"]),
+        expr=expr,
+        is_return=bool(spec.get("is_return", False)),
+    )
+
+
+def _build_token(spec: Mapping[str, Any]) -> Token:
+    """Initial-marking token spec — `resource:` makes it a ResourceToken."""
+    if "resource" in spec:
+        return ResourceToken(
+            resource_type=str(spec["resource"]),
+            resource_id=str(spec.get("id", "")),
+            data=_freeze({k: v for k, v in spec.items()
+                          if k not in {"resource", "id"}}),
+        )
+    return Token(
+        kind=str(spec.get("kind", "part")),
+        data=_freeze({k: v for k, v in spec.items() if k != "kind"}),
+    )
+
+
+def _freeze(d: Mapping[str, Any]):
+    from types import MappingProxyType
+    return MappingProxyType(dict(d))

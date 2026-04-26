@@ -1,0 +1,127 @@
+name: wash_heavy
+description: |
+  Inverse-bottleneck cell: ONE CNC but THREE washers, where washing takes
+  3× the CNC time. Watch the in-washer queue fill up while the CNC waits.
+
+# ---------------------------------------------------------------- #
+# Places                                                           #
+# ---------------------------------------------------------------- #
+places:
+  raw:           {label: "raw stock",         x:   80, y: 240}
+  holding_in:    {label: "robot holds (in)",   x:  280, y: 120}
+  in_cnc:        {label: "in CNC",             x:  460, y: 120}
+  cnc_done:      {label: "CNC done",           x:  640, y: 120}
+  holding_out:   {label: "robot holds (out)",  x:  820, y: 240}
+  in_washer:     {label: "in washer",          x: 1000, y: 240}
+  washed:        {label: "washed",             x: 1160, y: 240}
+  output:        {label: "output bin",         x: 1320, y: 240}
+
+  robot_free:    {label: "robot free",   x:  280, y: 420, resource_pool: robot}
+  cnc_free:      {label: "CNC free",     x:  460, y: 420, resource_pool: cnc}
+  washer_free:   {label: "washer free",  x: 1000, y: 420, resource_pool: washer}
+
+# ---------------------------------------------------------------- #
+# Transitions (same shape as machine_tending — different rates)    #
+# ---------------------------------------------------------------- #
+transitions:
+  pick:
+    label: "pick"
+    x: 180
+    y: 240
+    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    consume:
+      - {place: raw,        bind: part}
+      - {place: robot_free, bind: robot}
+      - {place: cnc_free,   bind: cnc}
+    produce:
+      - {place: holding_in, pack: [part, robot, cnc]}
+
+  load:
+    label: "load CNC"
+    x: 360
+    y: 120
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: holding_in, bind: held, unpack: [part, robot, cnc]}
+    produce:
+      - {place: in_cnc,     pack: [part, cnc]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  machine:
+    label: "machine"
+    x: 540
+    y: 120
+    phases: [{name: cut, duration: 2}]
+    consume:
+      - {place: in_cnc, bind: held}
+    produce:
+      - {place: cnc_done, ref: held}
+
+  unload:
+    label: "unload"
+    x: 720
+    y: 180
+    phases: [{name: grasp, duration: 1}]
+    consume:
+      - {place: cnc_done,   bind: held, unpack: [part, cnc]}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: holding_out, pack: [part, robot]}
+      - {place: cnc_free,    ref: cnc, is_return: true}
+
+  wash_load:
+    label: "load washer"
+    x: 900
+    y: 240
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: holding_out, bind: held, unpack: [part, robot]}
+      - {place: washer_free, bind: washer}
+    produce:
+      - {place: in_washer,  pack: [part, washer]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  # Washing is 3× the CNC cycle — the bottleneck inverts.
+  wash:
+    label: "wash"
+    x: 1080
+    y: 240
+    phases:
+      - {name: soak,  duration: 3}
+      - {name: rinse, duration: 3}
+    consume:
+      - {place: in_washer, bind: held}
+    produce:
+      - {place: washed, ref: held}
+
+  place_out:
+    label: "place out"
+    x: 1240
+    y: 240
+    phases: [{name: drop, duration: 1}]
+    consume:
+      - {place: washed, bind: held, unpack: [part, washer]}
+    produce:
+      - {place: output,      ref: part}
+      - {place: washer_free, ref: washer, is_return: true}
+
+# ---------------------------------------------------------------- #
+# Initial marking — 1 CNC, 3 washers                                #
+# ---------------------------------------------------------------- #
+marking:
+  raw:
+    - {label: P1}
+    - {label: P2}
+    - {label: P3}
+    - {label: P4}
+    - {label: P5}
+    - {label: P6}
+    - {label: P7}
+  robot_free:
+    - {resource: robot, id: R1}
+  cnc_free:
+    - {resource: cnc, id: CNC_A}
+  washer_free:
+    - {resource: washer, id: W1}
+    - {resource: washer, id: W2}
+    - {resource: washer, id: W3}
