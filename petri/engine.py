@@ -1,20 +1,24 @@
-"""Engine: enabled-set computation, firing, transition instances, phases."""
+"""Engine: enabled-set, firing, transition instances, phase advancement.
+
+Bindings are dict[var_name, Token] — produced by `enabled_bindings`,
+consumed by `fire`, and used by output expressions (Ref / Pack) at
+completion time. There are no callbacks: scenarios are pure data.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import product
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from types import MappingProxyType
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import uuid
 
 from .events import Event, EventLog
-from .net import PetriNet, Phase, Place, Transition
-from .tokens import ResourceToken, Token
+from .net import (
+    InputArc, OutputArc, Pack, PetriNet, Phase, Place, Ref, Transition,
+)
+from .tokens import Token, pack as pack_tokens
 
-
-# --------------------------------------------------------------------------- #
-# Transition instance                                                          #
-# --------------------------------------------------------------------------- #
 
 class InstanceState(str, Enum):
     RUNNING = "running"
@@ -22,44 +26,51 @@ class InstanceState(str, Enum):
     FAILED = "failed"
 
 
+# A binding maps variable names → consumed Tokens.
+Binding = Mapping[str, Token]
+
+
+# --------------------------------------------------------------------------- #
+# Transition instance                                                          #
+# --------------------------------------------------------------------------- #
+
 @dataclass
 class TransitionInstance:
     """A live execution of a transition.
 
-    Inputs are consumed at fire time; outputs are produced on completion.
-    Phases run sequentially; each ticks down `_phase_remaining` per step.
+    Inputs are consumed at fire time (held in `binding`); outputs are
+    produced on completion (assembled from `binding` per output arc).
+    Phases run sequentially and `phase_remaining` ticks down to 0.
+    A `manual` phase has `phase_remaining = -1` and is advanced only by
+    explicit `complete_phase` calls.
     """
     id: str
     transition_id: str
+    binding: Dict[str, Token]
     consumed: List[Token]
     state: InstanceState = InstanceState.RUNNING
     phase_index: int = 0
-    _phase_remaining: int = 0
-    context: Dict[str, Any] = field(default_factory=dict)
-    started_at: float = 0.0
-    finished_at: Optional[float] = None
+    phase_remaining: int = 0
+    started_at: int = 0
+    finished_at: Optional[int] = None
     error: Optional[str] = None
 
-    def current_phase(self, transition: Transition) -> Phase:
-        return transition.phases[self.phase_index]
-
-    def to_dict(self, transition: Optional[Transition] = None) -> Dict[str, Any]:
-        d = {
+    def to_dict(self, transition: Transition) -> Dict[str, Any]:
+        phase = transition.phases[self.phase_index]
+        return {
             "id": self.id,
             "transition_id": self.transition_id,
             "state": self.state.value,
             "phase_index": self.phase_index,
-            "phase_remaining": self._phase_remaining,
-            "context": dict(self.context),
+            "phase_name": phase.name,
+            "phase_count": len(transition.phases),
+            "phase_remaining": self.phase_remaining,
+            "phase_manual": phase.manual,
+            "binding": {k: v.to_dict() for k, v in self.binding.items()},
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "error": self.error,
-            "consumed": [t.to_dict() for t in self.consumed],
         }
-        if transition is not None:
-            d["phase_name"] = transition.phases[self.phase_index].name
-            d["phase_count"] = len(transition.phases)
-        return d
 
 
 # --------------------------------------------------------------------------- #
@@ -67,21 +78,25 @@ class TransitionInstance:
 # --------------------------------------------------------------------------- #
 
 class PetriEngine:
-    """Holds a net + runtime state. Pure-Python, deterministic given inputs."""
+    """Holds a net + runtime state. Pure-Python, deterministic.
+
+    Resource gates (`manual_resources`) is a set of resource_ids whose
+    completion phases require explicit operator confirmation. The engine
+    consults this set when a transition's binding includes a matching
+    ResourceToken; phases tagged with `auto_only=True` ignore it.
+    """
 
     def __init__(self, net: PetriNet) -> None:
         self.net = net
         self.events = EventLog()
         self.instances: Dict[str, TransitionInstance] = {}
         self.tick: int = 0
-        # history[N] = full snapshot AFTER event N has been applied;
-        # history[-1] is the snapshot before any events (i.e. initial marking).
-        # Captured eagerly so the UI scrubber can rewind cheaply.
+        self.manual_resources: set[str] = set()
         self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
 
-    # ------------------------------------------------------------------- #
-    # History capture                                                      #
-    # ------------------------------------------------------------------- #
+    # ------------------------------------------------------------------ #
+    # History snapshots                                                  #
+    # ------------------------------------------------------------------ #
     def _capture_history_frame(self) -> Dict[str, Any]:
         return {
             "tick": self.tick,
@@ -101,85 +116,105 @@ class PetriEngine:
         return event
 
     def history_frame(self, seq: int) -> Dict[str, Any]:
-        """Return the snapshot at event seq (-1 = initial, len(events)-1 = latest)."""
-        idx = seq + 1  # history[0] = initial (before any events)
+        idx = seq + 1
         if idx < 0 or idx >= len(self._history):
             raise IndexError(f"no history frame for seq={seq}")
         return self._history[idx]
 
-    # ------------------------------------------------------------------- #
-    # Enabled-set                                                          #
-    # ------------------------------------------------------------------- #
-    def enabled_bindings(self, t: Transition) -> List[List[Token]]:
-        """Return every list of input tokens that could fire `t`."""
-        if not t.inputs:
-            # Source transitions: enabled iff guard accepts empty binding.
-            return [[]] if t.guard([]) else []
-        candidate_lists = [self.net.places[pid].tokens for pid in t.inputs]
-        if any(not c for c in candidate_lists):
-            return []
-        bindings: List[List[Token]] = []
-        for combo in product(*candidate_lists):
-            tokens = list(combo)
-            # disallow consuming the same token twice (same place repeated)
+    # ------------------------------------------------------------------ #
+    # Enabled bindings                                                    #
+    # ------------------------------------------------------------------ #
+    def enabled_bindings(
+        self, t: Transition,
+    ) -> List[Tuple[List[Token], Dict[str, Token]]]:
+        """Return [(consumed_tokens, var_binding), …] enabled right now."""
+        if not t.consume:
+            return [([], {})] if t.guard({}) else []
+
+        # For each input arc, list (token, partial_binding) candidates.
+        per_arc: List[List[Tuple[Token, Dict[str, Token]]]] = []
+        for arc in t.consume:
+            place_tokens = self.net.places[arc.place].tokens
+            options: List[Tuple[Token, Dict[str, Token]]] = []
+            for tok in place_tokens:
+                local: Dict[str, Token] = {arc.bind: tok}
+                if arc.unpack:
+                    if not all(role in tok.parts for role in arc.unpack):
+                        continue
+                    for role in arc.unpack:
+                        local[role] = tok.parts[role]
+                options.append((tok, local))
+            if not options:
+                return []
+            per_arc.append(options)
+
+        results: List[Tuple[List[Token], Dict[str, Token]]] = []
+        for combo in product(*per_arc):
+            tokens = [tok for tok, _ in combo]
             if len({id(tok) for tok in tokens}) != len(tokens):
                 continue
-            if t.guard(tokens):
-                bindings.append(tokens)
-        return bindings
+            merged: Dict[str, Token] = {}
+            ok = True
+            for _, local in combo:
+                for k, v in local.items():
+                    if k in merged and merged[k] is not v:
+                        ok = False
+                        break
+                    merged[k] = v
+                if not ok:
+                    break
+            if not ok:
+                continue
+            if not t.guard(MappingProxyType(merged)):
+                continue
+            results.append((tokens, merged))
+        return results
 
-    def enabled_transitions(self) -> List[Tuple[Transition, List[List[Token]]]]:
-        out: List[Tuple[Transition, List[List[Token]]]] = []
-        for t in self.net.transitions.values():
-            bs = self.enabled_bindings(t)
-            if bs:
-                out.append((t, bs))
-        return out
+    def enabled_transitions(
+        self,
+    ) -> List[Tuple[Transition, List[Tuple[List[Token], Dict[str, Token]]]]]:
+        return [
+            (t, bindings)
+            for t in self.net.transitions.values()
+            if (bindings := self.enabled_bindings(t))
+        ]
 
-    # ------------------------------------------------------------------- #
-    # Firing                                                               #
-    # ------------------------------------------------------------------- #
+    # ------------------------------------------------------------------ #
+    # Firing                                                              #
+    # ------------------------------------------------------------------ #
     def fire(
         self,
         transition_id: str,
         token_ids: Optional[Sequence[str]] = None,
     ) -> TransitionInstance:
-        """Consume input tokens and create a running TransitionInstance.
-
-        If `token_ids` is None, the first enabled binding is used.
-        """
         t = self.net.transitions[transition_id]
         bindings = self.enabled_bindings(t)
         if not bindings:
             raise RuntimeError(f"transition '{transition_id}' is not enabled")
 
-        binding = bindings[0]
+        consumed, binding = bindings[0]
         if token_ids is not None:
             wanted = list(token_ids)
-            for b in bindings:
-                if [tok.id for tok in b] == wanted:
-                    binding = b
+            for cands, b in bindings:
+                if [tok.id for tok in cands] == wanted:
+                    consumed, binding = cands, b
                     break
             else:
                 raise RuntimeError(
                     f"requested binding {wanted} is not enabled for '{transition_id}'"
                 )
 
-        # consume
-        for pid, tok in zip(t.inputs, binding):
-            self.net.places[pid].remove(tok)
+        for arc, tok in zip(t.consume, consumed):
+            self.net.places[arc.place].remove(tok)
 
         inst = TransitionInstance(
             id=uuid.uuid4().hex[:8],
             transition_id=t.id,
-            consumed=list(binding),
+            binding=dict(binding),
+            consumed=list(consumed),
             started_at=self.tick,
         )
-        inst._phase_remaining = t.phases[0].duration
-        # Pre-bind any resource ids into context for actions to use.
-        for tok in binding:
-            if isinstance(tok, ResourceToken):
-                inst.context.setdefault(f"{tok.resource_type}_id", tok.resource_id)
+        inst.phase_remaining = self._initial_remaining(t.phases[0])
         self.instances[inst.id] = inst
 
         self._record_event(Event(
@@ -188,50 +223,76 @@ class PetriEngine:
             payload={
                 "instance_id": inst.id,
                 "transition_id": t.id,
-                "consumed": [tok.to_dict() for tok in binding],
+                "consumed": [tok.to_dict() for tok in consumed],
+                "binding": {k: v.to_dict() for k, v in binding.items()},
                 "phase": t.phases[0].name,
             },
         ))
-        # Instant transitions complete immediately.
-        if t.total_duration() == 0:
+        if t.total_duration() == 0 and not t.phases[0].manual:
             self._complete(inst)
         return inst
 
-    # ------------------------------------------------------------------- #
-    # Phase advancement                                                    #
-    # ------------------------------------------------------------------- #
-    def step(self) -> int:
-        """Advance one engine tick; progress every running instance.
+    def _initial_remaining(self, phase: Phase) -> int:
+        return -1 if phase.manual else phase.duration
 
-        Returns the new tick count.
-        """
+    # ------------------------------------------------------------------ #
+    # Phase advancement                                                   #
+    # ------------------------------------------------------------------ #
+    def step(self) -> int:
+        """Advance one engine tick; progress every running instance."""
         self.tick += 1
         for inst in list(self.instances.values()):
             if inst.state is not InstanceState.RUNNING:
                 continue
             t = self.net.transitions[inst.transition_id]
-            inst._phase_remaining -= 1
-            if inst._phase_remaining > 0:
+            phase = t.phases[inst.phase_index]
+            # Manual phases (or operator-gated resources) stall on tick.
+            if phase.manual or self._is_resource_gated(inst):
                 continue
-            # phase finished
-            if inst.phase_index + 1 < len(t.phases):
-                inst.phase_index += 1
-                inst._phase_remaining = t.phases[inst.phase_index].duration
-                self._record_event(Event(
-                    type="phase_advanced",
-                    t=self.tick,
-                    payload={
-                        "instance_id": inst.id,
-                        "phase_index": inst.phase_index,
-                        "phase": t.phases[inst.phase_index].name,
-                    },
-                ))
-            else:
-                self._complete(inst)
+            inst.phase_remaining -= 1
+            if inst.phase_remaining > 0:
+                continue
+            self._advance_or_complete(inst, t)
         return self.tick
 
+    def complete_phase(self, instance_id: str) -> None:
+        """Operator-confirms the current phase finished."""
+        inst = self.instances[instance_id]
+        if inst.state is not InstanceState.RUNNING:
+            raise RuntimeError(f"instance '{instance_id}' is not running")
+        t = self.net.transitions[inst.transition_id]
+        self._advance_or_complete(inst, t)
+
+    def _advance_or_complete(self, inst: TransitionInstance, t: Transition) -> None:
+        if inst.phase_index + 1 < len(t.phases):
+            inst.phase_index += 1
+            inst.phase_remaining = self._initial_remaining(t.phases[inst.phase_index])
+            self._record_event(Event(
+                type="phase_advanced",
+                t=self.tick,
+                payload={
+                    "instance_id": inst.id,
+                    "phase_index": inst.phase_index,
+                    "phase": t.phases[inst.phase_index].name,
+                },
+            ))
+        else:
+            self._complete(inst)
+
+    def _is_resource_gated(self, inst: TransitionInstance) -> bool:
+        """True iff any consumed ResourceToken is operator-gated."""
+        if not self.manual_resources:
+            return False
+        from .tokens import ResourceToken
+        for tok in inst.binding.values():
+            if isinstance(tok, ResourceToken) and tok.resource_id in self.manual_resources:
+                return True
+        return False
+
+    # ------------------------------------------------------------------ #
+    # Forced completion / failure                                        #
+    # ------------------------------------------------------------------ #
     def complete_now(self, instance_id: str) -> None:
-        """Force a running instance to complete immediately (manual control)."""
         inst = self.instances[instance_id]
         if inst.state is not InstanceState.RUNNING:
             raise RuntimeError(f"instance '{instance_id}' is not running")
@@ -242,24 +303,26 @@ class PetriEngine:
         inst.state = InstanceState.FAILED
         inst.error = reason
         inst.finished_at = self.tick
-        # Return consumed tokens to their input places (compensation).
+        # Compensate: return consumed tokens to their original places.
         t = self.net.transitions[inst.transition_id]
-        for pid, tok in zip(t.inputs, inst.consumed):
-            self.net.places[pid].add(tok)
+        for arc, tok in zip(t.consume, inst.consumed):
+            self.net.places[arc.place].add(tok)
         self._record_event(Event(
             type="transition_failed",
             t=self.tick,
             payload={"instance_id": inst.id, "reason": reason},
         ))
 
-    # ------------------------------------------------------------------- #
-    # Internal                                                             #
-    # ------------------------------------------------------------------- #
+    # ------------------------------------------------------------------ #
+    # Output materialisation                                             #
+    # ------------------------------------------------------------------ #
     def _complete(self, inst: TransitionInstance) -> None:
         t = self.net.transitions[inst.transition_id]
-        produced = self._build_outputs(t, inst)
-        for pid, tok in produced:
-            self.net.places[pid].add(tok)
+        produced: List[Tuple[str, Token]] = []
+        for arc in t.produce:
+            tok = self._materialise(arc, inst.binding)
+            self.net.places[arc.place].add(tok)
+            produced.append((arc.place, tok))
         inst.state = InstanceState.DONE
         inst.finished_at = self.tick
         self._record_event(Event(
@@ -268,43 +331,39 @@ class PetriEngine:
             payload={
                 "instance_id": inst.id,
                 "transition_id": t.id,
-                "produced": [{"place": pid, "token": tok.to_dict()} for pid, tok in produced],
+                "produced": [
+                    {"place": pid, "token": tok.to_dict()} for pid, tok in produced
+                ],
             },
         ))
 
-    def _build_outputs(
-        self,
-        t: Transition,
-        inst: TransitionInstance,
-    ) -> List[Tuple[str, Token]]:
-        if t.output_builder is not None:
-            return list(t.output_builder(inst.consumed, inst))
-        # Default behavior:
-        #   - resource tokens recycle to their original input place
-        #     (i.e. robot_free → consume → robot_free again)
-        #   - non-resource tokens flow to each declared output place
-        out: List[Tuple[str, Token]] = []
-        non_resource = [tok for tok in inst.consumed if not isinstance(tok, ResourceToken)]
-        for pid, tok in zip(t.inputs, inst.consumed):
-            if isinstance(tok, ResourceToken):
-                out.append((pid, tok))
-        for pid in t.outputs:
-            if non_resource:
-                out.append((pid, non_resource[0]))
-            else:
-                out.append((pid, Token(kind="part")))
-        return out
+    @staticmethod
+    def _materialise(arc: OutputArc, binding: Mapping[str, Token]) -> Token:
+        if isinstance(arc.expr, Ref):
+            return binding[arc.expr.name]
+        # Pack: build a fresh composite token.
+        return pack_tokens(
+            {role: binding[role] for role in arc.expr.roles},
+            kind=arc.expr.kind,
+        )
 
-    # ------------------------------------------------------------------- #
-    # Snapshot for UI                                                      #
-    # ------------------------------------------------------------------- #
+    # ------------------------------------------------------------------ #
+    # Snapshot for UI                                                    #
+    # ------------------------------------------------------------------ #
     def snapshot(self) -> Dict[str, Any]:
-        enabled = []
-        for t, bindings in self.enabled_transitions():
-            enabled.append({
+        enabled = [
+            {
                 "transition_id": t.id,
-                "bindings": [[tok.to_dict() for tok in b] for b in bindings],
-            })
+                "bindings": [
+                    {
+                        "tokens": [tok.to_dict() for tok in cands],
+                        "vars": {k: v.to_dict() for k, v in b.items()},
+                    }
+                    for cands, b in bindings
+                ],
+            }
+            for t, bindings in self.enabled_transitions()
+        ]
         return {
             "tick": self.tick,
             "net": self.net.to_dict(),
@@ -314,4 +373,11 @@ class PetriEngine:
             ],
             "enabled": enabled,
             "event_count": len(self.events),
+            "manual_resources": sorted(self.manual_resources),
         }
+
+    def set_manual_resource(self, resource_id: str, manual: bool) -> None:
+        if manual:
+            self.manual_resources.add(resource_id)
+        else:
+            self.manual_resources.discard(resource_id)

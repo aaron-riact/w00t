@@ -1,33 +1,32 @@
 """Auto-fire schedulers.
 
-A `Scheduler` picks one (transition, binding) pair from the enabled set.
-Strategies are deliberately tiny — composition is handled at call sites.
+A `Scheduler.choose` picks one (transition, consumed-tokens) pair from the
+enabled set, or returns None when nothing fires. Strategies are deliberately
+tiny; composition is handled at call sites.
 """
 from __future__ import annotations
 
 import random
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .net import Transition
 from .tokens import Token
 
 
+# enabled_transitions emits (transition, [(consumed_tokens, binding_map), …])
+EnabledEntry = Tuple[Transition, List[Tuple[List[Token], Dict[str, Token]]]]
 Choice = Tuple[Transition, List[Token]]
 
 
 class Scheduler:
-    """Base class. `choose` returns one binding to fire, or None for idle."""
+    """Base class. `choose` returns one (transition, consumed) pair, or None."""
 
-    def choose(self, enabled: List[Tuple[Transition, List[List[Token]]]]) -> Optional[Choice]:
+    def choose(self, enabled: List[EnabledEntry]) -> Optional[Choice]:
         raise NotImplementedError
 
     @staticmethod
-    def _flatten(enabled):
-        out = []
-        for t, bindings in enabled:
-            for b in bindings:
-                out.append((t, b))
-        return out
+    def _flatten(enabled: List[EnabledEntry]) -> List[Choice]:
+        return [(t, consumed) for t, bindings in enabled for consumed, _ in bindings]
 
 
 class FirstAvailable(Scheduler):
@@ -46,7 +45,7 @@ class RandomChoice(Scheduler):
 
 
 class RoundRobin(Scheduler):
-    """Cycles through enabled transition ids — fair across competing transitions."""
+    """Cycles through enabled transitions — fair across competing transitions."""
 
     def __init__(self) -> None:
         self._cursor = 0
@@ -54,10 +53,8 @@ class RoundRobin(Scheduler):
     def choose(self, enabled):
         if not enabled:
             return None
-        ids = [t.id for t, _ in enabled]
-        self._cursor = self._cursor % len(ids)
-        # rotate starting point each call so winners change
-        ordered = enabled[self._cursor:] + enabled[: self._cursor]
-        self._cursor = (self._cursor + 1) % len(enabled)
-        t, bindings = ordered[0]
-        return (t, bindings[0])
+        idx = self._cursor % len(enabled)
+        self._cursor = (self._cursor + 1) % max(len(enabled), 1)
+        t, bindings = enabled[idx]
+        consumed, _ = bindings[0]
+        return (t, consumed)

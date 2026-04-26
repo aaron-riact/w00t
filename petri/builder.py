@@ -1,25 +1,25 @@
-"""Flow builder — declarative graph construction with named nodes.
+"""Flow builder — declarative graph construction with a small, ergonomic API.
 
-This is the recommended way to author scenarios in Python: name everything,
-connect by name, allow cycles, branches, and reuse via small helpers.
+Designed so authoring a scenario in Python reads like the YAML scenarios.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Iterable, List, Mapping, Optional, Sequence, Union
 
-from .net import NodeLayout, PetriNet, Phase, Place, Transition
+from .net import (
+    InputArc, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place, Ref,
+    Transition,
+)
 from .tokens import ResourceToken, Token
 
 
 class Flow:
     """Declarative builder for a `PetriNet`."""
 
-    def __init__(self, name: str = "flow") -> None:
-        self.net = PetriNet(name=name)
+    def __init__(self, name: str = "flow", description: str = "") -> None:
+        self.net = PetriNet(name=name, description=description)
 
-    # ------------------------------------------------------------------- #
-    # Nodes                                                                #
-    # ------------------------------------------------------------------- #
+    # ------------------------------------------------------------------ #
     def place(
         self,
         id: str,
@@ -28,60 +28,66 @@ class Flow:
         capacity: Optional[int] = None,
         x: float = 0.0,
         y: float = 0.0,
+        resource_pool: Optional[str] = None,
     ) -> Place:
-        p = Place(id=id, label=label or id, capacity=capacity,
-                  layout=NodeLayout(x, y))
-        self.net.add_place(p)
-        return p
+        return self.net.add_place(Place(
+            id=id, label=label or id, capacity=capacity,
+            layout=NodeLayout(x, y), resource_pool=resource_pool,
+        ))
 
     def transition(
         self,
         id: str,
         *,
         label: Optional[str] = None,
-        phases: Optional[List[Phase]] = None,
+        consume: Sequence[InputArc] = (),
+        produce: Sequence[OutputArc] = (),
+        phases: Optional[Sequence[Phase]] = None,
         guard=None,
-        output_builder=None,
         x: float = 0.0,
         y: float = 0.0,
         **metadata,
     ) -> Transition:
-        kwargs: Dict[str, Any] = {
-            "id": id,
-            "label": label or id,
-            "layout": NodeLayout(x, y),
-            "metadata": metadata,
-        }
-        if phases is not None:
-            kwargs["phases"] = list(phases)
+        kwargs = dict(
+            id=id,
+            label=label or id,
+            consume=list(consume),
+            produce=list(produce),
+            phases=list(phases) if phases is not None else [],
+            layout=NodeLayout(x, y),
+            metadata=dict(metadata),
+        )
         if guard is not None:
             kwargs["guard"] = guard
-        if output_builder is not None:
-            kwargs["output_builder"] = output_builder
-        t = Transition(**kwargs)
-        self.net.add_transition(t)
-        return t
+        return self.net.add_transition(Transition(**kwargs))
 
-    # ------------------------------------------------------------------- #
-    # Connections                                                          #
-    # ------------------------------------------------------------------- #
-    def connect(self, src, dst, weight: int = 1):
-        s = src.id if hasattr(src, "id") else src
-        d = dst.id if hasattr(dst, "id") else dst
-        return self.net.connect(s, d, weight=weight)
-
-    def chain(self, *nodes) -> None:
-        """Connect nodes in order: a → b → c → …"""
-        for a, b in zip(nodes, nodes[1:]):
-            self.connect(a, b)
-
-    # ------------------------------------------------------------------- #
     def build(self) -> PetriNet:
         return self.net
 
 
 # --------------------------------------------------------------------------- #
-# Resource pool                                                                #
+# Sugar — used by hand-authored scenarios and the YAML loader                #
+# --------------------------------------------------------------------------- #
+
+def consume(place: str, bind: str, *, unpack: Iterable[str] = ()) -> InputArc:
+    return InputArc(place=place, bind=bind, unpack=tuple(unpack))
+
+
+def emit(place: str, ref: str, *, is_return: bool = False) -> OutputArc:
+    return OutputArc(place=place, expr=Ref(ref), is_return=is_return)
+
+
+def emit_pack(
+    place: str, roles: Iterable[str], *,
+    kind: str = "composite", is_return: bool = False,
+) -> OutputArc:
+    return OutputArc(
+        place=place, expr=Pack(tuple(roles), kind=kind), is_return=is_return,
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Resource pool helper                                                        #
 # --------------------------------------------------------------------------- #
 
 class ResourcePool:
@@ -90,11 +96,13 @@ class ResourcePool:
     def __init__(self, place: Place, resource_type: str) -> None:
         self.place = place
         self.resource_type = resource_type
+        if place.resource_pool is None:
+            place.resource_pool = resource_type
 
-    def create(self, ids: List[str]) -> List[ResourceToken]:
-        tokens: List[ResourceToken] = []
+    def create(self, ids: Iterable[str]) -> List[ResourceToken]:
+        toks: List[ResourceToken] = []
         for rid in ids:
             tok = ResourceToken(resource_type=self.resource_type, resource_id=rid)
             self.place.add(tok)
-            tokens.append(tok)
-        return tokens
+            toks.append(tok)
+        return toks

@@ -1,28 +1,32 @@
-"""petri — a small, modern Petri-net engine for exploring resource-aware flows.
+"""petri — small, modern, declarative Petri-net engine.
 
 Layers:
-    petri.tokens      Token + ResourceToken value types.
-    petri.net         Place, Transition, Arc, PetriNet (structure).
-    petri.engine     PetriEngine + TransitionInstance (runtime + phases).
-    petri.events      Append-only event log used for replay / scrubbing.
-    petri.builder     Flow builder API (named graph construction).
-    petri.scheduler   Pluggable strategies for auto-fire mode.
-    petri.scenarios   Ready-to-run example flows.
-    petri.server      FastAPI app + SSE + static frontend.
+    petri.tokens       Token / ResourceToken / pack — composable token data.
+    petri.net          Place, Transition, InputArc, OutputArc, Ref/Pack, PetriNet.
+    petri.engine       PetriEngine + TransitionInstance (runtime).
+    petri.events       Append-only event log used for replay / scrubbing.
+    petri.builder      Flow builder + sugar (consume / emit / emit_pack).
+    petri.scheduler    Pluggable strategies for auto-fire mode.
+    petri.scenarios    Scenario loader (YAML).
+    petri.server       FastAPI app + SSE + static frontend.
 """
 
-from .tokens import Token, ResourceToken
-from .net import Place, Transition, Arc, PetriNet, Phase
+from .tokens import Token, ResourceToken, pack
+from .net import (
+    Place, Transition, PetriNet, Phase, NodeLayout,
+    InputArc, OutputArc, Ref, Pack,
+)
 from .engine import PetriEngine, TransitionInstance, InstanceState
 from .events import Event, EventLog
-from .builder import Flow, ResourcePool
+from .builder import Flow, ResourcePool, consume, emit, emit_pack
 from .scheduler import Scheduler, FirstAvailable, RandomChoice, RoundRobin
 
 __all__ = [
-    "Token", "ResourceToken",
-    "Place", "Transition", "Arc", "PetriNet", "Phase",
+    "Token", "ResourceToken", "pack",
+    "Place", "Transition", "PetriNet", "Phase", "NodeLayout",
+    "InputArc", "OutputArc", "Ref", "Pack",
     "PetriEngine", "TransitionInstance", "InstanceState",
     "Event", "EventLog",
-    "Flow", "ResourcePool",
+    "Flow", "ResourcePool", "consume", "emit", "emit_pack",
     "Scheduler", "FirstAvailable", "RandomChoice", "RoundRobin",
 ]

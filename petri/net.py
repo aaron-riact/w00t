@@ -1,39 +1,99 @@
-"""Static Petri net structure: Places, Transitions, Arcs.
+"""Static Petri net structure: arcs, places, transitions, layout.
 
-Runtime concerns (firing, instances, phases) live in `petri.engine`.
+This module is pure data. Runtime concerns live in `petri.engine`.
+
+The arc model is **declarative** (CPN-lite):
+
+    InputArc(place, bind="x", unpack=("part","robot"))
+        → consume one token from `place`, bind it to variable `x`.
+        → If `unpack` is given, the token must be composite and its
+          sub-tokens for those role names are exposed as independent
+          variables.
+
+    OutputArc(place, expr=Ref("x") | Pack(("part", "robot")))
+        → on completion, deposit a token in `place`. Ref emits the bound
+          variable as-is; Pack constructs a composite from named variables.
+
+This shape is small, type-safe, and trivially serialisable to YAML.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 from .tokens import Token
 
 
-# --------------------------------------------------------------------------- #
-# Layout                                                                      #
-# --------------------------------------------------------------------------- #
-
-@dataclass
+@dataclass(frozen=True)
 class NodeLayout:
     x: float = 0.0
     y: float = 0.0
 
 
-# --------------------------------------------------------------------------- #
-# Phases                                                                      #
-# --------------------------------------------------------------------------- #
-
-@dataclass
+@dataclass(frozen=True)
 class Phase:
-    """A named sub-step of a transition (e.g. APPROACH/CONTACT/RETREAT).
+    """A named sub-step of a transition.
 
-    `duration` is in engine ticks. The phase advances when its tick budget
-    is exhausted — keeping motion phases inside one transition (no graph
-    explosion) while remaining observable.
+    A phase with `manual=True` does NOT auto-advance with ticks; it waits
+    for an external `complete_phase` call. This is how an operator confirms
+    e.g. "machining done" or "wash finished".
     """
     name: str
     duration: int = 1
+    manual: bool = False
+
+
+# --------------------------------------------------------------------------- #
+# Output expressions                                                          #
+# --------------------------------------------------------------------------- #
+
+@dataclass(frozen=True)
+class Ref:
+    """Emit the bound token under variable `name`."""
+    name: str
+
+
+@dataclass(frozen=True)
+class Pack:
+    """Emit a composite token whose roles are bound variable names."""
+    roles: Tuple[str, ...]
+    kind: str = "composite"
+
+
+OutputExpr = Union[Ref, Pack]
+
+
+# --------------------------------------------------------------------------- #
+# Arcs                                                                        #
+# --------------------------------------------------------------------------- #
+
+@dataclass(frozen=True)
+class InputArc:
+    place: str
+    bind: str
+    unpack: Tuple[str, ...] = ()
+
+    def to_dict(self) -> Dict[str, Any]:
+        d: Dict[str, Any] = {"place": self.place, "bind": self.bind}
+        if self.unpack:
+            d["unpack"] = list(self.unpack)
+        return d
+
+
+@dataclass(frozen=True)
+class OutputArc:
+    place: str
+    expr: OutputExpr
+    # Display hint: arc represents a resource returning home; the UI may
+    # toggle these off to declutter.
+    is_return: bool = False
+
+    def to_dict(self) -> Dict[str, Any]:
+        if isinstance(self.expr, Ref):
+            e: Dict[str, Any] = {"ref": self.expr.name}
+        else:
+            e = {"pack": list(self.expr.roles), "kind": self.expr.kind}
+        return {"place": self.place, "expr": e, "is_return": self.is_return}
 
 
 # --------------------------------------------------------------------------- #
@@ -44,9 +104,12 @@ class Phase:
 class Place:
     id: str
     label: str = ""
-    capacity: Optional[int] = None        # None = unbounded
+    capacity: Optional[int] = None
     tokens: List[Token] = field(default_factory=list)
     layout: NodeLayout = field(default_factory=NodeLayout)
+    # Free tokens of these resource types live in this place. Optional
+    # display hint that the UI uses to render the resource panel.
+    resource_pool: Optional[str] = None
 
     def __post_init__(self) -> None:
         if not self.label:
@@ -67,6 +130,7 @@ class Place:
             "capacity": self.capacity,
             "tokens": [t.to_dict() for t in self.tokens],
             "layout": {"x": self.layout.x, "y": self.layout.y},
+            "resource_pool": self.resource_pool,
         }
 
 
@@ -74,17 +138,10 @@ class Place:
 # Transitions                                                                 #
 # --------------------------------------------------------------------------- #
 
-# A guard receives the candidate input tokens (in input-place order) and
-# returns True if the binding should be considered enabled.
-Guard = Callable[[Sequence[Token]], bool]
-
-# An output spec produces (place_id, Token) tuples to deposit on completion.
-# It receives the consumed tokens and the running instance for context.
-# Returning an empty list is legal (e.g. sink transitions).
-OutputBuilder = Callable[[Sequence[Token], "object"], List[Tuple[str, Token]]]
+Guard = Callable[[Mapping[str, Token]], bool]
 
 
-def _default_guard(_tokens: Sequence[Token]) -> bool:
+def _truthy(_b: Mapping[str, Token]) -> bool:
     return True
 
 
@@ -92,10 +149,9 @@ def _default_guard(_tokens: Sequence[Token]) -> bool:
 class Transition:
     id: str
     label: str = ""
-    inputs: List[str] = field(default_factory=list)        # place ids
-    outputs: List[str] = field(default_factory=list)       # default deposit places
-    guard: Guard = field(default=_default_guard)
-    output_builder: Optional[OutputBuilder] = None
+    consume: List[InputArc] = field(default_factory=list)
+    produce: List[OutputArc] = field(default_factory=list)
+    guard: Guard = field(default=_truthy)
     phases: List[Phase] = field(default_factory=list)
     layout: NodeLayout = field(default_factory=NodeLayout)
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -105,34 +161,53 @@ class Transition:
             self.label = self.id
         if not self.phases:
             self.phases = [Phase("run", duration=1)]
+        self._validate()
+
+    def _validate(self) -> None:
+        bound: set[str] = set()
+        for a in self.consume:
+            if a.bind in bound:
+                raise ValueError(
+                    f"transition {self.id!r}: variable {a.bind!r} bound twice"
+                )
+            bound.add(a.bind)
+            for u in a.unpack:
+                if u in bound:
+                    raise ValueError(
+                        f"transition {self.id!r}: unpack role {u!r} shadows existing var"
+                    )
+                bound.add(u)
+        for a in self.produce:
+            if isinstance(a.expr, Ref):
+                if a.expr.name not in bound:
+                    raise ValueError(
+                        f"transition {self.id!r}: output ref {a.expr.name!r} "
+                        f"is not bound by any input arc"
+                    )
+            else:
+                missing = [r for r in a.expr.roles if r not in bound]
+                if missing:
+                    raise ValueError(
+                        f"transition {self.id!r}: pack roles {missing} "
+                        f"are not bound by any input arc"
+                    )
 
     def total_duration(self) -> int:
-        return sum(p.duration for p in self.phases)
+        return sum(0 if p.manual else p.duration for p in self.phases)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
             "label": self.label,
-            "inputs": list(self.inputs),
-            "outputs": list(self.outputs),
-            "phases": [{"name": p.name, "duration": p.duration} for p in self.phases],
+            "consume": [a.to_dict() for a in self.consume],
+            "produce": [a.to_dict() for a in self.produce],
+            "phases": [
+                {"name": p.name, "duration": p.duration, "manual": p.manual}
+                for p in self.phases
+            ],
             "layout": {"x": self.layout.x, "y": self.layout.y},
             "metadata": dict(self.metadata),
         }
-
-
-# --------------------------------------------------------------------------- #
-# Arcs (display only — semantics live on Transition.inputs/outputs)           #
-# --------------------------------------------------------------------------- #
-
-@dataclass
-class Arc:
-    src: str
-    dst: str
-    weight: int = 1
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {"src": self.src, "dst": self.dst, "weight": self.weight}
 
 
 # --------------------------------------------------------------------------- #
@@ -142,11 +217,10 @@ class Arc:
 @dataclass
 class PetriNet:
     name: str = "net"
+    description: str = ""
     places: Dict[str, Place] = field(default_factory=dict)
     transitions: Dict[str, Transition] = field(default_factory=dict)
-    arcs: List[Arc] = field(default_factory=list)
 
-    # ------------------------------------------------------------------- #
     def add_place(self, place: Place) -> Place:
         if place.id in self.places:
             raise ValueError(f"duplicate place id: {place.id}")
@@ -156,26 +230,58 @@ class PetriNet:
     def add_transition(self, transition: Transition) -> Transition:
         if transition.id in self.transitions:
             raise ValueError(f"duplicate transition id: {transition.id}")
+        for arc in transition.consume:
+            if arc.place not in self.places:
+                raise ValueError(f"unknown input place: {arc.place}")
+        for arc in transition.produce:
+            if arc.place not in self.places:
+                raise ValueError(f"unknown output place: {arc.place}")
         self.transitions[transition.id] = transition
         return transition
 
-    def connect(self, src: str, dst: str, weight: int = 1) -> Arc:
-        if src in self.places and dst in self.transitions:
-            self.transitions[dst].inputs.append(src)
-        elif src in self.transitions and dst in self.places:
-            self.transitions[src].outputs.append(dst)
-        else:
-            raise ValueError(
-                f"arc must go place→transition or transition→place: {src!r} → {dst!r}"
+    def arcs(self) -> List[Dict[str, Any]]:
+        """Display-only arc list, derived from declarative inscriptions."""
+        out: List[Dict[str, Any]] = []
+        for t in self.transitions.values():
+            for arc in t.consume:
+                out.append({
+                    "src": arc.place, "dst": t.id, "kind": "in",
+                    "bind": arc.bind, "is_return": False,
+                })
+            for arc in t.produce:
+                out.append({
+                    "src": t.id, "dst": arc.place, "kind": "out",
+                    "is_return": arc.is_return,
+                })
+        return out
+
+    def with_layout(self, layouts: Mapping[str, Mapping[str, float]]) -> "PetriNet":
+        """Return a copy with positions overridden from a {id: {x,y}} map."""
+        def new_layout(node_id: str, current: NodeLayout) -> NodeLayout:
+            override = layouts.get(node_id)
+            if override is None:
+                return current
+            return NodeLayout(
+                x=float(override.get("x", current.x)),
+                y=float(override.get("y", current.y)),
             )
-        arc = Arc(src=src, dst=dst, weight=weight)
-        self.arcs.append(arc)
-        return arc
+        return replace(
+            self,
+            places={
+                pid: replace(p, layout=new_layout(pid, p.layout))
+                for pid, p in self.places.items()
+            },
+            transitions={
+                tid: replace(t, layout=new_layout(tid, t.layout))
+                for tid, t in self.transitions.items()
+            },
+        )
 
     def to_dict(self) -> Dict[str, Any]:
         return {
             "name": self.name,
+            "description": self.description,
             "places": [p.to_dict() for p in self.places.values()],
             "transitions": [t.to_dict() for t in self.transitions.values()],
-            "arcs": [a.to_dict() for a in self.arcs],
+            "arcs": self.arcs(),
         }
