@@ -1,0 +1,141 @@
+# petri
+
+A small **coloured Petri-net** runner with a live SVG front-end, designed for
+exploring discrete-event manufacturing scenarios (machine tending, washing
+lines, parts transfer) and reasoning about resource contention.
+
+The core engine is hardware-agnostic — scenarios are described in **YAML**
+and loaded at startup. There are no robots, CNCs or washers in the Python
+code; just places, transitions, arcs, phases and tokens.
+
+## Quick start
+
+```bash
+.venv/bin/pip install -e .                  # or install fastapi sse-starlette pyyaml uvicorn
+.venv/bin/python -m petri                   # → http://127.0.0.1:8000
+```
+
+`python -m petri --scenario wash_heavy` switches the initial scene; the
+dropdown in the top-bar lets you switch any time without restarting.
+
+## Concepts
+
+- **Place** — holds a multiset of tokens, optionally bounded by `capacity`.
+  A place with `resource_pool: <type>` is the home of a fixed set of
+  resource tokens (robots, CNCs, washers).
+- **Token** — frozen, hashable. Carries a `kind`, a free-form `data` map,
+  and may be **composite**: a token whose `parts` field maps roles to
+  sub-tokens (e.g. `holding_in = {part, robot, cnc}`). Composites are the
+  way the engine expresses "the robot is busy holding this part on its
+  way to *that* CNC" — a single token, indivisible at the multiset level,
+  that simultaneously occupies the robot, the part *and* the reserved
+  CNC slot.
+- **Transition** — declarative arcs only:
+  - `consume` arcs bind input tokens to variables, with optional `unpack`
+    that exposes the parts of a composite by role.
+  - `produce` arcs reference variables (`ref:`) or repackage them into
+    new composites (`pack:`). `is_return: true` marks arcs that just
+    return resources to their pool — the UI can hide them.
+  - `phases` are a sequence of `(name, duration)` steps. A phase with
+    `manual: true` halts until an operator confirms it via the UI or
+    `POST /api/complete-phase/{instance_id}`.
+- **Manual resource gates** — at runtime, any resource (e.g. `CNC_A`) can
+  be put into "manual" mode via the resource chip in the side panel; any
+  phase whose binding includes that resource then waits for confirmation.
+
+## Scenarios
+
+YAML scenarios live in `petri/scenarios/`:
+
+- `machine_tending.yaml` — 1 robot, 2 CNCs, 1 washer, 5 raw parts.
+  Demonstrates composite tokens reserving the CNC slot at pick time so
+  the robot is genuinely unavailable while it's holding a part.
+- `wash_heavy.yaml` — 1 CNC, 3 washers; the wash phase is 3× the cut
+  phase, so washers parallelise.
+
+A scenario file is a 1:1 mapping to the dataclasses in `petri.net`:
+
+```yaml
+name: machine_tending
+description: 1 robot, 2 CNCs, 1 washer
+places:
+  raw:        { label: Raw stock,  x: 80,  y: 100, tokens: [{label: P1}, ...] }
+  robot_free: { label: Robot free, x: 80,  y: 220, resource_pool: robot,
+                tokens: [{resource: { type: robot, id: R1 }}] }
+  ...
+transitions:
+  pick:
+    x: 280
+    y: 160
+    consume:
+      - { place: raw,        bind: part }
+      - { place: robot_free, bind: robot }
+      - { place: cnc_free,   bind: cnc }
+    produce:
+      - { place: holding_in, pack: { roles: [part, robot, cnc], kind: holding_in } }
+    phases:
+      - { name: grasp, duration: 1 }
+```
+
+## Architecture
+
+```
+petri/
+  tokens.py          Token, ResourceToken, pack()
+  net.py             InputArc / OutputArc / Ref / Pack / Place / Transition / PetriNet
+  engine.py          PetriEngine — fire / step / complete_phase / fail
+  events.py          append-only event log; powers the history scrubber
+  scheduler.py       FirstAvailable, RandomChoice, RoundRobin
+  builder.py         programmatic Flow() builder (used in tests)
+  scenarios/         YAML loader + bundled .yaml files
+  server.py          FastAPI + SSE pub/sub
+  static/            single-page UI (vanilla JS, SVG)
+```
+
+### HTTP API
+
+| Method · path                                | Purpose                                       |
+| -------------------------------------------- | --------------------------------------------- |
+| `GET  /api/state`                            | Full snapshot                                 |
+| `GET  /api/scenarios`                        | List of loadable YAMLs                        |
+| `GET  /api/events`                           | Event log                                     |
+| `GET  /api/history/{seq}`                    | Marking + instances at event `seq`            |
+| `GET  /api/stream`                           | **SSE** stream of snapshots (push)            |
+| `GET  /api/layout?scenario=…`                | Saved layout for a scenario                   |
+| `POST /api/fire`                             | Fire a transition                             |
+| `POST /api/step`                             | Single-tick auto-loop iteration               |
+| `POST /api/auto`                             | Toggle continuous mode                        |
+| `POST /api/scheduler`                        | Swap scheduler                                |
+| `POST /api/reset`                            | Reset (optionally switching scenario)         |
+| `POST /api/complete-phase/{instance_id}`     | Confirm a manual phase                        |
+| `POST /api/manual-resource`                  | Toggle a per-resource manual gate             |
+| `POST /api/layout`                           | Persist node positions to `.petri-layout/`    |
+
+### Key design decisions
+
+- **Composite tokens, not callbacks.** Output arcs are pure data
+  (`Ref(name)` or `Pack(roles, kind)`); the engine materialises them by
+  consulting the input binding. This is what lets scenarios live in
+  YAML at all.
+- **Robot is unavailable while holding a part.** Implemented by *reserving
+  the destination at pick time* — the `pick` transition consumes the CNC
+  slot and produces the composite `holding_in = {part, robot, cnc}`.
+  The robot only re-enters `robot_free` after `load`. (See
+  `tests/test_petri_core.py::test_robot_is_unavailable_while_holding_a_part`.)
+- **SSE, not polling.** `Session._publish()` fans out the latest snapshot
+  to every subscriber's queue with drop-oldest backpressure. A slow
+  client never blocks the engine.
+- **Step is unified with Auto.** `POST /api/step` runs exactly one
+  iteration of the auto-loop body (fire scheduler choice + tick), so the
+  Step button and the Auto loop produce identical traces.
+- **Layout persistence.** Drag any node in edit mode; on toggle-off the
+  positions are POSTed and saved under a hidden `.petri-layout/`
+  directory. The next time that scenario loads, `PetriNet.with_layout`
+  applies them.
+
+## Tests
+
+```bash
+.venv/bin/pytest         # 91 tests across engine, scenarios, server
+.venv/bin/python scripts/sse_smoke.py    # live SSE end-to-end check
+```
