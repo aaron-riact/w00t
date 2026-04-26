@@ -74,6 +74,38 @@ class PetriEngine:
         self.events = EventLog()
         self.instances: Dict[str, TransitionInstance] = {}
         self.tick: int = 0
+        # history[N] = full snapshot AFTER event N has been applied;
+        # history[-1] is the snapshot before any events (i.e. initial marking).
+        # Captured eagerly so the UI scrubber can rewind cheaply.
+        self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
+
+    # ------------------------------------------------------------------- #
+    # History capture                                                      #
+    # ------------------------------------------------------------------- #
+    def _capture_history_frame(self) -> Dict[str, Any]:
+        return {
+            "tick": self.tick,
+            "marking": {
+                pid: [tok.to_dict() for tok in p.tokens]
+                for pid, p in self.net.places.items()
+            },
+            "instances": [
+                inst.to_dict(self.net.transitions[inst.transition_id])
+                for inst in self.instances.values()
+            ],
+        }
+
+    def _record_event(self, event: Event) -> Event:
+        self.events.append(event)
+        self._history.append(self._capture_history_frame())
+        return event
+
+    def history_frame(self, seq: int) -> Dict[str, Any]:
+        """Return the snapshot at event seq (-1 = initial, len(events)-1 = latest)."""
+        idx = seq + 1  # history[0] = initial (before any events)
+        if idx < 0 or idx >= len(self._history):
+            raise IndexError(f"no history frame for seq={seq}")
+        return self._history[idx]
 
     # ------------------------------------------------------------------- #
     # Enabled-set                                                          #
@@ -150,7 +182,7 @@ class PetriEngine:
                 inst.context.setdefault(f"{tok.resource_type}_id", tok.resource_id)
         self.instances[inst.id] = inst
 
-        self.events.append(Event(
+        self._record_event(Event(
             type="transition_fired",
             t=self.tick,
             payload={
@@ -185,7 +217,7 @@ class PetriEngine:
             if inst.phase_index + 1 < len(t.phases):
                 inst.phase_index += 1
                 inst._phase_remaining = t.phases[inst.phase_index].duration
-                self.events.append(Event(
+                self._record_event(Event(
                     type="phase_advanced",
                     t=self.tick,
                     payload={
@@ -214,7 +246,7 @@ class PetriEngine:
         t = self.net.transitions[inst.transition_id]
         for pid, tok in zip(t.inputs, inst.consumed):
             self.net.places[pid].add(tok)
-        self.events.append(Event(
+        self._record_event(Event(
             type="transition_failed",
             t=self.tick,
             payload={"instance_id": inst.id, "reason": reason},
@@ -230,7 +262,7 @@ class PetriEngine:
             self.net.places[pid].add(tok)
         inst.state = InstanceState.DONE
         inst.finished_at = self.tick
-        self.events.append(Event(
+        self._record_event(Event(
             type="transition_completed",
             t=self.tick,
             payload={

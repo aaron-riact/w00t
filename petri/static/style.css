@@ -1,0 +1,207 @@
+/* petri — modern dark UI with vibrant accents */
+:root {
+  --bg:        #0b0e14;
+  --bg-soft:   #131826;
+  --bg-card:   #1a2032;
+  --line:      #2a3042;
+  --text:      #e6e9f0;
+  --muted:     #8892a8;
+  --accent:    #7c5cff;     /* purple */
+  --ok:        #34d399;     /* green */
+  --warn:      #fbbf24;
+  --danger:    #f87171;
+  --info:      #38bdf8;
+  --pink:      #f472b6;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: radial-gradient(1200px 600px at 20% -10%, #1a1530 0%, transparent 60%),
+              radial-gradient(1000px 500px at 110% 110%, #102032 0%, transparent 60%),
+              var(--bg);
+  color: var(--text);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* topbar */
+.topbar {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(11,14,20,0.7);
+  backdrop-filter: blur(10px);
+  gap: 18px;
+}
+.brand { display: flex; align-items: center; gap: 10px; }
+.brand h1 { font-size: 18px; margin: 0; letter-spacing: .04em; }
+.dot {
+  width: 10px; height: 10px; border-radius: 50%;
+  background: linear-gradient(135deg, var(--accent), var(--pink));
+  box-shadow: 0 0 14px var(--accent);
+}
+.tag {
+  font-size: 12px; color: var(--muted);
+  border: 1px solid var(--line); padding: 2px 8px; border-radius: 999px;
+}
+.controls { display: flex; gap: 10px; align-items: center; }
+.controls .speed, .controls .sched {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; color: var(--muted);
+}
+.controls input[type=range] { accent-color: var(--accent); width: 120px; }
+.controls select {
+  background: var(--bg-card); color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 4px 6px; font-size: 12px;
+}
+.meta { font-size: 12px; color: var(--muted); }
+.meta strong { color: var(--text); margin: 0 2px; }
+
+/* buttons */
+.btn {
+  cursor: pointer;
+  background: var(--bg-card);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 13px;
+  transition: all .15s;
+}
+.btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+.btn.primary {
+  background: linear-gradient(135deg, var(--accent), var(--pink));
+  border-color: transparent;
+}
+.btn.primary:hover { filter: brightness(1.1); }
+.btn.ghost { background: transparent; }
+.btn.small { font-size: 11px; padding: 4px 8px; }
+
+/* layout */
+.grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1fr 320px;
+  min-height: 0;
+}
+
+.graph-panel {
+  position: relative;
+  overflow: hidden;
+  background:
+    linear-gradient(transparent 95%, rgba(124,92,255,0.04) 95%),
+    linear-gradient(90deg, transparent 95%, rgba(124,92,255,0.04) 95%);
+  background-size: 32px 32px;
+}
+#graph { width: 100%; height: 100%; }
+
+.side {
+  background: var(--bg-soft);
+  border-left: 1px solid var(--line);
+  padding: 14px 14px 60px;
+  overflow-y: auto;
+}
+.side h3 {
+  margin: 8px 0 6px;
+  font-size: 11px; letter-spacing: .15em; text-transform: uppercase;
+  color: var(--muted);
+}
+.enabled, .running { list-style: none; padding: 0; margin: 0 0 16px; }
+.enabled li, .running li {
+  background: var(--bg-card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all .15s;
+}
+.enabled li { border-left: 3px solid var(--ok); }
+.enabled li:hover { transform: translateX(2px); border-color: var(--ok); background: #1f2a3a; }
+.running li { border-left: 3px solid var(--info); cursor: default; }
+.running li.failed { border-left-color: var(--danger); }
+.running li .phase {
+  display: inline-block; margin-left: 6px;
+  font-size: 10px; color: var(--info);
+  background: rgba(56,189,248,0.1);
+  border: 1px solid rgba(56,189,248,0.3);
+  padding: 1px 6px; border-radius: 999px;
+}
+.running li button { float: right; }
+
+/* scrubber */
+.scrubber {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 18px; border-top: 1px solid var(--line);
+  background: rgba(11,14,20,0.85);
+  backdrop-filter: blur(10px);
+}
+.scrubber input[type=range] {
+  flex: 1; accent-color: var(--accent);
+}
+#scrubLabel { font-size: 12px; color: var(--muted); min-width: 120px; }
+
+/* SVG nodes */
+.place {
+  fill: var(--bg-card); stroke: var(--line); stroke-width: 2;
+  transition: stroke .2s, fill .2s;
+}
+.place.has-tokens { stroke: var(--accent); }
+.place-label {
+  fill: var(--text); font-size: 11px; text-anchor: middle;
+  pointer-events: none; user-select: none;
+}
+.token {
+  fill: var(--ok); stroke: #08231a; stroke-width: 1;
+}
+.token.resource { fill: var(--warn); }
+.token.resource.cnc { fill: var(--info); }
+.token.resource.washer { fill: var(--pink); }
+.token-label {
+  font-size: 8px; fill: #08231a; text-anchor: middle;
+  pointer-events: none; user-select: none; font-weight: 700;
+}
+.token-count {
+  font-size: 10px; fill: var(--text); text-anchor: middle;
+  pointer-events: none; user-select: none; font-weight: 700;
+}
+
+.transition {
+  fill: var(--bg-card); stroke: var(--muted); stroke-width: 2;
+  cursor: pointer; transition: all .15s;
+}
+.transition.enabled { stroke: var(--ok); fill: rgba(52,211,153,0.12); }
+.transition.running { stroke: var(--info); fill: rgba(56,189,248,0.18); }
+.transition.failed  { stroke: var(--danger); fill: rgba(248,113,113,0.18); }
+.transition.enabled:hover {
+  stroke-width: 3; filter: drop-shadow(0 0 8px var(--ok));
+}
+.transition-label {
+  fill: var(--text); font-size: 11px; text-anchor: middle;
+  pointer-events: none; user-select: none;
+}
+.transition-phase {
+  fill: var(--info); font-size: 9px; text-anchor: middle;
+  pointer-events: none; user-select: none;
+}
+
+.arc {
+  stroke: var(--muted); stroke-width: 1.5; fill: none;
+  color: var(--muted);          /* drives marker fill */
+  transition: stroke .15s, color .15s;
+}
+.arc.live { stroke: var(--accent); color: var(--accent); }
+
+/* small flourishes */
+@keyframes pulse {
+  0%,100% { opacity: 1; }
+  50%     { opacity: 0.6; }
+}
+.transition.running { animation: pulse 1.4s ease-in-out infinite; }

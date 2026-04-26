@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>petri — exploratory net runner</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="dot"></span>
+      <h1>petri</h1>
+      <span class="tag" id="scenarioName">…</span>
+    </div>
+    <div class="controls">
+      <button id="btnStep"      class="btn">Step ▸</button>
+      <button id="btnAuto"      class="btn primary">Auto ▶</button>
+      <button id="btnReset"     class="btn ghost">Reset</button>
+      <label class="speed">
+        Speed
+        <input id="tickMs" type="range" min="40" max="800" value="250" step="20" />
+        <span id="tickMsLabel">250ms</span>
+      </label>
+      <label class="sched">
+        Scheduler
+        <select id="scheduler">
+          <option value="round_robin">round-robin</option>
+          <option value="first">first-available</option>
+          <option value="random">random</option>
+        </select>
+      </label>
+    </div>
+    <div class="meta">
+      tick <strong id="tick">0</strong>
+      · events <strong id="evCount">0</strong>
+    </div>
+  </header>
+
+  <main class="grid">
+    <section class="graph-panel">
+      <svg id="graph" viewBox="0 0 1400 560" preserveAspectRatio="xMidYMid meet">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 Z" fill="currentColor" />
+          </marker>
+        </defs>
+        <g id="arcs"></g>
+        <g id="places"></g>
+        <g id="transitions"></g>
+      </svg>
+    </section>
+
+    <aside class="side">
+      <h3>Enabled</h3>
+      <ul id="enabledList" class="enabled"></ul>
+      <h3>Running</h3>
+      <ul id="runningList" class="running"></ul>
+    </aside>
+  </main>
+
+  <footer class="scrubber">
+    <button id="btnLive" class="btn ghost small">Live</button>
+    <input id="scrub" type="range" min="-1" max="-1" value="-1" />
+    <span id="scrubLabel">live</span>
+  </footer>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>
