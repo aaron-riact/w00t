@@ -83,9 +83,19 @@ class Session:
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.scheduler_name = "round_robin"
         self.scheduler: Scheduler = SCHEDULERS[self.scheduler_name]()
-        self.auto = False
+        # Pump (server-side timer) is orthogonal across two booleans:
+        #   running         — the timer ticks the engine at `tick_ms`
+        #   with_scheduler  — each tick the scheduler also fires one
+        #                     enabled transition
+        # → (False, _)        nothing happens automatically
+        # → (True, False)     "Run": time advances, no transitions fire
+        # → (True, True)      "Auto": full simulation
+        # The pump is shared across all clients (this is a multi-user
+        # system: any subscriber sees the same engine state via SSE).
+        self.running = False
+        self.with_scheduler = True
         self.tick_ms = 250
-        self._auto_task: Optional[asyncio.Task[None]] = None
+        self._pump_task: Optional[asyncio.Task[None]] = None
         self._lock = asyncio.Lock()
         # Async push: each subscriber gets a queue with the latest snapshot.
         self._subscribers: List[asyncio.Queue[Dict[str, Any]]] = []
@@ -132,7 +142,11 @@ class Session:
         s = self.engine.snapshot()
         s["scenario"] = self.scenario_id
         s["scheduler"] = self.scheduler_name
-        s["auto"] = self.auto
+        s["running"] = self.running
+        s["with_scheduler"] = self.with_scheduler
+        # Backwards-compatible alias: clients that still read `auto`
+        # see it iff a full simulation pump is running.
+        s["auto"] = self.running and self.with_scheduler
         s["tick_ms"] = self.tick_ms
         return s
 
@@ -152,51 +166,69 @@ class Session:
 
 
 # --------------------------------------------------------------------------- #
-# Auto-run loop                                                                #
+# Pump loop                                                                    #
 # --------------------------------------------------------------------------- #
+#
+# One server-side timer per Session. While `running` is true the loop ticks
+# the engine at `tick_ms`, optionally also asking the scheduler to fire one
+# enabled transition each tick. Splitting the two responsibilities means
+# clients can advance time (e.g. to satisfy a min_age dwell guard) without
+# provoking the scheduler to fire other transitions.
+#
+# This is a multi-user system: every connected client observes the same
+# pump via the SSE stream; toggling Run / Auto from one tab affects all.
 
-async def auto_loop(session: Session) -> None:
-    """Drive the engine forward until both queue AND running set are idle.
+def _step_once(session: "Session") -> None:
+    """One pump iteration: optionally fire a scheduled transition, then tick."""
+    if session.with_scheduler:
+        choice = session.scheduler.choose(session.engine.enabled_transitions())
+        if choice is not None:
+            t, consumed = choice
+            try:
+                session.engine.fire(t.id, [tok.id for tok in consumed])
+            except RuntimeError:
+                pass  # raced with a manual fire; ignore
+    session.engine.tick()
 
-    We stop ONLY when there are no enabled transitions AND no running
-    instances — the previous bug stopped as soon as nothing was firing
-    in the same iteration as nothing was running."""
+
+def _is_idle(session: "Session") -> bool:
+    """Pump can stop autonomously only when nothing is happening AND
+    nothing further could happen via the scheduler. With scheduler off,
+    we also consider 'no running instance' as idle (nothing to advance)."""
+    eng = session.engine
+    running = any(i.state.value == "running" for i in eng.instances.values())
+    if running:
+        return False
+    if session.with_scheduler:
+        return not eng.enabled_transitions()
+    return True
+
+
+async def pump_loop(session: "Session") -> None:
     try:
-        while session.auto:
+        while session.running:
             async with session._lock:
-                choice = session.scheduler.choose(session.engine.enabled_transitions())
-                if choice is not None:
-                    t, consumed = choice
-                    try:
-                        session.engine.fire(t.id, [tok.id for tok in consumed])
-                    except RuntimeError:
-                        pass  # someone else fired in the meantime
-                session.engine.tick()
-                running = any(
-                    i.state.value == "running"
-                    for i in session.engine.instances.values()
-                )
-                still_enabled = bool(session.engine.enabled_transitions())
-                if not running and not still_enabled:
-                    session.auto = False
+                _step_once(session)
+                if _is_idle(session):
+                    session.running = False
                 session._publish()
-                if not session.auto:
+                if not session.running:
                     return
             await asyncio.sleep(session.tick_ms / 1000.0)
     except asyncio.CancelledError:
         pass
 
 
-async def stop_auto(session: Session) -> None:
-    session.auto = False
-    task = session._auto_task
+async def stop_pump(session: "Session") -> None:
+    session.running = False
+    task = session._pump_task
     if task is not None:
         task.cancel()
         try:
             await task
         except (asyncio.CancelledError, BaseException):
             pass
-        session._auto_task = None
+        session._pump_task = None
 
 
 # --------------------------------------------------------------------------- #
@@ -216,8 +248,18 @@ class SchedulerRequest(BaseModel):
     name: str
 
 
-class AutoRequest(BaseModel):
-    enabled: bool
+class PumpRequest(BaseModel):
+    """Configure the server-side pump.
+
+    `enabled`        — start/stop the timer.
+    `with_scheduler` — if True, each tick also fires a scheduler choice
+                       (full simulation ≡ "Auto"). If False, time
+                       advances but no transitions fire (≡ "Run").
+    `tick_ms`        — update the cadence; persisted across toggles.
+    All fields are optional so a client can adjust one knob at a time.
+    """
+    enabled: Optional[bool] = None
+    with_scheduler: Optional[bool] = None
     tick_ms: Optional[int] = None
 
 
@@ -245,7 +287,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
-        await stop_auto(app.state.session)
+        await stop_pump(app.state.session)
 
     app = FastAPI(title="petri", version="0.2", lifespan=lifespan)
     app.state.session = Session(config)
@@ -311,22 +353,32 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
             session._publish()
             return {"instance_id": inst.id, "state": session.snapshot()}
 
-    @app.post("/api/step")
-    async def step() -> Dict[str, Any]:
-        """One unified step: fire a scheduled transition AND tick once.
+    @app.post("/api/tick")
+    async def tick_endpoint() -> Dict[str, Any]:
+        """Advance the engine clock by one tick. No firing.
 
-        This is the same operation the auto-loop performs each iteration,
-        so Step and Auto stay conceptually identical."""
+        This is the verb that ages tokens (so dwell-time guards can
+        eventually be satisfied) and progresses running phases without
+        provoking the scheduler. Pair this with explicit clicks to
+        fire transitions for fully manual stepping.
+        """
         session: Session = app.state.session
         async with session._lock:
-            choice = session.scheduler.choose(session.engine.enabled_transitions())
-            if choice is not None:
-                t, consumed = choice
-                try:
-                    session.engine.fire(t.id, [tok.id for tok in consumed])
-                except RuntimeError:
-                    pass
             session.engine.tick()
+            session._publish()
+            return session.snapshot()
+
+    @app.post("/api/step")
+    async def step() -> Dict[str, Any]:
+        """Fire one scheduled transition AND tick once.
+
+        This is exactly one iteration of the pump in `with_scheduler`
+        mode — Step and Auto produce identical traces, so the manual
+        button stays a faithful single-step of the simulation.
+        """
+        session: Session = app.state.session
+        async with session._lock:
+            _step_once(session)
             session._publish()
             return session.snapshot()
 
@@ -344,7 +396,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
     @app.post("/api/reset")
     async def reset(req: ResetRequest) -> Dict[str, Any]:
         session: Session = app.state.session
-        await stop_auto(session)
+        await stop_pump(session)
         async with session._lock:
             session.reset(req.scenario)
             session._publish()
@@ -358,15 +410,25 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         return session.snapshot()
 
     @app.post("/api/auto")
-    async def set_auto(req: AutoRequest) -> Dict[str, Any]:
+    async def configure_pump(req: PumpRequest) -> Dict[str, Any]:
+        """Configure the server-side pump.
+
+        Endpoint kept under \"/api/auto\" for backwards compatibility —
+        the request body now exposes both knobs (`enabled`,
+        `with_scheduler`) so a single endpoint covers Auto, Run, Tick
+        cadence and Step cadence.
+        """
         session: Session = app.state.session
         if req.tick_ms is not None:
             session.tick_ms = max(20, int(req.tick_ms))
-        if req.enabled and not session.auto:
-            session.auto = True
-            session._auto_task = asyncio.create_task(auto_loop(session))
-        elif not req.enabled and session.auto:
-            await stop_auto(session)
+        if req.with_scheduler is not None:
+            session.with_scheduler = bool(req.with_scheduler)
+        if req.enabled is not None:
+            if req.enabled and not session.running:
+                session.running = True
+                session._pump_task = asyncio.create_task(pump_loop(session))
+            elif not req.enabled and session.running:
+                await stop_pump(session)
         session._publish()
         return session.snapshot()
 

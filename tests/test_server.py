@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from typing import Any, Dict, List
 
 import pytest
@@ -75,6 +76,57 @@ def test_step_is_unified_with_auto(client):
     client.post("/api/step")
     state2 = client.get("/api/state").json()
     assert state2["event_count"] >= 1     # at least transition_fired
+
+
+def test_tick_advances_clock_without_firing(client):
+    """/api/tick is a time-only verb: clock advances; scheduler stays silent.
+
+    Even though `pick` is enabled at start, /api/tick must NOT fire it.
+    This is what lets a user advance time (to satisfy a min_age dwell
+    guard, or progress a running phase) without provoking unrelated
+    transitions \u2014 the bug that motivated the tick/step split.
+    """
+    state = client.get("/api/state").json()
+    assert state["event_count"] == 0
+    assert state["tick"] == 0
+    after = client.post("/api/tick").json()
+    assert after["tick"] == 1
+    assert after["event_count"] == 0      # nothing fired
+
+
+def test_pump_run_mode_ticks_without_scheduler(client):
+    """`with_scheduler=False` runs a tick-only pump: time advances, no firing.
+
+    We start a manual transition, then ask the pump to run in tick-only
+    mode and verify the clock advances while the scheduler stays out of
+    the way.
+    """
+    # Fire pick manually so we have a running instance whose phases
+    # should still progress under tick-only mode.
+    inst = client.post("/api/fire", json={"transition_id": "pick"}).json()
+    started_events = client.get("/api/state").json()["event_count"]
+
+    client.post("/api/auto", json={
+        "enabled": True, "with_scheduler": False, "tick_ms": 20,
+    })
+    # Wait briefly for a few ticks to land.
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        s = client.get("/api/state").json()
+        if s["tick"] >= 3:
+            break
+        time.sleep(0.02)
+    client.post("/api/auto", json={"enabled": False})
+
+    final = client.get("/api/state").json()
+    assert final["tick"] >= 3
+    # No NEW transitions were started by the pump (event count grew only
+    # via phase_advanced / transition_completed for the pre-existing pick).
+    new_fires = [
+        e for e in client.get("/api/events").json()["events"]
+        if e["type"] == "transition_fired" and e["seq"] >= started_events
+    ]
+    assert new_fires == []
 
 
 def test_scenario_switch_via_reset(client):
