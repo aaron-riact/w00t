@@ -210,12 +210,13 @@ function renderTransitions(s) {
         : t.phases.map(p => p.name).join(" → "),
     }));
 
-    // Tokens-inside-transitions: while running we draw the consumed
-    // binding inside the transition box, so the user can see what is
-    // currently held by it. For composite resources this is essential.
-    if (inst && inst.binding) {
-      const held = Object.values(inst.binding);
-      drawTokensInside(g, held, /*radius*/ Math.min(TR_W, TR_H) / 2 - 6,
+    // Tokens-inside-transitions: while running we draw the tokens that
+    // were actually consumed by this firing — i.e. the top-level
+    // composites in their original shape. Using `binding` instead would
+    // flatten unpacked parts and lose the segmented (pie) rendering for
+    // composites; `consumed` preserves it.
+    if (inst && inst.consumed && inst.consumed.length) {
+      drawTokensInside(g, inst.consumed, /*radius*/ Math.min(TR_W, TR_H) / 2 - 6,
                        /*offsetY*/ 0, /*compact*/ true);
     }
 
