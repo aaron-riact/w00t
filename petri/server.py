@@ -193,15 +193,19 @@ def _step_once(session: "Session") -> None:
 
 def _is_idle(session: "Session") -> bool:
     """Pump can stop autonomously only when nothing is happening AND
-    nothing further could happen via the scheduler. With scheduler off,
-    we also consider 'no running instance' as idle (nothing to advance)."""
+    nothing further could happen via the scheduler.
+
+    Tick-only Run mode is deliberately not idle-sensitive: it is a
+    shared clock that should keep advancing until the user stops it, so
+    transitions fired later can progress automatically.
+    """
+    if not session.with_scheduler:
+        return False
     eng = session.engine
     running = any(i.state.value == "running" for i in eng.instances.values())
     if running:
         return False
-    if session.with_scheduler:
-        return not eng.enabled_transitions()
-    return True
+    return not eng.enabled_transitions()
 
 
 async def pump_loop(session: "Session") -> None:

@@ -131,6 +131,33 @@ def test_pump_run_mode_ticks_without_scheduler(client):
     assert new_fires == []
 
 
+def test_pump_run_mode_keeps_ticking_until_stopped(client):
+    """Run is a shared clock, not a one-shot phase helper.
+
+    Starting tick-only mode before any transition fires should keep the
+    clock moving and should not invoke the scheduler. The user can then
+    fire transitions manually and leave Run on to advance their phases.
+    """
+    client.post("/api/auto", json={
+        "enabled": True, "with_scheduler": False, "tick_ms": 20,
+    })
+    deadline = time.monotonic() + 1.0
+    while time.monotonic() < deadline:
+        s = client.get("/api/state").json()
+        if s["tick"] >= 3:
+            break
+        time.sleep(0.02)
+
+    running = client.get("/api/state").json()
+    assert running["running"] is True
+    assert running["with_scheduler"] is False
+    assert running["tick"] >= 3
+    assert running["event_count"] == 0
+
+    stopped = client.post("/api/auto", json={"enabled": False}).json()
+    assert stopped["running"] is False
+
+
 def test_scenario_switch_via_reset(client):
     r = client.post("/api/reset", json={"scenario": "wash_heavy"}).json()
     assert r["scenario"] == "wash_heavy"
