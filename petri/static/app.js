@@ -31,12 +31,6 @@ const state = {
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
   fireInFlight: false,
   scenarios: {},
-  // Auto-advance: after a click-to-fire, the client pumps /api/step at
-  // `autoMs` until no instance is running. Default-on so playing with
-  // the model doesn't require a manual Step volley after every click.
-  autoAdvance: true,
-  autoMs: 250,
-  _pump: null,
 };
 
 // --------------------------------------------------------------------------- //
@@ -51,9 +45,10 @@ const _post = (url, body) => fetch(url, {
 
 const api = {
   fire:     (id, tokenIds)     => _post("/api/fire", { transition_id: id, token_ids: tokenIds }),
+  tick:     ()                 => _post("/api/tick"),
   step:     ()                 => _post("/api/step"),
   reset:    (scenario)         => _post("/api/reset", scenario ? { scenario } : {}),
-  auto:     (enabled, tick_ms) => _post("/api/auto", { enabled, tick_ms }),
+  pump:     (body)             => _post("/api/auto", body),  // legacy path, new body shape
   sched:    (name)             => _post("/api/scheduler", { name }),
   manual:   (resource_id, m)   => _post("/api/manual-resource", { resource_id, manual: m }),
   layout:   (layouts)          => _post("/api/layout", { layouts }),
@@ -692,10 +687,16 @@ function renderMeta(s) {
     scrub.value = state.scrubSeq;
     $("scrubLabel").textContent = `event #${state.scrubSeq}`;
   }
-  // Auto button: primary when stopped, ghost when running.
-  const auto = !!s.auto;
-  $("btnAuto").textContent = auto ? "Auto ⏸" : "Auto ▶";
-  $("btnAuto").classList.toggle("primary", !auto);
+  // Pump buttons: Auto runs the simulation (with scheduler), Run only
+  // advances time. The active mode shows ⏸; the inactive ones show ▶.
+  const running = !!s.running;
+  const withSched = !!s.with_scheduler;
+  const inAuto = running && withSched;
+  const inRun  = running && !withSched;
+  $("btnAuto").textContent = inAuto ? "Auto ⏸" : "Auto ▶▶";
+  $("btnAuto").classList.toggle("primary", !inAuto);
+  $("btnRun").textContent  = inRun  ? "Run ⏸"  : "Run ▶";
+  $("btnRun").classList.toggle("primary", inRun);
 }
 
 async function scrubTo(seq) {
@@ -780,27 +781,6 @@ async function fireTransition(id) {
   state.fireInFlight = true;
   try { await api.fire(id); }
   finally { state.fireInFlight = false; }
-  if (state.autoAdvance) startAutoPump();
-}
-
-// Client-side step pump: ticks the engine until no instance is running.
-// Triggered by click-to-fire when `auto-advance` is on, so the operator
-// doesn't have to spam Step after every click.
-function startAutoPump() {
-  if (state._pump !== null) return;
-  const tick = () => {
-    const insts = state.live?.instances || [];
-    if (!insts.some(i => i.state === "running")) { stopAutoPump(); return; }
-    api.step().catch(() => stopAutoPump());
-  };
-  // Immediate first tick so 0ms delay still advances on the same frame.
-  tick();
-  if (state._pump !== null) return;       // tick may have already stopped us
-  state._pump = setInterval(tick, Math.max(0, state.autoMs));
-}
-
-function stopAutoPump() {
-  if (state._pump !== null) { clearInterval(state._pump); state._pump = null; }
 }
 
 // --------------------------------------------------------------------------- //
@@ -842,15 +822,33 @@ async function init() {
     await api.reset(ev.target.value);
   });
 
+  $("btnTick").addEventListener("click", () => api.tick());
   $("btnStep").addEventListener("click", () => api.step());
   $("btnReset").addEventListener("click", async () => {
     state.scrubSeq = null; state.selection = null;
     state._eventsCache = null;
     await api.reset();
   });
+  // Auto = scheduler-fires + tick at interval; Run = tick only at interval.
+  // Each button toggles its own mode; starting one stops the other (one
+  // pump per session — multi-user state).
   $("btnAuto").addEventListener("click", () => {
-    const enabled = !(state.live?.auto);
-    api.auto(enabled, parseInt($("tickMs").value, 10));
+    const live = state.live;
+    const wantOn = !(live?.running && live.with_scheduler);
+    api.pump({
+      enabled: wantOn,
+      with_scheduler: true,
+      tick_ms: parseInt($("tickMs").value, 10),
+    });
+  });
+  $("btnRun").addEventListener("click", () => {
+    const live = state.live;
+    const wantOn = !(live?.running && !live.with_scheduler);
+    api.pump({
+      enabled: wantOn,
+      with_scheduler: false,
+      tick_ms: parseInt($("tickMs").value, 10),
+    });
   });
   $("btnLive").addEventListener("click", () => scrubTo(Infinity));
 
@@ -859,17 +857,7 @@ async function init() {
     $("tickMsLabel").textContent = `${e.target.value}ms`;
   });
   $("tickMs").addEventListener("change", (e) => {
-    if (state.live?.auto) api.auto(true, parseInt(e.target.value, 10));
-  });
-  $("toggleAuto").addEventListener("change", (e) => {
-    state.autoAdvance = e.target.checked;
-    if (!state.autoAdvance) stopAutoPump();
-  });
-  $("autoMs").addEventListener("input", (e) => {
-    state.autoMs = parseInt(e.target.value, 10);
-    $("autoMsLabel").textContent = `${state.autoMs}ms`;
-    // Re-arm at new cadence if pump is active.
-    if (state._pump !== null) { stopAutoPump(); startAutoPump(); }
+    if (state.live?.running) api.pump({ tick_ms: parseInt(e.target.value, 10) });
   });
   $("scrub").addEventListener("input", (e) => scrubTo(parseInt(e.target.value, 10)));
 

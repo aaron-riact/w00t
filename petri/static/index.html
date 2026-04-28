@@ -14,22 +14,15 @@
       <select id="scenarioPicker" class="picker" title="Scenario"></select>
     </div>
     <div class="controls">
-      <button id="btnStep"  class="btn"        title="Advance one tick">Step ▸</button>
-      <button id="btnAuto"  class="btn primary" title="Run continuously">Auto ▶</button>
+      <button id="btnTick"  class="btn"        title="Advance time one tick (no firing)">Tick ▸</button>
+      <button id="btnRun"   class="btn"        title="Run time forward without scheduler firings">Run ▶</button>
+      <button id="btnStep"  class="btn"        title="Fire one scheduled transition AND advance time">Step ▸▸</button>
+      <button id="btnAuto"  class="btn primary" title="Run full simulation (scheduler fires + time advances)">Auto ▶▶</button>
       <button id="btnReset" class="btn ghost"   title="Reload scenario">Reset</button>
       <label class="speed">
         Speed
         <input id="tickMs" type="range" min="80" max="1500" value="400" step="20" />
         <span id="tickMsLabel">400ms</span>
-      </label>
-      <label class="toggle" title="After clicking an enabled transition, auto-step until that firing finishes.">
-        <input id="toggleAuto" type="checkbox" checked />
-        <span>auto-advance</span>
-      </label>
-      <label class="speed" title="Delay between auto-steps after a click-to-fire">
-        Transition
-        <input id="autoMs" type="range" min="0" max="1500" value="250" step="25" />
-        <span id="autoMsLabel">250ms</span>
       </label>
       <label class="sched">
         Scheduler
