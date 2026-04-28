@@ -230,7 +230,7 @@ function renderTransitions(s) {
     g.appendChild(el("text", {
       class: "transition-phase", x: 0, y: 12,
       text: inst
-        ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `(${inst.phase_remaining})`}`
+        ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `${inst.phase_elapsed}/${inst.phase_duration}`}`
               + (insts.length > 1 ? ` ×${insts.length}` : "")
         : t.phases.map(p => p.name).join(" → "),
     }));
@@ -244,12 +244,8 @@ function renderTransitions(s) {
       const totalH = insts.length * (barH + gap) - gap;
       const baseY = TR_H / 2 - totalH - 3;
       insts.forEach((i, idx) => {
-        const t2 = s.net.transitions.find(tt => tt.id === i.transition_id);
-        const phase = t2?.phases?.[i.phase_index];
-        const totalDur = phase?.duration ?? 1;
         const isManual = i.phase_remaining < 0;
-        const done = isManual ? totalDur : Math.max(0, totalDur - i.phase_remaining);
-        const frac = isManual ? 1 : Math.min(1, done / Math.max(1, totalDur));
+        const frac = progressFraction(i.total_elapsed, i.total_duration);
         const yOff = baseY + idx * (barH + gap);
         g.appendChild(el("rect", {
           class: "tr-progress-bg",
@@ -320,6 +316,11 @@ function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScal
       text: `+${toks.length - shown.length}`,
     }));
   }
+}
+
+function progressFraction(elapsed, duration) {
+  if (!duration) return 0;
+  return Math.max(0, Math.min(1, elapsed / duration));
 }
 
 function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
@@ -497,18 +498,17 @@ function renderRunningList(s) {
   }
   for (const inst of insts) {
     const t = s.net.transitions.find(t => t.id === inst.transition_id);
-    const phase = t?.phases?.[inst.phase_index];
     const isManual = inst.phase_remaining < 0;
-    const total = phase?.duration ?? 1;
-    const done = isManual ? total : Math.max(0, total - inst.phase_remaining);
-    const pct = isManual ? 100 : Math.round((done / Math.max(1, total)) * 100);
+    const pct = Math.round(progressFraction(inst.total_elapsed, inst.total_duration) * 100);
+    const phaseText = isManual
+      ? `${escapeHTML(inst.phase_name)} manual`
+      : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
+    const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
     const li = document.createElement("li");
     li.className = "running" + (isManual ? " manual" : "");
     li.innerHTML =
       `<div><span class="label">${escapeHTML(t?.label || inst.transition_id)}</span>` +
-      ` <span class="meta">${escapeHTML(inst.phase_name)} ` +
-      ` ${isManual ? "⏸ manual" : `${done}/${total}`}` +
-      ` · ${inst.phase_index + 1}/${inst.phase_count}</span></div>`;
+      ` <span class="meta">total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}</span></div>`;
     const actions = document.createElement("div");
     actions.className = "actions";
     const btn = document.createElement("button");

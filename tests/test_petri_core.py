@@ -155,6 +155,58 @@ def test_phases_advance_per_tick() -> None:
     assert len(f.net.places["b"].tokens) == 1
 
 
+def test_instance_snapshot_exposes_total_progress() -> None:
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "wash",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        phases=[Phase("soak", 3), Phase("rinse", 3)],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+
+    inst = eng.fire("wash")
+    eng.tick(); eng.tick(); eng.tick()
+
+    snap = inst.to_dict(f.net.transitions["wash"])
+    assert snap["phase_index"] == 1
+    assert snap["phase_elapsed"] == 0
+    assert snap["phase_duration"] == 3
+    assert snap["total_elapsed"] == 3
+    assert snap["total_duration"] == 6
+
+
+def test_overlapping_instances_complete_independently() -> None:
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "wash",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        phases=[Phase("soak", 3), Phase("rinse", 3)],
+    )
+    for label in ("P1", "P2", "P3"):
+        f.net.places["a"].add(Token(kind="part").with_data(label=label))
+    eng = PetriEngine(f.build())
+
+    for _ in range(3):
+        eng.fire("wash")
+        eng.tick()
+    for _ in range(3):
+        eng.tick()
+    assert [(t.data["label"], t.age) for t in f.net.places["b"].tokens] == [("P1", 0)]
+
+    eng.tick()
+    assert [(t.data["label"], t.age) for t in f.net.places["b"].tokens] == [("P1", 1), ("P2", 0)]
+
+    eng.tick()
+    assert [(t.data["label"], t.age) for t in f.net.places["b"].tokens] == [
+        ("P1", 2), ("P2", 1), ("P3", 0),
+    ]
+
+
 def test_manual_phase_blocks_until_complete_phase_call() -> None:
     f = Flow()
     f.place("a"); f.place("b")

@@ -57,6 +57,12 @@ class TransitionInstance:
 
     def to_dict(self, transition: Transition) -> Dict[str, Any]:
         phase = transition.phases[self.phase_index]
+        phase_duration = max(0, phase.duration)
+        phase_elapsed = self._phase_elapsed(phase)
+        total_duration = sum(max(0, p.duration) for p in transition.phases)
+        total_elapsed = sum(
+            max(0, p.duration) for p in transition.phases[:self.phase_index]
+        ) + phase_elapsed
         return {
             "id": self.id,
             "transition_id": self.transition_id,
@@ -65,6 +71,10 @@ class TransitionInstance:
             "phase_name": phase.name,
             "phase_count": len(transition.phases),
             "phase_remaining": self.phase_remaining,
+            "phase_duration": phase_duration,
+            "phase_elapsed": phase_elapsed,
+            "total_duration": total_duration,
+            "total_elapsed": min(total_elapsed, total_duration),
             "phase_manual": phase.manual,
             "binding": {k: v.to_dict() for k, v in self.binding.items()},
             "consumed": [t.to_dict() for t in self.consumed],
@@ -72,6 +82,11 @@ class TransitionInstance:
             "finished_at": self.finished_at,
             "error": self.error,
         }
+
+    def _phase_elapsed(self, phase: Phase) -> int:
+        if phase.manual or self.phase_remaining < 0:
+            return 0
+        return max(0, phase.duration - self.phase_remaining)
 
 
 # --------------------------------------------------------------------------- #
