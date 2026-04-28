@@ -171,7 +171,7 @@ async def auto_loop(session: Session) -> None:
                         session.engine.fire(t.id, [tok.id for tok in consumed])
                     except RuntimeError:
                         pass  # someone else fired in the meantime
-                session.engine.step()
+                session.engine.tick()
                 running = any(
                     i.state.value == "running"
                     for i in session.engine.instances.values()
@@ -326,7 +326,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
                     session.engine.fire(t.id, [tok.id for tok in consumed])
                 except RuntimeError:
                     pass
-            session.engine.step()
+            session.engine.tick()
             session._publish()
             return session.snapshot()
 

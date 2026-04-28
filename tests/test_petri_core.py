@@ -29,7 +29,7 @@ def test_simple_flow_fires_and_completes() -> None:
     assert [t.id for t, _ in enabled] == ["move"]
 
     inst = eng.fire("move")
-    eng.step()
+    eng.tick()
     assert inst.state.value == "done"
     assert len(f.net.places["dst"].tokens) == 1
     assert len(f.net.places["src"].tokens) == 0
@@ -76,13 +76,13 @@ def test_pack_then_unpack_through_transitions() -> None:
     ResourcePool(f.net.places["free"], "robot").create(["R1"])
 
     eng = PetriEngine(f.build())
-    eng.fire("pick"); eng.step()
+    eng.fire("pick"); eng.tick()
     assert len(f.net.places["held"].tokens) == 1
     held = f.net.places["held"].tokens[0]
     assert held.is_composite
     assert "part" in held.parts and "robot" in held.parts
 
-    eng.fire("drop"); eng.step()
+    eng.fire("drop"); eng.tick()
     assert len(f.net.places["done"].tokens) == 1
     assert not f.net.places["done"].tokens[0].is_composite
     # robot returned to its free pool
@@ -125,7 +125,7 @@ def test_robot_is_unavailable_while_holding_a_part() -> None:
     eng = PetriEngine(f.build())
     eng.fire("pick")
     assert eng.enabled_transitions() == []  # no robot left
-    eng.step(); eng.step()                  # complete pick
+    eng.tick(); eng.tick()                  # complete pick
     # Still nothing enables `pick` because the robot is now packed in `held`.
     assert eng.enabled_transitions() == []
 
@@ -148,9 +148,9 @@ def test_phases_advance_per_tick() -> None:
     eng = PetriEngine(f.build())
     inst = eng.fire("grasp")
     assert inst.phase_index == 0
-    eng.step(); eng.step(); assert inst.phase_index == 1
-    eng.step();              assert inst.phase_index == 2
-    eng.step(); eng.step()
+    eng.tick(); eng.tick(); assert inst.phase_index == 1
+    eng.tick();              assert inst.phase_index == 2
+    eng.tick(); eng.tick()
     assert inst.state.value == "done"
     assert len(f.net.places["b"].tokens) == 1
 
@@ -167,14 +167,14 @@ def test_manual_phase_blocks_until_complete_phase_call() -> None:
     f.net.places["a"].add(Token())
     eng = PetriEngine(f.build())
     inst = eng.fire("machine")
-    eng.step()                          # rough complete → enter manual
+    eng.tick()                          # rough complete → enter manual
     assert inst.phase_index == 1
     for _ in range(20):
-        eng.step()                      # ticks do nothing — manual gate
+        eng.tick()                      # ticks do nothing — manual gate
     assert inst.phase_index == 1
     eng.complete_phase(inst.id)         # operator confirms
     assert inst.phase_index == 2
-    eng.step()
+    eng.tick()
     assert inst.state.value == "done"
 
 
@@ -193,10 +193,10 @@ def test_resource_gating_pauses_running_instance() -> None:
     eng.set_manual_resource("CNC_A", True)
     inst = eng.fire("use")
     for _ in range(20):
-        eng.step()
+        eng.tick()
     assert inst.state.value == "running"   # blocked by manual gate
     eng.set_manual_resource("CNC_A", False)
-    eng.step(); eng.step()
+    eng.tick(); eng.tick()
     assert inst.state.value == "done"
 
 
@@ -220,7 +220,7 @@ def test_round_robin_distributes_across_two_workers() -> None:
         assert choice is not None
         t, binding = choice
         eng.fire(t.id, [tok.id for tok in binding])
-        eng.step()
+        eng.tick()
         fired.append(t.id)
     assert "ta" in fired and "tb" in fired
 
@@ -245,7 +245,7 @@ def test_event_log_records_fire_complete() -> None:
     f.transition("t", consume=[consume("p", "x")], produce=[emit("q", "x")])
     f.net.places["p"].add(Token())
     eng = PetriEngine(f.build())
-    eng.fire("t"); eng.step()
+    eng.fire("t"); eng.tick()
     assert [e.type for e in eng.events] == ["transition_fired", "transition_completed"]
 
 
@@ -258,7 +258,7 @@ def test_history_frames_track_each_event() -> None:
     initial = eng.history_frame(-1)
     assert len(initial["marking"]["p"]) == 1
 
-    eng.fire("t"); eng.step()
+    eng.fire("t"); eng.tick()
     fired = eng.history_frame(0)
     assert len(fired["marking"]["p"]) == 0 and len(fired["marking"]["q"]) == 0
     done = eng.history_frame(1)
@@ -327,10 +327,10 @@ def test_step_increments_age_of_tokens_in_places() -> None:
     eng.net.places["p"].add(seed)
 
     assert eng.net.places["p"].tokens[0].age == 0
-    eng.step()
+    eng.tick()
     assert eng.net.places["p"].tokens[0].age == 1
-    eng.step()
-    eng.step()
+    eng.tick()
+    eng.tick()
     assert eng.net.places["p"].tokens[0].age == 3
     # Identity preserved through aging.
     assert eng.net.places["p"].tokens[0].id == seed.id
@@ -353,9 +353,9 @@ def test_min_age_arc_blocks_until_dwell_time_satisfied() -> None:
 
     # Not enabled yet — token age is 0, needs 3.
     assert eng.enabled_transitions() == []
-    eng.step(); assert eng.enabled_transitions() == []
-    eng.step(); assert eng.enabled_transitions() == []
-    eng.step(); assert eng.enabled_transitions() != []   # age now 3
+    eng.tick(); assert eng.enabled_transitions() == []
+    eng.tick(); assert eng.enabled_transitions() == []
+    eng.tick(); assert eng.enabled_transitions() != []   # age now 3
 
 
 def test_produced_token_starts_at_age_zero() -> None:
@@ -373,7 +373,7 @@ def test_produced_token_starts_at_age_zero() -> None:
     eng.net.places["p"].add(aged_seed)
 
     inst = eng.fire("t")
-    eng.step()  # completes and also ages all in-place tokens
+    eng.tick()  # completes and also ages all in-place tokens
     # Token now in q; should be age 0 (just produced this same step).
     assert len(eng.net.places["q"].tokens) == 1
     assert eng.net.places["q"].tokens[0].age == 0

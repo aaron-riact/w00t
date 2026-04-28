@@ -31,10 +31,10 @@ def _drive_to_completion(eng: PetriEngine, sched, max_ticks: int = 2000) -> int:
         if choice is None and not running:
             quiet += 1
             if quiet >= 8:
-                return eng.tick
+                return eng.clock
         else:
             quiet = 0
-        eng.step()
+        eng.tick()
     raise RuntimeError("scenario did not finish in time")
 
 
@@ -89,7 +89,7 @@ def test_machine_tending_uses_two_cncs_in_parallel() -> None:
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
             break
-        eng.step()
+        eng.tick()
     assert seen_two_busy, "expected both CNC slots to be in use simultaneously"
 
 
@@ -126,7 +126,7 @@ def test_wash_heavy_uses_multiple_washers_in_parallel() -> None:
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
             break
-        eng.step()
+        eng.tick()
     assert seen_two_washers, "expected at least two washer slots in use"
 
 

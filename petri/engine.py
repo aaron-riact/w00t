@@ -91,7 +91,7 @@ class PetriEngine:
         self.net = net
         self.events = EventLog()
         self.instances: Dict[str, TransitionInstance] = {}
-        self.tick: int = 0
+        self.clock: int = 0
         self.manual_resources: set[str] = set()
         self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
 
@@ -100,7 +100,7 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     def _capture_history_frame(self) -> Dict[str, Any]:
         return {
-            "tick": self.tick,
+            "tick": self.clock,
             "marking": {
                 pid: [tok.to_dict() for tok in p.tokens]
                 for pid, p in self.net.places.items()
@@ -215,14 +215,14 @@ class PetriEngine:
             transition_id=t.id,
             binding=dict(binding),
             consumed=list(consumed),
-            started_at=self.tick,
+            started_at=self.clock,
         )
         inst.phase_remaining = self._initial_remaining(t.phases[0])
         self.instances[inst.id] = inst
 
         self._record_event(Event(
             type="transition_fired",
-            t=self.tick,
+            t=self.clock,
             payload={
                 "instance_id": inst.id,
                 "transition_id": t.id,
@@ -241,9 +241,17 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Phase advancement                                                   #
     # ------------------------------------------------------------------ #
-    def step(self) -> int:
-        """Advance one engine tick; progress every running instance."""
-        self.tick += 1
+    def tick(self) -> int:
+        """Advance the engine clock by one tick.
+
+        Tick is a *time-only* operation: it ages every token sitting in
+        a place and progresses every running instance's current phase.
+        It does NOT consult the scheduler and never fires new
+        transitions; firing is an explicit, separate verb (`fire`). This
+        separation is what lets a UI advance time (e.g. to satisfy a
+        `min_age` dwell guard) without provoking unrelated transitions.
+        """
+        self.clock += 1
         # Age every token currently sitting in a place. Aging applies to
         # the outer token only; composite parts are independent and age
         # in their own places (where, by definition, they are not).
@@ -261,7 +269,7 @@ class PetriEngine:
             if inst.phase_remaining > 0:
                 continue
             self._advance_or_complete(inst, t)
-        return self.tick
+        return self.clock
 
     def complete_phase(self, instance_id: str) -> None:
         """Operator-confirms the current phase finished."""
@@ -277,7 +285,7 @@ class PetriEngine:
             inst.phase_remaining = self._initial_remaining(t.phases[inst.phase_index])
             self._record_event(Event(
                 type="phase_advanced",
-                t=self.tick,
+                t=self.clock,
                 payload={
                     "instance_id": inst.id,
                     "phase_index": inst.phase_index,
@@ -310,14 +318,14 @@ class PetriEngine:
         inst = self.instances[instance_id]
         inst.state = InstanceState.FAILED
         inst.error = reason
-        inst.finished_at = self.tick
+        inst.finished_at = self.clock
         # Compensate: return consumed tokens to their original places.
         t = self.net.transitions[inst.transition_id]
         for arc, tok in zip(t.consume, inst.consumed):
             self.net.places[arc.place].add(tok)
         self._record_event(Event(
             type="transition_failed",
-            t=self.tick,
+            t=self.clock,
             payload={"instance_id": inst.id, "reason": reason},
         ))
 
@@ -332,10 +340,10 @@ class PetriEngine:
             self.net.places[arc.place].add(tok)
             produced.append((arc.place, tok))
         inst.state = InstanceState.DONE
-        inst.finished_at = self.tick
+        inst.finished_at = self.clock
         self._record_event(Event(
             type="transition_completed",
-            t=self.tick,
+            t=self.clock,
             payload={
                 "instance_id": inst.id,
                 "transition_id": t.id,
@@ -373,7 +381,7 @@ class PetriEngine:
             for t, bindings in self.enabled_transitions()
         ]
         return {
-            "tick": self.tick,
+            "tick": self.clock,
             "net": self.net.to_dict(),
             "instances": [
                 inst.to_dict(self.net.transitions[inst.transition_id])
