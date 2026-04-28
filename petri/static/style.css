@@ -192,7 +192,9 @@ body {
   transition: stroke .2s, fill .2s;
 }
 .place.has-tokens { stroke: var(--accent); }
-.place.selected { stroke: var(--pink); stroke-width: 3; }
+/* Selection is a halo, not a stroke colour, so it composes with the
+   state-driven stroke (green=enabled, blue=running, red=failed). */
+.place.selected { filter: drop-shadow(0 0 6px var(--pink)); }
 .place-label {
   fill: var(--text); font-size: 11px; text-anchor: middle;
   pointer-events: none; user-select: none;
@@ -223,7 +225,9 @@ body {
 .transition.running { stroke: var(--info); fill: rgba(56,189,248,0.18); }
 .transition.failed  { stroke: var(--danger); fill: rgba(248,113,113,0.18); }
 .transition.manual-pending { stroke: var(--warn); fill: rgba(251,191,36,0.18); }
-.transition.selected { stroke: var(--pink); stroke-width: 3; }
+/* Selection is a halo so an active-and-selected transition still shows
+   its state-driven stroke colour clearly underneath. */
+.transition.selected { filter: drop-shadow(0 0 6px var(--pink)); }
 .transition.enabled:hover {
   stroke-width: 3; filter: drop-shadow(0 0 8px var(--ok));
 }
