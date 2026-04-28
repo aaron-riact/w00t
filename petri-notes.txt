@@ -1,18 +1,7 @@
-active transitions cant be identified when they are also selected.  Active is green, selected is red, but select and active is also just red.
+The event history scrubber doesnt seem to work correctly.  Firstly, if i scroll back to the start, it doesnt show the initial state, but the state after the first event.  Secondly, the transitions arent marked active when the should be, rather they are shown as active once they have already fired.
 
-Add an option to transition atomically, and have it on by default.  Its annoying to have to click the transition then have to click Step a few times when playing with it. Actually, instead of atomic, lets call it "auto transition" or similar and set a "time to transition" that can be between 0 and some sensible number.  
+The parallel overlapping "wash" transition doesnt work correctly.  I loaded the "in washer" place with three tokens. Then fired the "wash" transition. I clicked tick. and the progress bar moved forward.  I fired the transition again, and it took another token, and clicked tick again, and the progress bars moved forward as expected.  I did the same again for three tokens.  All good so far, but continuing to click "tick", it seemed the first token didnt leave the transition, but rather its progress bar when back to the start.  It was a bit hard to follow, but I think all tokens stay there until the last one should have left.  When the first token entered the "washed" place, I though it had already accumulated some "age", but now im not sure, because going back with the scrubber, that part seems ok.  Anyhow, please investigate the logic here.  And theres certainly a bug with the transitions. Or maybe i dont understand how the transtions work now, because there are two pairs of number on each line (for each token) eg `0/1 - 2/3`  I thought one was the phase, but whats the other one?  Anyhow this behavour needs clarifying.
 
-Restore the "Enabled", and "Running" transitions in the right hand panel, they were good.
-To advance through the phases of a transition thats not set to auto, add a button to the running transitions.
+The "Run" button doesnt work as expected.  It only "runs" after a transition has fired, and then you click the run button.  And it appears to stop running when the transition is completed.  But it should continue to run (button should toggle to "Stop"?), so that all transitions step through their phases automatically when fired.
 
-When a packed token is in the transition, i still see all the parts as individual tokens, but in places it correct appears as a "segmented" token
 
-Let me specify which net I wish to load, on the command line
-
-Lets also add time requirements to places (per token).  Imagine, after washing, the parts need to sit for a certain amount of time in the "washed" place before the next transition can be enabled. The arc connecting to the subsequent transition can have a time interval written on it, and the tokens entering the place  would start their age at zero.  Again we need an appropriate per-token visualisation
-
-Some transitions can start multiple times before the transition finishes, as long as their token requirements are satisfied.  Eg the "Wash" transition, can wash multiple part simultaneousely and at overlapping times.  But how to visualise? perhaps a clock icon or a progress bar appears above or inside the transition box for each firing.  Actually, this will affect also the running transitions and stepping through their phases above, i guess it will need to be a button per token? Just ensure the hierarchy is visually clear.
-
-If during the execution of these instructions, you have good ideas, or conflicting ideas, or reccomendations or things that require a decision or clarification, be sure to add them to the README.md and we'll address it next time.
-
-There was some difficultly last time with the testing of SSE.  As a result I think some threads/processes are created in order to test them.  Take another look at that, see if networking can be mocked out altogether.  (We want the api, the data flow, but not the actual tcp sockets if possible) to keep the tests fast and robust.
