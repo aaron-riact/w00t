@@ -4,7 +4,7 @@
 //
 // Conceptual flow:
 //   liveState    ← latest snapshot from SSE
-//   scrubSeq     ← null = live, otherwise an index into the history log
+//   scrubFrame   ← null = live, otherwise a history frame index
 //   viewState    ← what we actually render (live or a frozen history frame)
 //   editMode     ← drag places/transitions; on exit we POST /api/layout
 //
@@ -24,7 +24,7 @@ const TR_H    = 44;
 
 const state = {
   live: null,        // last snapshot from SSE
-  scrubSeq: null,    // null | int  (event index)
+  scrubFrame: null,  // null | int  (0 = initial, N = after event #(N-1))
   selection: null,   // {kind:"place"|"transition"|"resource", id} | null
   showReturns: false,
   editMode: false,
@@ -83,7 +83,7 @@ function viewState() {
   // What we actually render: either the live snapshot or a history frame
   // overlaid onto the last known net structure. History frames carry only
   // marking + instances + tick — we splice in the structural net for layout.
-  if (state.scrubSeq === null) return state.live;
+  if (state.scrubFrame === null) return state.live;
   const live = state.live;
   if (!live || !state._historyFrame) return live;
   const f = state._historyFrame;
@@ -91,7 +91,7 @@ function viewState() {
     ...live,
     tick: f.tick,
     instances: f.instances || [],
-    enabled: [],
+    enabled: f.enabled || [],
     _historyMarking: f.marking,
     _scrubbed: true,
   };
@@ -286,7 +286,7 @@ function renderTransitions(s) {
     g.addEventListener("click", (ev) => {
       if (state.editMode) return;
       ev.stopPropagation();
-      if (enabled && state.scrubSeq === null) {
+      if (enabled && state.scrubFrame === null) {
         fireTransition(t.id);
       } else {
         selectNode("transition", t.id);
@@ -614,13 +614,13 @@ function drawEvents(events) {
     const li = document.createElement("li");
     const cls = (e.type || "").toLowerCase().replace(/[^a-z]/g, "-");
     li.className = cls;
-    if (state.scrubSeq === seq) li.classList.add("scrubbed");
+    if (state.scrubFrame === seq + 1) li.classList.add("scrubbed");
     const detail = e.payload?.transition_id || e.payload?.label
       || JSON.stringify(e.payload).slice(0, 60);
     li.innerHTML =
       `<span class="t">#${seq}</span>` +
       `<span><span class="k">${e.type}</span> ${escapeHTML(detail)}</span>`;
-    li.addEventListener("click", () => scrubTo(seq));
+    li.addEventListener("click", () => scrubTo(seq + 1));
     ev.appendChild(li);
   }
 }
@@ -706,15 +706,17 @@ function renderMeta(s) {
   $("evCount").textContent = s.event_count;
   $("scenarioPicker").value = s.scenario;
   $("scheduler").value = s.scheduler;
-  const max = Math.max(0, (s.event_count || 0) - 1);
+  const max = Math.max(0, s.event_count || 0);
   const scrub = $("scrub");
   scrub.max = max;
-  if (state.scrubSeq === null) {
+  if (state.scrubFrame === null) {
     scrub.value = max;
     $("scrubLabel").textContent = "live";
   } else {
-    scrub.value = state.scrubSeq;
-    $("scrubLabel").textContent = `event #${state.scrubSeq}`;
+    scrub.value = state.scrubFrame;
+    $("scrubLabel").textContent = state.scrubFrame === 0
+      ? "initial"
+      : `after event #${state.scrubFrame - 1}`;
   }
   // Pump buttons: Auto runs the simulation (with scheduler), Run only
   // advances time. The active mode shows ⏸; the inactive ones show ▶.
@@ -728,14 +730,14 @@ function renderMeta(s) {
   $("btnRun").classList.toggle("primary", inRun);
 }
 
-async function scrubTo(seq) {
-  const max = (state.live?.event_count ?? 0) - 1;
-  if (seq < 0 || seq >= max) {
-    state.scrubSeq = null;
+async function scrubTo(frameIndex) {
+  const max = state.live?.event_count ?? 0;
+  if (frameIndex < 0 || frameIndex > max) {
+    state.scrubFrame = null;
     state._historyFrame = null;
   } else {
-    state.scrubSeq = seq;
-    state._historyFrame = await api.history(seq);
+    state.scrubFrame = frameIndex;
+    state._historyFrame = await api.history(frameIndex - 1);
   }
   render();
 }
@@ -846,7 +848,7 @@ async function init() {
   }
   picker.addEventListener("change", async (ev) => {
     state.selection = null;
-    state.scrubSeq = null;
+    state.scrubFrame = null;
     state._eventsCache = null;
     await api.reset(ev.target.value);
   });
@@ -854,7 +856,7 @@ async function init() {
   $("btnTick").addEventListener("click", () => api.tick());
   $("btnStep").addEventListener("click", () => api.step());
   $("btnReset").addEventListener("click", async () => {
-    state.scrubSeq = null; state.selection = null;
+    state.scrubFrame = null; state.selection = null;
     state._eventsCache = null;
     await api.reset();
   });

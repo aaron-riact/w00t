@@ -47,9 +47,11 @@ def test_scenarios_lists_both(client):
 def test_history_endpoint(client):
     initial = client.get("/api/history/-1").json()
     assert len(initial["marking"]["raw"]) == 5
+    assert [e["transition_id"] for e in initial["enabled"]] == ["pick"]
     client.post("/api/fire", json={"transition_id": "pick"})
     after = client.get("/api/history/0").json()
     assert len(after["marking"]["raw"]) == 4
+    assert any(i["transition_id"] == "pick" for i in after["instances"])
 
 
 # --------------------------------------------------------------------------- #

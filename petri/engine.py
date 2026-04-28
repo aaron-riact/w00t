@@ -105,6 +105,7 @@ class PetriEngine:
                 pid: [tok.to_dict() for tok in p.tokens]
                 for pid, p in self.net.places.items()
             },
+            "enabled": self._enabled_snapshot(),
             "instances": [
                 inst.to_dict(self.net.transitions[inst.transition_id])
                 for inst in self.instances.values()
@@ -366,8 +367,8 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Snapshot for UI                                                    #
     # ------------------------------------------------------------------ #
-    def snapshot(self) -> Dict[str, Any]:
-        enabled = [
+    def _enabled_snapshot(self) -> List[Dict[str, Any]]:
+        return [
             {
                 "transition_id": t.id,
                 "bindings": [
@@ -380,6 +381,8 @@ class PetriEngine:
             }
             for t, bindings in self.enabled_transitions()
         ]
+
+    def snapshot(self) -> Dict[str, Any]:
         return {
             "tick": self.clock,
             "net": self.net.to_dict(),
@@ -387,7 +390,7 @@ class PetriEngine:
                 inst.to_dict(self.net.transitions[inst.transition_id])
                 for inst in self.instances.values()
             ],
-            "enabled": enabled,
+            "enabled": self._enabled_snapshot(),
             "event_count": len(self.events),
             "manual_resources": sorted(self.manual_resources),
         }
