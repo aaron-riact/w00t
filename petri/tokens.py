@@ -40,10 +40,23 @@ class Token:
     kind: str = "token"
     data: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     parts: Mapping[str, "Token"] = field(default_factory=_empty_parts)
+    age: int = 0
 
     @property
     def is_composite(self) -> bool:
         return bool(self.parts)
+
+    def aged_by(self, n: int = 1) -> "Token":
+        """Return a copy with `age` advanced by `n` ticks.
+
+        Aging applies only to the outer token: composite parts keep their
+        own age — they are independent witnesses of presence.
+        """
+        return replace(self, age=self.age + n)
+
+    def at_age_zero(self) -> "Token":
+        """Return a copy whose age is reset to 0 (used on entry to a place)."""
+        return self if self.age == 0 else replace(self, age=0)
 
     def label(self) -> str:
         if "label" in self.data:
@@ -56,7 +69,12 @@ class Token:
         return replace(self, data=MappingProxyType(merged))
 
     def to_dict(self) -> Dict[str, Any]:
-        d: Dict[str, Any] = {"id": self.id, "kind": self.kind, "data": dict(self.data)}
+        d: Dict[str, Any] = {
+            "id": self.id,
+            "kind": self.kind,
+            "data": dict(self.data),
+            "age": self.age,
+        }
         if self.parts:
             d["parts"] = {k: v.to_dict() for k, v in self.parts.items()}
         return d

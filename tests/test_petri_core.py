@@ -278,3 +278,31 @@ def test_with_layout_returns_modified_copy() -> None:
     moved = net.with_layout({"p": {"x": 99, "y": 100}})
     assert moved.places["p"].layout.x == 99
     assert net.places["p"].layout.x == 10  # original untouched
+
+
+# --------------------------------------------------------------------------- #
+# Token aging — frozen-token semantics                                        #
+# --------------------------------------------------------------------------- #
+
+def test_token_age_defaults_to_zero_and_serializes() -> None:
+    t = Token(kind="part")
+    assert t.age == 0
+    assert t.to_dict()["age"] == 0
+
+
+def test_aged_by_returns_new_instance_with_advanced_age() -> None:
+    a = Token(kind="part")
+    b = a.aged_by(3)
+    assert a.age == 0          # original unchanged (frozen)
+    assert b.age == 3
+    assert b.id == a.id        # identity preserved
+    assert b is not a
+
+
+def test_at_age_zero_resets_age() -> None:
+    aged = Token(kind="part").aged_by(7)
+    fresh = aged.at_age_zero()
+    assert fresh.age == 0
+    assert fresh.id == aged.id
+    # No-op when already zero (returns same instance, cheap fast-path).
+    assert fresh.at_age_zero() is fresh
