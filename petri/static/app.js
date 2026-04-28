@@ -139,11 +139,27 @@ function renderArcs(s) {
       x1, y1, x2, y2, class: cls.join(" "),
       "marker-end": a.is_return ? "url(#arrow-return)" : "url(#arrow)",
     }));
+    // Per-arc dwell-time guard label ("≥N") — placed near the consuming end.
+    if (a.min_age) {
+      const lx = x1 + (x2 - x1) * 0.65;
+      const ly = y1 + (y2 - y1) * 0.65 - 6;
+      arcsG.appendChild(el("text", {
+        class: "arc-label", x: lx, y: ly, text: `≥${a.min_age}`,
+      }));
+    }
   }
 }
 
 function renderPlaces(s) {
   const placesG = $("places"); clear(placesG);
+  // Per-place max min_age across outgoing arcs — used to scale the per-token
+  // age ring so a token visibly "fills" as it approaches eligibility.
+  const maxMinAge = new Map();
+  for (const a of s.net.arcs) {
+    if (a.kind === "in" && a.min_age) {
+      maxMinAge.set(a.src, Math.max(maxMinAge.get(a.src) || 0, a.min_age));
+    }
+  }
   for (const p of s.net.places) {
     const x = p.layout.x, y = p.layout.y;
     const toks = markingFor(s, p.id);
@@ -160,7 +176,9 @@ function renderPlaces(s) {
     g.appendChild(el("text", {
       class: "place-label", x: 0, y: PLACE_R + 14, text: p.label,
     }));
-    drawTokensInside(g, toks, /*radius*/ PLACE_R - 8);
+    drawTokensInside(g, toks, /*radius*/ PLACE_R - 8,
+                     /*offsetY*/ 0, /*compact*/ false,
+                     /*ageScale*/ maxMinAge.get(p.id) || 0);
 
     g.addEventListener("click", (ev) => {
       if (state.editMode) return;
@@ -174,16 +192,21 @@ function renderPlaces(s) {
 function renderTransitions(s) {
   const trG = $("transitions"); clear(trG);
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-  const runningByTr = new Map();
+  // A transition can have many concurrent firings — group instances by tid.
+  const runningByTr = new Map();   // tid -> [instance, …]
   const failedByTr  = new Set();
   for (const i of (s.instances || [])) {
-    if (i.state === "running") runningByTr.set(i.transition_id, i);
+    if (i.state === "running") {
+      if (!runningByTr.has(i.transition_id)) runningByTr.set(i.transition_id, []);
+      runningByTr.get(i.transition_id).push(i);
+    }
     if (i.state === "failed")  failedByTr.add(i.transition_id);
   }
 
   for (const t of s.net.transitions) {
     const x = t.layout.x, y = t.layout.y;
-    const inst = runningByTr.get(t.id);
+    const insts = runningByTr.get(t.id) || [];
+    const inst = insts[0];   // representative for label/phase text
     const enabled = enabledIds.has(t.id) && !inst;
     const failed  = failedByTr.has(t.id);
     const manualPending = inst && inst.phase_manual && inst.phase_remaining < 0;
@@ -213,8 +236,36 @@ function renderTransitions(s) {
       class: "transition-phase", x: 0, y: 12,
       text: inst
         ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `(${inst.phase_remaining})`}`
+              + (insts.length > 1 ? ` ×${insts.length}` : "")
         : t.phases.map(p => p.name).join(" → "),
     }));
+
+    // Stack one tiny progress bar per concurrent firing along the bottom
+    // edge of the transition rect, so the operator can see at a glance
+    // how many parallel firings are alive and how far each has gone.
+    if (insts.length > 0) {
+      const barH = 2.2, gap = 1.2;
+      const barW = TR_W - 12;
+      const totalH = insts.length * (barH + gap) - gap;
+      const baseY = TR_H / 2 - totalH - 3;
+      insts.forEach((i, idx) => {
+        const t2 = s.net.transitions.find(tt => tt.id === i.transition_id);
+        const phase = t2?.phases?.[i.phase_index];
+        const totalDur = phase?.duration ?? 1;
+        const isManual = i.phase_remaining < 0;
+        const done = isManual ? totalDur : Math.max(0, totalDur - i.phase_remaining);
+        const frac = isManual ? 1 : Math.min(1, done / Math.max(1, totalDur));
+        const yOff = baseY + idx * (barH + gap);
+        g.appendChild(el("rect", {
+          class: "tr-progress-bg",
+          x: -barW / 2, y: yOff, width: barW, height: barH, rx: 1,
+        }));
+        g.appendChild(el("rect", {
+          class: "tr-progress-bar" + (isManual ? " manual" : ""),
+          x: -barW / 2, y: yOff, width: barW * frac, height: barH, rx: 1,
+        }));
+      });
+    }
 
     // Tokens-inside-transitions: while running we draw the tokens that
     // were actually consumed by this firing — i.e. the top-level
@@ -223,7 +274,7 @@ function renderTransitions(s) {
     // composites; `consumed` preserves it.
     if (inst && inst.consumed && inst.consumed.length) {
       drawTokensInside(g, inst.consumed, /*radius*/ Math.min(TR_W, TR_H) / 2 - 6,
-                       /*offsetY*/ 0, /*compact*/ true);
+                       /*offsetY*/ -4, /*compact*/ true);
     }
 
     g.addEventListener("click", (ev) => {
@@ -241,7 +292,9 @@ function renderTransitions(s) {
 
 // Draw up to 4 tokens arranged inside a circular region of given radius.
 // For composite tokens, render a multi-coloured pie ("half green half blue").
-function drawTokensInside(g, toks, radius, offsetY = 0, compact = false) {
+// `ageScale` (>0) enables a per-token age ring proportional to age vs the
+// largest min_age guard pointing at the containing place.
+function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScale = 0) {
   if (!toks || toks.length === 0) return;
   const shown = toks.slice(0, 4);
   const TR = compact ? 6 : 7;
@@ -253,7 +306,7 @@ function drawTokensInside(g, toks, radius, offsetY = 0, compact = false) {
       tx = Math.cos(angle) * ring;
       ty = Math.sin(angle) * ring + offsetY;
     }
-    drawSingleToken(g, tok, tx, ty, TR);
+    drawSingleToken(g, tok, tx, ty, TR, ageScale);
   });
   if (toks.length > shown.length) {
     g.appendChild(el("text", {
@@ -263,7 +316,7 @@ function drawTokensInside(g, toks, radius, offsetY = 0, compact = false) {
   }
 }
 
-function drawSingleToken(g, tok, tx, ty, r) {
+function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
   const parts = tok.parts ? Object.values(tok.parts) : null;
   if (parts && parts.length > 1) {
     // Composite — draw an N-slice pie, one wedge per part.
@@ -289,6 +342,32 @@ function drawSingleToken(g, tok, tx, ty, r) {
     const c = el("circle", { class: cls, cx: tx, cy: ty, r });
     c.appendChild(el("title", { text: tokenTooltip(tok) }));
     g.appendChild(c);
+  }
+  // Age ring: outer arc that fills clockwise from 12 o'clock as the
+  // token's age approaches the max min_age guard targeting its place.
+  if (ageScale > 0 && typeof tok.age === "number") {
+    const age = Math.max(0, tok.age);
+    const frac = Math.min(1, age / ageScale);
+    if (frac > 0) {
+      const ringR = r + 2.2;
+      const ready = frac >= 1;
+      if (ready) {
+        g.appendChild(el("circle", {
+          cx: tx, cy: ty, r: ringR, class: "age-ring ready",
+          fill: "none",
+        }));
+      } else {
+        const a0 = -Math.PI / 2;
+        const a1 = a0 + frac * Math.PI * 2;
+        const x0 = tx + Math.cos(a0) * ringR, y0 = ty + Math.sin(a0) * ringR;
+        const x1 = tx + Math.cos(a1) * ringR, y1 = ty + Math.sin(a1) * ringR;
+        const large = frac > 0.5 ? 1 : 0;
+        g.appendChild(el("path", {
+          d: `M${x0},${y0} A${ringR},${ringR} 0 ${large} 1 ${x1},${y1}`,
+          class: "age-ring", fill: "none",
+        }));
+      }
+    }
   }
   const label = tokenShortLabel(tok);
   if (label) g.appendChild(el("text", {

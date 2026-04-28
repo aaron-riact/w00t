@@ -249,10 +249,13 @@ class PetriNet:
         out: List[Dict[str, Any]] = []
         for t in self.transitions.values():
             for arc in t.consume:
-                out.append({
+                d: Dict[str, Any] = {
                     "src": arc.place, "dst": t.id, "kind": "in",
                     "bind": arc.bind, "is_return": False,
-                })
+                }
+                if arc.min_age:
+                    d["min_age"] = arc.min_age
+                out.append(d)
             for arc in t.produce:
                 out.append({
                     "src": t.id, "dst": arc.place, "kind": "out",
