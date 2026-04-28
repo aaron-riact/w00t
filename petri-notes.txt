@@ -1,29 +1,18 @@
-pulsating active transtions on mouse over are at an uncomfortable rate, it feels anxious.
-fetching the state continuously is annoying, use websockets or server-sent-events. Actually SSE because you thought about it already.
-Robot is not available while its holding a part.  For the robot to pick a part, it must already have reserved a destination, so the "Pick" transition requires also a "CNC Free" token.
-For some reason i often have to click the transition several times to get it to fire.
+active transitions cant be identified when they are also selected.  Active is green, selected is red, but select and active is also just red.
 
-Add another net, and let me choose between them in the UI.  The next one will contain just one CNC machine, but three washing stations, where the washing stations can be used in parallel, but typically take three times as long as machining, so we can see a kind of back pressure and resource contention.
+Add an option to transition atomically, and have it on by default.  Its annoying to have to click the transition then have to click Step a few times when playing with it. Actually, instead of atomic, lets call it "auto transition" or similar and set a "time to transition" that can be between 0 and some sensible number.  
 
-When a part is in the CNC machine (and possibly other places), i see only the part token, but I should see also the CNC token.  As these are now conceptually just one token, if its hard to represent visually, perhaps if i mouse over the token, it can show me that it consists of both a part and cnc tokens. Maybe it should be half green half blue?
-Likewise "in washer" only shows me the part, but no which washer is being used, but it should.
+Restore the "Enabled", and "Running" transitions in the right hand panel, they were good.
+To advance through the phases of a transition thats not set to auto, add a button to the running transitions.
 
+When a packed token is in the transition, i still see all the parts as individual tokens, but in places it correct appears as a "segmented" token
 
-Why dont i see the "return resource" arrows?  if its just to declutter, lets add a button that will let me toggle them on/off.
+Let me specify which net I wish to load, on the command line
 
-Add an "edit" mode where i can drag around the nodes. When i leave edit mode, save a hidden file with the layout config, and load and use that file when the network is chosen.
+Lets also add time requirements to places (per token).  Imagine, after washing, the parts need to sit for a certain amount of time in the "washed" place before the next transition can be enabled. The arc connecting to the subsequent transition can have a time interval written on it, and the tokens entering the place  would start their age at zero.  Again we need an appropriate per-token visualisation
 
+Some transitions can start multiple times before the transition finishes, as long as their token requirements are satisfied.  Eg the "Wash" transition, can wash multiple part simultaneousely and at overlapping times.  But how to visualise? perhaps a clock icon or a progress bar appears above or inside the transition box for each firing.  Actually, this will affect also the running transitions and stepping through their phases above, i guess it will need to be a button per token? Just ensure the hierarchy is visually clear.
 
-Add a details panel for each node.  When i click on a place or transition, it should show me its current status, and it should be kept up to date with each event.
+If during the execution of these instructions, you have good ideas, or conflicting ideas, or reccomendations or things that require a decision or clarification, be sure to add them to the README.md and we'll address it next time.
 
-Add an events panel, like the scrubber I should be able to click on an event, and it will show be the net at that state.
-
-
-Add the resources to the main part.  eg in this first net, it will be the robot, CNC 1, CNC2 and the washer.  When i click on them, the details panel should show me the state of the resource, eg machining, or "reserved" etc
-
-
-"Auto" stops sometimes, I think its when there are only transitions left, and no internal steps to be made, i have to click "Auto" again for it to continue, but it should continue automatically.
-And the "Step" button seems to apply only to the internal steps, but it should work the same as auto, only one step per click.  Lets also add another mode to "Auto", its "Auto" but individual nodes like the CNC machine require clicking to confirm they have finished machining.  Actaully, this can be added to the resources themselves.  The default will be "Auto", but i should be able to toggle a button to have to click to, for example, "complete machining" after machining has started
-
-
-because the tokens are consumed immediately, and only output when the async transition completes, the transition itself should also be drawn with the tokens inside
+There was some difficultly last time with the testing of SSE.  As a result I think some threads/processes are created in order to test them.  Take another look at that, see if networking can be mocked out altogether.  (We want the api, the data flow, but not the actual tcp sockets if possible) to keep the tests fast and robust.
