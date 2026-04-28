@@ -13,15 +13,27 @@ SCENARIOS = list_scenarios()
 
 
 def _drive_to_completion(eng: PetriEngine, sched, max_ticks: int = 2000) -> int:
-    """Fire any enabled transition; tick once per loop until idle."""
+    """Fire any enabled transition; tick once per loop until idle.
+
+    With per-arc min_age guards, a place may transiently have no enabled
+    transitions while its tokens age towards eligibility. We therefore
+    require a short run of consecutive truly-idle iterations before
+    declaring quiescence, so aging has a chance to re-enable progress.
+    """
+    quiet = 0
     for _ in range(max_ticks):
         choice = sched.choose(eng.enabled_transitions())
         if choice is not None:
             t, consumed = choice
             eng.fire(t.id, [tok.id for tok in consumed])
+            quiet = 0
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
-            return eng.tick
+            quiet += 1
+            if quiet >= 8:
+                return eng.tick
+        else:
+            quiet = 0
         eng.step()
     raise RuntimeError("scenario did not finish in time")
 

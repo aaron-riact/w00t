@@ -125,6 +125,7 @@ def _build_input_arc(spec: Mapping[str, Any]) -> InputArc:
         place=str(spec["place"]),
         bind=str(spec["bind"]),
         unpack=tuple(spec.get("unpack") or ()),
+        min_age=int(spec.get("min_age", 0)),
     )
 
 

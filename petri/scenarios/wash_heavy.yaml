@@ -102,7 +102,10 @@ transitions:
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
     consume:
       - {place: robot_free, bind: robot}
-      - {place: washed, bind: held, unpack: [part, washer]}
+      # Drip-dry guard: a freshly washed part must dwell 2 ticks in
+      # `washed` before the robot will pick it up. Demonstrates per-arc
+      # min_age (token aging in places).
+      - {place: washed, bind: held, unpack: [part, washer], min_age: 2}
     produce:
       - {place: holding_end, pack: [part, robot]}
       - {place: washer_free, ref: washer, is_return: true}
