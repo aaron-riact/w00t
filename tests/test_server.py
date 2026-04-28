@@ -1,22 +1,27 @@
 """Server smoke tests."""
 from __future__ import annotations
 
+import asyncio
 import json
-import shutil
-from pathlib import Path
+from typing import Any, Dict, List
 
 import pytest
 from fastapi.testclient import TestClient
 
-from petri.server import LAYOUT_DIR, create_app
+from petri.server import create_app
 
 
 @pytest.fixture()
-def client(tmp_path, monkeypatch):
-    """A fresh client, with the layout dir redirected into a temp folder."""
+def app(tmp_path, monkeypatch):
+    """A fresh ASGI app, with the layout dir redirected into a temp folder."""
     layout_dir = tmp_path / "layouts"
     monkeypatch.setattr("petri.server.LAYOUT_DIR", layout_dir)
-    app = create_app(scenario="machine_tending")
+    return create_app(scenario="machine_tending")
+
+
+@pytest.fixture()
+def client(app):
+    """Sync TestClient for the bulk of read/write tests."""
     with TestClient(app) as c:
         yield c
 
@@ -108,12 +113,54 @@ def test_layout_save_and_load_roundtrip(client, tmp_path, monkeypatch):
 # SSE stream                                                                  #
 # --------------------------------------------------------------------------- #
 
-def test_sse_route_registered(client):
-    """SSE is verified end-to-end via the live-server smoke test
-    (`scripts/sse_smoke.py`); here we just assert the route exists and
-    responds with the right content-type, without consuming the stream
-    (TestClient runs the ASGI app on the calling thread, so an infinite
-    stream cannot be drained from the same thread that produces it).
+def test_sse_stream_yields_initial_snapshot(app):
+    """SSE end-to-end via direct ASGI message driving — no sockets, no threads,
+    no HTTP client. We act as the ASGI server: feed one HTTP request scope,
+    collect outbound messages, and signal `http.disconnect` as soon as the
+    first body frame arrives so the SSE generator unwinds cleanly.
     """
-    routes = {r.path for r in client.app.routes if hasattr(r, "path")}
-    assert "/api/stream" in routes
+    async def drive() -> List[Dict[str, Any]]:
+        rq: asyncio.Queue = asyncio.Queue()
+        sent: List[Dict[str, Any]] = []
+        first_body = asyncio.Event()
+
+        async def receive() -> Dict[str, Any]:
+            return await rq.get()
+
+        async def send(msg: Dict[str, Any]) -> None:
+            sent.append(msg)
+            if msg["type"] == "http.response.body" and msg.get("body"):
+                if not first_body.is_set():
+                    first_body.set()
+                    await rq.put({"type": "http.disconnect"})
+
+        scope = {
+            "type": "http",
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/stream",
+            "raw_path": b"/api/stream",
+            "query_string": b"",
+            "headers": [(b"host", b"asgi"), (b"accept", b"text/event-stream")],
+            "server": ("asgi", 80),
+            "client": ("asgi", 1234),
+            "root_path": "",
+        }
+        await asyncio.wait_for(app(scope, receive, send), timeout=3.0)
+        return sent
+
+    messages = asyncio.run(drive())
+    start = next(m for m in messages if m["type"] == "http.response.start")
+    assert start["status"] == 200
+    headers = {k.decode().lower(): v.decode() for k, v in start["headers"]}
+    assert headers["content-type"].startswith("text/event-stream")
+
+    body = next(m["body"] for m in messages
+                if m["type"] == "http.response.body" and m.get("body"))
+    text = body.decode()
+    assert text.startswith("event: state")
+    payload = next(json.loads(line[len("data:"):].strip())
+                   for line in text.splitlines() if line.startswith("data:"))
+    assert payload["scenario"] == "machine_tending"
+    assert any(p["id"] == "raw" for p in payload["net"]["places"])
