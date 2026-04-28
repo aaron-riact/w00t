@@ -262,14 +262,25 @@ function renderTransitions(s) {
       });
     }
 
-    // Tokens-inside-transitions: while running we draw the tokens that
-    // were actually consumed by this firing — i.e. the top-level
-    // composites in their original shape. Using `binding` instead would
-    // flatten unpacked parts and lose the segmented (pie) rendering for
-    // composites; `consumed` preserves it.
-    if (inst && inst.consumed && inst.consumed.length) {
-      drawTokensInside(g, inst.consumed, /*radius*/ Math.min(TR_W, TR_H) / 2 - 6,
-                       /*offsetY*/ -4, /*compact*/ true);
+    // Held tokens for each concurrent firing, drawn ABOVE the rectangle
+    // as small bubbles so they never cover the label and so multiple
+    // firings of the same transition can sit side-by-side. Each bubble
+    // is a single segmented disc whose slices are the *leaf* tokens the
+    // firing is currently holding (raw consumed tokens — and, if a
+    // consumed token is itself a composite, its parts) — so the user
+    // sees one shape per firing rather than N adjacent circles.
+    if (insts.length > 0) {
+      const HELD_R = 9;
+      const gapH   = 4;
+      const stride = HELD_R * 2 + gapH;
+      const totalW = insts.length * stride - gapH;
+      const baseX  = -totalW / 2 + HELD_R;
+      const heldY  = -TR_H / 2 - HELD_R - 4;   // just above the rectangle
+      insts.forEach((i, idx) => {
+        const cx = baseX + idx * stride;
+        const heldComposite = synthHeldComposite(i);
+        drawSingleToken(g, heldComposite, cx, heldY, HELD_R);
+      });
     }
 
     g.addEventListener("click", (ev) => {
@@ -387,6 +398,24 @@ function tokenTooltip(tok) {
   const sub = Object.entries(tok.parts)
     .map(([role, p]) => `  ${role}: ${p.resource_id || p.data?.label || p.id} (${p.kind})`);
   return `${head}\n${sub.join("\n")}`;
+}
+
+// Synthesize the composite shape currently held by one running instance.
+// The engine doesn't materialise the (possibly imaginary) composite that
+// lives "inside" a transition — that only happens on completion via
+// Pack/Ref expressions. For visualisation we build a transient composite
+// whose parts are the leaf tokens the firing is holding right now: each
+// consumed top-level token is unpacked into its own parts (if any) so
+// the resulting bubble shows one slice per real subject (e.g. part,
+// robot, cnc) rather than a top-level + duplicates.
+function synthHeldComposite(inst) {
+  const parts = {};
+  let i = 0;
+  for (const tok of (inst.consumed || [])) {
+    const sub = tok.parts && Object.keys(tok.parts).length ? tok.parts : { [`_${i++}`]: tok };
+    for (const [role, p] of Object.entries(sub)) parts[role] = p;
+  }
+  return { id: `held:${inst.id}`, kind: "held", data: {}, parts };
 }
 
 function nodeOf(net, id) {
