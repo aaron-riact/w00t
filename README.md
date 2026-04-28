@@ -135,11 +135,23 @@ petri/
   `/api/step` is one full pump iteration (fire + tick). The pump itself
   has two modes via `/api/auto`: `with_scheduler=true` is **Auto** (full
   simulation); `with_scheduler=false` is **Run** (time advances, no
-  firings — equivalent to repeated ticks).
+  firings — equivalent to repeated ticks). Run is a clock, not a job:
+  it keeps ticking until explicitly stopped, even while no transition is
+  currently running.
 - **Pump is server-side and shared.** This is a multi-user system: every
   client subscribed to `/api/stream` sees the same pump. Toggling Run
   or Auto from one tab affects every viewer. There is no client-side
   auto-advance — that approach can't survive concurrent users.
+- **History frames are states, not events.** `/api/history/-1` is the
+  initial marking. `/api/history/N` is the state after event `N`.
+  Scrubbing uses frame indices: frame 0 is initial, frame 1 is after
+  event #0, etc. Historical frames include enabled transitions so
+  active highlighting is based on that frame's marking.
+- **Progress has two coordinates.** Running instances expose both
+  current-phase progress and total transition progress. The graph uses
+  total progress so multi-phase transitions do not appear to restart at
+  phase boundaries; the sidebar spells this out as e.g.
+  `total 4/6 · phase 2/2 rinse 1/3`.
 - **Layout persistence.** Drag any node in edit mode; on toggle-off the
   positions are POSTed and saved under a hidden `.petri-layout/`
   directory. The next time that scenario loads, `PetriNet.with_layout`
@@ -158,7 +170,7 @@ so it runs in <100 ms with no port races.
 ## Token aging & dwell-time guards
 
 Each token tracks an `age` (in ticks) that the engine increments every
-`step()` while the token sits in a place. Output arcs reset the produced
+`tick()` while the token sits in a place. Output arcs reset the produced
 token to age 0. Input arcs may declare `min_age: N` to refuse tokens
 younger than `N` ticks — the dwell-time guard.
 
