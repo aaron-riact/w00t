@@ -136,6 +136,82 @@ petri/
 ## Tests
 
 ```bash
-.venv/bin/pytest         # 91 tests across engine, scenarios, server
-.venv/bin/python scripts/sse_smoke.py    # live SSE end-to-end check
+.venv/bin/pytest         # 97 tests across engine, scenarios, server
 ```
+
+The SSE end-to-end test (`tests/test_server.py::test_sse_stream_yields_initial_snapshot`)
+drives the ASGI protocol directly — no HTTP client, no sockets, no threads —
+so it runs in <100 ms with no port races.
+
+## Token aging & dwell-time guards
+
+Each token tracks an `age` (in ticks) that the engine increments every
+`step()` while the token sits in a place. Output arcs reset the produced
+token to age 0. Input arcs may declare `min_age: N` to refuse tokens
+younger than `N` ticks — the dwell-time guard.
+
+`wash_heavy.yaml` demonstrates this: a freshly-rinsed part must dwell 2
+ticks in the `washed` place before the robot will pick it up. Tokens in
+the UI render an outer arc that fills clockwise as their age approaches
+the threshold, then closes into a green ring when eligible. Arcs with a
+non-zero `min_age` are labelled `≥N` near the consuming end.
+
+```yaml
+consume:
+  - { place: washed, bind: held, unpack: [part, washer], min_age: 2 }
+```
+
+Aging applies only to the outer token. Composite parts inside a
+composite are not aged while travelling — they are not in any place
+during transit. Failed instances return their consumed tokens with
+their pre-fire ages preserved (no rewinding).
+
+## Multi-firing transitions
+
+A transition with N enabled bindings can have N concurrent firings
+alive at once. The Running side panel lists each instance separately
+with its own progress bar and **Advance ▸** button (which short-circuits
+the timer for timed phases, or confirms a manual one). Inside the
+transition's rect, one tiny progress bar per concurrent instance stacks
+along the bottom edge so multi-firing is visible at a glance.
+
+## Auto-advance
+
+The **auto-advance** toggle (default ON) and **Transition** delay
+slider in the topbar control what happens after you click an enabled
+transition: the client pumps `/api/step` at the chosen cadence until
+the firing finishes, so playing with a model is one click per intent
+rather than one click + N Step presses. Switch it off for fully
+manual stepping.
+
+## Open questions / next round
+
+These are judgement calls made this round, recorded so they can be
+revisited:
+
+- **Aging granularity is coarse.** Age advances by exactly 1 per
+  `step()`, regardless of any phase durations passing in the same tick.
+  If a transition's phase has duration 5, tokens in adjacent places
+  age by 5 over those 5 ticks (correctly), but there is no notion of
+  sub-tick aging or wall-clock aging. May want a real-time rate later.
+- **Composite parts don't age while in transit.** This was the simplest
+  rule but may be wrong for some scenarios (e.g. a part being held by
+  a robot that itself is contended for). If "in transit" needs to count
+  as dwell, aging would need to walk into composites.
+- **Auto-advance pump is client-side.** Closing the tab stops the
+  ticking, even mid-firing. Acceptable for an interactive UI but worth
+  remembering. The existing global Auto loop (`POST /api/auto`) is the
+  server-side alternative.
+- **`Advance ▸` short-circuits timed phases.** This is convenient for
+  exploration but means the resulting trace is not a faithful
+  simulation. May want a separate "skip" verb that records itself as
+  an event rather than masquerading as a normal phase completion.
+- **Min_age guard lives on the input arc, not the place.** A buffer
+  with mixed downstream consumers (some patient, some impatient) gets
+  per-arc semantics, which is more flexible but means the place itself
+  is silent about the constraint. The arc label `≥N` makes this
+  visible in the UI.
+- **No persistence of run history across server restarts.** History is
+  in-memory in the engine. The scenario YAMLs and `.petri-layout/`
+  files survive, but events do not.
+
