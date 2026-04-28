@@ -67,6 +67,7 @@ class TransitionInstance:
             "phase_remaining": self.phase_remaining,
             "phase_manual": phase.manual,
             "binding": {k: v.to_dict() for k, v in self.binding.items()},
+            "consumed": [t.to_dict() for t in self.consumed],
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "error": self.error,
@@ -137,6 +138,8 @@ class PetriEngine:
             place_tokens = self.net.places[arc.place].tokens
             options: List[Tuple[Token, Dict[str, Token]]] = []
             for tok in place_tokens:
+                if tok.age < arc.min_age:
+                    continue  # dwell-time guard not yet satisfied
                 local: Dict[str, Token] = {arc.bind: tok}
                 if arc.unpack:
                     if not all(role in tok.parts for role in arc.unpack):
@@ -241,6 +244,11 @@ class PetriEngine:
     def step(self) -> int:
         """Advance one engine tick; progress every running instance."""
         self.tick += 1
+        # Age every token currently sitting in a place. Aging applies to
+        # the outer token only; composite parts are independent and age
+        # in their own places (where, by definition, they are not).
+        for place in self.net.places.values():
+            place.tokens[:] = [tok.aged_by(1) for tok in place.tokens]
         for inst in list(self.instances.values()):
             if inst.state is not InstanceState.RUNNING:
                 continue
@@ -320,7 +328,7 @@ class PetriEngine:
         t = self.net.transitions[inst.transition_id]
         produced: List[Tuple[str, Token]] = []
         for arc in t.produce:
-            tok = self._materialise(arc, inst.binding)
+            tok = self._materialise(arc, inst.binding).at_age_zero()
             self.net.places[arc.place].add(tok)
             produced.append((arc.place, tok))
         inst.state = InstanceState.DONE

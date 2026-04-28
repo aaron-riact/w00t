@@ -72,11 +72,16 @@ class InputArc:
     place: str
     bind: str
     unpack: Tuple[str, ...] = ()
+    # Tokens younger than `min_age` (in ticks since they entered the place)
+    # are not eligible to satisfy this arc. 0 = no dwell-time guard.
+    min_age: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {"place": self.place, "bind": self.bind}
         if self.unpack:
             d["unpack"] = list(self.unpack)
+        if self.min_age:
+            d["min_age"] = self.min_age
         return d
 
 

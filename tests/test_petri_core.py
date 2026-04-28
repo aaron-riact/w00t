@@ -306,3 +306,74 @@ def test_at_age_zero_resets_age() -> None:
     assert fresh.id == aged.id
     # No-op when already zero (returns same instance, cheap fast-path).
     assert fresh.at_age_zero() is fresh
+
+
+# --------------------------------------------------------------------------- #
+# Engine: token aging + per-arc min_age guard                                 #
+# --------------------------------------------------------------------------- #
+
+def test_step_increments_age_of_tokens_in_places() -> None:
+    f = Flow()
+    f.place("p")
+    f.place("q")
+    f.transition(
+        "t",
+        consume=[consume("p", "x")],
+        produce=[emit("q", "x")],
+        phases=[Phase("run", 1)],
+    )
+    eng = PetriEngine(f.build())
+    seed = Token(kind="part")
+    eng.net.places["p"].add(seed)
+
+    assert eng.net.places["p"].tokens[0].age == 0
+    eng.step()
+    assert eng.net.places["p"].tokens[0].age == 1
+    eng.step()
+    eng.step()
+    assert eng.net.places["p"].tokens[0].age == 3
+    # Identity preserved through aging.
+    assert eng.net.places["p"].tokens[0].id == seed.id
+
+
+def test_min_age_arc_blocks_until_dwell_time_satisfied() -> None:
+    from petri import InputArc
+
+    f = Flow()
+    f.place("p")
+    f.place("q")
+    f.transition(
+        "t",
+        consume=[InputArc(place="p", bind="x", min_age=3)],
+        produce=[emit("q", "x")],
+        phases=[Phase("run", 1)],
+    )
+    eng = PetriEngine(f.build())
+    eng.net.places["p"].add(Token(kind="part"))
+
+    # Not enabled yet — token age is 0, needs 3.
+    assert eng.enabled_transitions() == []
+    eng.step(); assert eng.enabled_transitions() == []
+    eng.step(); assert eng.enabled_transitions() == []
+    eng.step(); assert eng.enabled_transitions() != []   # age now 3
+
+
+def test_produced_token_starts_at_age_zero() -> None:
+    f = Flow()
+    f.place("p")
+    f.place("q")
+    f.transition(
+        "t",
+        consume=[consume("p", "x")],
+        produce=[emit("q", "x")],
+        phases=[Phase("run", 1)],
+    )
+    eng = PetriEngine(f.build())
+    aged_seed = Token(kind="part").aged_by(99)
+    eng.net.places["p"].add(aged_seed)
+
+    inst = eng.fire("t")
+    eng.step()  # completes and also ages all in-place tokens
+    # Token now in q; should be age 0 (just produced this same step).
+    assert len(eng.net.places["q"].tokens) == 1
+    assert eng.net.places["q"].tokens[0].age == 0
