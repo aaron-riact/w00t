@@ -22,6 +22,15 @@
         <input id="tickMs" type="range" min="80" max="1500" value="400" step="20" />
         <span id="tickMsLabel">400ms</span>
       </label>
+      <label class="toggle" title="After clicking an enabled transition, auto-step until that firing finishes.">
+        <input id="toggleAuto" type="checkbox" checked />
+        <span>auto-advance</span>
+      </label>
+      <label class="speed" title="Delay between auto-steps after a click-to-fire">
+        Transition
+        <input id="autoMs" type="range" min="0" max="1500" value="250" step="25" />
+        <span id="autoMsLabel">250ms</span>
+      </label>
       <label class="sched">
         Scheduler
         <select id="scheduler">
@@ -69,6 +78,14 @@
       <section class="panel resources">
         <h3>Resources</h3>
         <ul id="resourceList"></ul>
+      </section>
+      <section class="panel">
+        <h3>Enabled <span class="muted small" id="enabledCount"></span></h3>
+        <ul id="enabledList" class="firelist"></ul>
+      </section>
+      <section class="panel">
+        <h3>Running <span class="muted small" id="runningCount"></span></h3>
+        <ul id="runningList" class="firelist"></ul>
       </section>
       <section class="panel details">
         <h3 id="detailsTitle">Details</h3>

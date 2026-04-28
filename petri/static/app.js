@@ -31,6 +31,12 @@ const state = {
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
   fireInFlight: false,
   scenarios: {},
+  // Auto-advance: after a click-to-fire, the client pumps /api/step at
+  // `autoMs` until no instance is running. Default-on so playing with
+  // the model doesn't require a manual Step volley after every click.
+  autoAdvance: true,
+  autoMs: 250,
+  _pump: null,
 };
 
 // --------------------------------------------------------------------------- //
@@ -337,8 +343,86 @@ function clipRect(ux, uy, w, h) {
 
 function renderSidebar(s) {
   renderResources(s);
+  renderEnabledList(s);
+  renderRunningList(s);
   renderEvents(s);
   renderDetails(s);
+}
+
+// --------------------------------------------------------------------------- //
+// Enabled / Running side panels                                               //
+// --------------------------------------------------------------------------- //
+
+function renderEnabledList(s) {
+  const ul = $("enabledList"); ul.innerHTML = "";
+  const en = (s.enabled || []);
+  $("enabledCount").textContent = en.length ? `(${en.length})` : "";
+  if (!en.length) {
+    const li = document.createElement("li");
+    li.className = "muted small"; li.textContent = "(none)";
+    ul.appendChild(li); return;
+  }
+  // `enabled` lists transitions, each potentially with multiple bindings.
+  // We render one row per transition; clicking fires a binding.
+  for (const e of en) {
+    const t = s.net.transitions.find(t => t.id === e.transition_id);
+    const li = document.createElement("li");
+    li.className = "enabled";
+    const bindings = e.bindings || [];
+    li.innerHTML =
+      `<div><span class="label">${escapeHTML(t?.label || e.transition_id)}</span>` +
+      ` <span class="meta">${bindings.length} binding${bindings.length === 1 ? "" : "s"}</span></div>`;
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const btn = document.createElement("button");
+    btn.className = "btn small primary"; btn.textContent = "Fire ▸";
+    btn.addEventListener("click", () => fireTransition(e.transition_id));
+    actions.appendChild(btn);
+    li.appendChild(actions);
+    ul.appendChild(li);
+  }
+}
+
+function renderRunningList(s) {
+  const ul = $("runningList"); ul.innerHTML = "";
+  const insts = (s.instances || []).filter(i => i.state === "running");
+  $("runningCount").textContent = insts.length ? `(${insts.length})` : "";
+  if (!insts.length) {
+    const li = document.createElement("li");
+    li.className = "muted small"; li.textContent = "(none)";
+    ul.appendChild(li); return;
+  }
+  for (const inst of insts) {
+    const t = s.net.transitions.find(t => t.id === inst.transition_id);
+    const phase = t?.phases?.[inst.phase_index];
+    const isManual = inst.phase_remaining < 0;
+    const total = phase?.duration ?? 1;
+    const done = isManual ? total : Math.max(0, total - inst.phase_remaining);
+    const pct = isManual ? 100 : Math.round((done / Math.max(1, total)) * 100);
+    const li = document.createElement("li");
+    li.className = "running" + (isManual ? " manual" : "");
+    li.innerHTML =
+      `<div><span class="label">${escapeHTML(t?.label || inst.transition_id)}</span>` +
+      ` <span class="meta">${escapeHTML(inst.phase_name)} ` +
+      ` ${isManual ? "⏸ manual" : `${done}/${total}`}` +
+      ` · ${inst.phase_index + 1}/${inst.phase_count}</span></div>`;
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    const btn = document.createElement("button");
+    btn.className = "btn small" + (isManual ? " primary" : "");
+    btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
+    btn.title = isManual
+      ? "This phase requires explicit operator confirmation"
+      : "Skip the remainder of the current phase and advance";
+    btn.addEventListener("click", () => api.complete(inst.id));
+    actions.appendChild(btn);
+    li.appendChild(actions);
+    const prog = document.createElement("div");
+    prog.className = "progress";
+    prog.innerHTML = `<div class="bar" style="width:${pct}%"></div>`;
+    li.appendChild(prog);
+    ul.appendChild(li);
+  }
 }
 
 function renderResources(s) {
@@ -617,6 +701,27 @@ async function fireTransition(id) {
   state.fireInFlight = true;
   try { await api.fire(id); }
   finally { state.fireInFlight = false; }
+  if (state.autoAdvance) startAutoPump();
+}
+
+// Client-side step pump: ticks the engine until no instance is running.
+// Triggered by click-to-fire when `auto-advance` is on, so the operator
+// doesn't have to spam Step after every click.
+function startAutoPump() {
+  if (state._pump !== null) return;
+  const tick = () => {
+    const insts = state.live?.instances || [];
+    if (!insts.some(i => i.state === "running")) { stopAutoPump(); return; }
+    api.step().catch(() => stopAutoPump());
+  };
+  // Immediate first tick so 0ms delay still advances on the same frame.
+  tick();
+  if (state._pump !== null) return;       // tick may have already stopped us
+  state._pump = setInterval(tick, Math.max(0, state.autoMs));
+}
+
+function stopAutoPump() {
+  if (state._pump !== null) { clearInterval(state._pump); state._pump = null; }
 }
 
 // --------------------------------------------------------------------------- //
@@ -676,6 +781,16 @@ async function init() {
   });
   $("tickMs").addEventListener("change", (e) => {
     if (state.live?.auto) api.auto(true, parseInt(e.target.value, 10));
+  });
+  $("toggleAuto").addEventListener("change", (e) => {
+    state.autoAdvance = e.target.checked;
+    if (!state.autoAdvance) stopAutoPump();
+  });
+  $("autoMs").addEventListener("input", (e) => {
+    state.autoMs = parseInt(e.target.value, 10);
+    $("autoMsLabel").textContent = `${state.autoMs}ms`;
+    // Re-arm at new cadence if pump is active.
+    if (state._pump !== null) { stopAutoPump(); startAutoPump(); }
   });
   $("scrub").addEventListener("input", (e) => scrubTo(parseInt(e.target.value, 10)));
 
