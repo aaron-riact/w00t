@@ -103,8 +103,9 @@ petri/
 | `GET  /api/stream`                           | **SSE** stream of snapshots (push)            |
 | `GET  /api/layout?scenario=…`                | Saved layout for a scenario                   |
 | `POST /api/fire`                             | Fire a transition                             |
-| `POST /api/step`                             | Single-tick auto-loop iteration               |
-| `POST /api/auto`                             | Toggle continuous mode                        |
+| `POST /api/tick`                             | Advance time by one tick (no firing)          |
+| `POST /api/step`                             | Fire one scheduler choice **and** tick        |
+| `POST /api/auto`                             | Configure server-side pump (Run/Auto/cadence) |
 | `POST /api/scheduler`                        | Swap scheduler                                |
 | `POST /api/reset`                            | Reset (optionally switching scenario)         |
 | `POST /api/complete-phase/{instance_id}`     | Confirm a manual phase                        |
@@ -128,6 +129,17 @@ petri/
 - **Step is unified with Auto.** `POST /api/step` runs exactly one
   iteration of the auto-loop body (fire scheduler choice + tick), so the
   Step button and the Auto loop produce identical traces.
+- **Time and firing are orthogonal verbs.** `/api/tick` advances the
+  clock only — useful when a dwell-time guard (e.g. wash min-age) is
+  blocking and you want to age tokens without provoking the scheduler.
+  `/api/step` is one full pump iteration (fire + tick). The pump itself
+  has two modes via `/api/auto`: `with_scheduler=true` is **Auto** (full
+  simulation); `with_scheduler=false` is **Run** (time advances, no
+  firings — equivalent to repeated ticks).
+- **Pump is server-side and shared.** This is a multi-user system: every
+  client subscribed to `/api/stream` sees the same pump. Toggling Run
+  or Auto from one tab affects every viewer. There is no client-side
+  auto-advance — that approach can't survive concurrent users.
 - **Layout persistence.** Drag any node in edit mode; on toggle-off the
   positions are POSTed and saved under a hidden `.petri-layout/`
   directory. The next time that scenario loads, `PetriNet.with_layout`
