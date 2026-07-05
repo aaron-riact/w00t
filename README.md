@@ -8,6 +8,8 @@ The core engine is hardware-agnostic — scenarios are described in **YAML**
 and loaded at startup. There are no robots, CNCs or washers in the Python
 code; just places, transitions, arcs, phases and tokens.
 
+![Petri net web app](petri.png)
+
 ## Quick start
 
 ```bash
