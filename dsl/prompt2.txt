@@ -1,0 +1,31 @@
+lets see if it can do something a bit different.
+
+we have 
+
+1 infeed tray - 9 pieces, say
+1 torque station - a place where vices can be open and closed, and it can hold only 1 vice at a time
+1 arm - with 2 grippers (for parts), and 1 fork (for vices)
+2 vices
+1 cnc machine, with places for two vices.  place A takes a vice with a raw part, and after machining holds an intermediary part.  place B takes a vice with an intermediary part and after machining holds a finished part.
+The machining operation takes place with both vices full (if possible.  at the start of a batch, only vice A will be full, and at the end of a batch only vice B will be full)
+
+so apart from the start and end special cases where only one vice is targeted - if we imagine the cnc machine with both vices full "viceA: raw part" and "viceB: intermediary part".
+* We run the machine, now we have:
+* "viceA: intermediary  part", "viceB: finished part"
+* the robot uses the fork to lift viceA  from the machine to the torquestation
+* the torquestation unclamps the vise
+* the robot uses one gripper to remove the part from the vise, and keeps holding this intermediary part
+* the robot uses the other gripper to pick a raw part and place it in the vice
+* the torquestation clamps the vise
+* the robot uses the fork to move the vice from the torquestation back to the machine
+* the robot uses the fork to move viceB now from the machine to the torquestation
+* the torquestation unclamps the vise
+* the robot uses the one free gripper to remove the finished part
+* the robot places the intermediary part still in its gripper into the vice
+* the torquestation clamps the vise
+* the robot uses the fork to move the vice from the torquestation back to the machine
+* the machine starts processing
+* the robot can now drop the finished part (still in its gripper) at the dropoff
+
+I have omitted here details like opening/closing the machine door and approach/disengage trajectories
+
