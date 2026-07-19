@@ -96,6 +96,10 @@ class AsyncSubNetTransition:
         self.input_mappings = input_mappings   # list of (parent_p, child_p_str)
         self.output_mappings = output_mappings # list of (child_p_str, parent_p)
 
+    async def step(self) -> bool:
+        """Compatibility with SubNet.run_loop — async transitions self-poll via run()."""
+        return False
+
     async def run(self):
         subnet_task = asyncio.create_task(self.child_net.run_loop())
         try:
@@ -233,7 +237,7 @@ net ProcessMsg {
 
 net Main {
   place Incoming: Msg = [{"id": 101, "data": "payload data"}];
-  place Trigger: Signal =; 
+  place Trigger: Signal = [];
   place Done: Msg = [];
 
   async transition Worker: ProcessMsg {
@@ -272,4 +276,16 @@ async def main():
     # Reconstruct worker with physical reference mapping bounds
     runtime_worker = AsyncSubNetTransition(
         name=name,
+        child_net=child_instance,
+        input_mappings=[(main_net.places[p], c) for p, c in in_maps],
+        output_mappings=[(c, main_net.places[p]) for c, p in out_maps],
+    )
+
+    main_net.transitions[0] = runtime_worker
+    worker_task = asyncio.create_task(runtime_worker.run())
+    await main_net.run_loop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
 
