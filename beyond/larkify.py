@@ -236,7 +236,7 @@ net ProcessMsg {
 
 net Main {
   place Incoming: Msg = [{"id": 101, "data": "payload data"}];
-  place Trigger: Signal = [];
+  place Trigger: Signal = [1];
   place Done: Msg = [];
 
   async transition Worker: ProcessMsg {
@@ -287,9 +287,9 @@ async def main():
     done_place = main_net.places["Done"]
     while len(await done_place.peek_tokens()) == 0:
         await asyncio.sleep(0.1)
-        final_tokens = await done_place.peek_tokens()
-        print(f"\nSuccess! Done tokens content parsed out: {final_tokens[0].value}")
-        worker_task.cancel()
+    final_tokens = await done_place.peek_tokens()
+    print(f"\nSuccess! Done tokens content parsed out: {final_tokens[0].value}")
+    worker_task.cancel()
 
 
 if __name__ == "__main__":
