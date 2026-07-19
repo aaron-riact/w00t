@@ -134,21 +134,22 @@ cpn_grammar = """
 
     port_def: "port" ("in"|"out") IDENTIFIER ":" IDENTIFIER ";"
     place_def: "place" IDENTIFIER ":" IDENTIFIER "=" INITIAL_TOKENS ";"
-    INITIAL_TOKENS: "[" [/[^\]]+/ ] "]"
+    INITIAL_TOKENS: "[" [/[^\\]]+/ ] "]"
 
-    transition_def: "transition" IDENTIFIER "{" "from" ":" "[" ident_list "]" ";" "to" ":" "[" ident_list "]" ";" "guard" ":" GUARD_EXPR ";" "action" ":" ACTION_EXPR ";" "}"
+    transition_def: "transition" IDENTIFIER "{" "from" ":" "[" ident_list "]" ";" "to" ":" "[" ident_list "]" ";" "guard" ":" EXPR ";" "action" ":" EXPR ";" "}"
     async_def: "async" "transition" IDENTIFIER ":" IDENTIFIER "{" "from" ":" "[" map_list "]" ";" "to" ":" "[" map_list "]" ";" "}"
 
     ident_list: [IDENTIFIER ("," IDENTIFIER)*]
     map_list: [mapping ("," mapping)*]
     mapping: IDENTIFIER "->" IDENTIFIER
 
-    GUARD_EXPR: /[^;]+/
-    ACTION_EXPR: "{" /[^}]+/ "}"
+    EXPR: /[^;]+/
     IDENTIFIER: /[a-zA-Z_][a-zA-Z0-9_]*/
 
     %import common.WS
+    %import common.CPP_COMMENT
     %ignore WS
+    %ignore CPP_COMMENT
 """
 
 # --- 3. AST Transformer to Native Engine Objects ---
@@ -170,7 +171,7 @@ class CPNBuilder(Transformer):
         for item in net_body:
             if isinstance(item, Place):
                 net.places[item.name] = item
-            elif isinstance(item, Transition) or isinstance(item, AsyncSubNetTransition):
+            elif isinstance(item, (Transition, AsyncSubNetTransition, tuple)):
                 net.transitions.append(item)
         
         self.nets[net_name] = net
@@ -192,9 +193,7 @@ class CPNBuilder(Transformer):
         inputs = [str(x) for x in items[1]]
         outputs = [str(x) for x in items[2]]
         guard = str(items[3]).strip()
-        
-        # Strip outer bracket wrap from raw action string
-        action = str(items[4]).strip().strip("{}").strip()
+        action = str(items[4]).strip()
         
         # Real binding will wrap actual Object arrays later via orchestration mapping hook
         return ("local_t", name, inputs, outputs, guard, action)
@@ -231,7 +230,7 @@ net ProcessMsg {
     from: [I, Sig];
     to: [O];
     guard: inputs[0]['id'] > 0 and inputs[1] == 1;
-    action: { outputs = [{'id': inputs[0]['id'], 'data': 'VALIDATED: ' + inputs[0]['data']}] };
+    action: outputs = [{'id': inputs[0]['id'], 'data': 'VALIDATED: ' + inputs[0]['data']}];
   }
 }
 
