@@ -278,12 +278,19 @@ async def main():
         name=name,
         child_net=child_instance,
         input_mappings=[(main_net.places[p], c) for p, c in in_maps],
-        output_mappings=[(c, main_net.places[p]) for c, p in out_maps],
+        output_mappings=[(c, main_net.places[p]) for c, p in out_maps]
     )
 
-    main_net.transitions[0] = runtime_worker
+    print("Running Parsed DSL Engine...")
     worker_task = asyncio.create_task(runtime_worker.run())
-    await main_net.run_loop()
+
+    # Block until execution complete token state is fulfilled
+    done_place = main_net.places["Done"]
+    while len(await done_place.peek_tokens()) == 0:
+        await asyncio.sleep(0.1)
+        final_tokens = await done_place.peek_tokens()
+        print(f"\nSuccess! Done tokens content parsed out: {final_tokens[0].value}")
+        worker_task.cancel()
 
 
 if __name__ == "__main__":
