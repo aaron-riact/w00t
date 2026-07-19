@@ -1,78 +1,161 @@
 import asyncio
-from lark import Lark, Transformer, v_args
-from typing import Any, Callable, Dict, List, NamedTuple, Optional
+import itertools
+import re
+import uuid
+from lark import Lark, Transformer
+from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
-# --- 1. Core Data Engine (With Multi-Input Synchronization) ---
 
 class Token(NamedTuple):
+    id: str
     color: str
     value: Any
+
 
 class Place:
     def __init__(self, name: str, allowed_color: str, initial_tokens: List[Any] = None):
         self.name = name
         self.allowed_color = allowed_color
-        self.tokens: List[Token] = [Token(allowed_color, v) for v in (initial_tokens or [])]
+        self.tokens: List[Token] = [
+            Token(str(uuid.uuid4())[:8], allowed_color, v)
+            for v in (initial_tokens or [])
+        ]
         self._lock = asyncio.Lock()
 
     async def add(self, token: Token):
         async with self._lock:
             self.tokens.append(token)
 
+    async def add_value(self, value: Any):
+        await self.add(Token(str(uuid.uuid4())[:8], self.allowed_color, value))
+
     async def peek_tokens(self) -> List[Token]:
-        """Safely read tokens for validation before consumption."""
         async with self._lock:
             return list(self.tokens)
 
-    async def try_take_by_index(self, index: int) -> Token:
-        """Atomically extract a token by its array index position."""
+    async def remove_by_id(self, token_id: str) -> bool:
         async with self._lock:
-            return self.tokens.pop(index)
+            for idx, t in enumerate(self.tokens):
+                if t.id == token_id:
+                    self.tokens.pop(idx)
+                    return True
+            return False
+
+
+class LogicalArcGroup:
+    def __init__(self, strategy: str, mappings: List[Tuple[Place, str]]):
+        self.strategy = strategy
+        self.mappings = mappings
+
 
 class Transition:
-    def __init__(self, name: str, inputs: List[Place], outputs: List[Place], guard_str: str, action_code: str):
+    def __init__(
+        self,
+        name: str,
+        activation: LogicalArcGroup,
+        consumption: LogicalArcGroup,
+        outputs: List[Tuple[str, Place]],
+        guard_str: str,
+        action_code: str,
+    ):
         self.name = name
-        self.inputs = inputs
+        self.activation = activation
+        self.consumption = consumption
         self.outputs = outputs
         self.guard_str = guard_str
         self.action_code = action_code
 
+        self.has_faulted = False
+        self.fault_reason = ""
+        self.fault_context = {}
+
+    async def _resolve_group(self, group: LogicalArcGroup) -> List[Dict[str, Token]]:
+        if not group.mappings:
+            return [{}]
+
+        pools = []
+        for place, var_name in group.mappings:
+            tokens = await place.peek_tokens()
+            pools.append([(var_name, t, place) for t in tokens])
+
+        valid = []
+
+        if group.strategy == "all_of":
+            for combo in itertools.product(*pools):
+                seen_ids = set()
+                mapping = {}
+                dup = False
+                for var_name, token, _ in combo:
+                    if token.id in seen_ids:
+                        dup = True
+                        break
+                    seen_ids.add(token.id)
+                    mapping[var_name] = token
+                if not dup:
+                    valid.append(mapping)
+
+        elif group.strategy == "any_of":
+            for pool in pools:
+                for var_name, token, _ in pool:
+                    valid.append({var_name: token})
+
+        return valid
+
     async def step(self) -> bool:
-        """Many-to-One firing match. Finds an exact matrix permutation of inputs."""
-        # 1. Gather all current available token options
-        input_pools = [await p.peek_tokens() for p in self.inputs]
-        if any(len(pool) == 0 for pool in input_pools):
+        if self.has_faulted:
             return False
 
-        # 2. Compute cartesian combinations to satisfy many-to-one mapping
-        import itertools
-        for combination in itertools.product(*[enumerate(pool) for pool in input_pools]):
-            # combination format: ((idx_p1, token_p1), (idx_p2, token_p2), ...)
-            indices = [item[0] for item in combination]
-            tokens = [item[1] for item in combination]
-            vals = [t.value for t in tokens]
+        act_combos = await self._resolve_group(self.activation)
+        if not act_combos:
+            return False
 
-            # Dynamic scope construction for validation execution
-            ctx = {"inputs": vals}
-            try:
-                # Evaluate Guard Condition
-                if eval(self.guard_str, {}, ctx):
-                    # Multi-lock orchestration check to prevent deadlocks
-                    # Extract elements concurrently starting from the back
-                    taken = []
-                    for p, idx in zip(self.inputs, indices):
-                        taken.append(await p.try_take_by_index(idx))
-                    
-                    # Execute Transformation Code
+        for act_map in act_combos:
+            cons_combos = await self._resolve_group(self.consumption)
+
+            for cons_map in cons_combos:
+                overlap = set(t.id for t in act_map.values()) & set(
+                    t.id for t in cons_map.values()
+                )
+                if overlap:
+                    continue
+
+                merged = {**act_map, **cons_map}
+                ctx_inputs = {var: t.value for var, t in merged.items()}
+                ctx = {"inputs": ctx_inputs, "outputs": {}}
+
+                try:
+                    if not eval(self.guard_str, {}, ctx):
+                        continue
+                except Exception:
+                    continue
+
+                all_mappings = []
+                if self.activation.mappings:
+                    all_mappings.extend(self.activation.mappings)
+                if self.consumption.mappings:
+                    all_mappings.extend(self.consumption.mappings)
+
+                for place, var_name in all_mappings:
+                    if var_name in merged:
+                        await place.remove_by_id(merged[var_name].id)
+
+                try:
                     exec(self.action_code, {}, ctx)
-                    outputs_data = ctx["outputs"]
 
-                    for p, out_val in zip(self.outputs, outputs_data):
-                        await p.add(Token(p.allowed_color, out_val))
+                    for var_name, target_place in self.outputs:
+                        if var_name in ctx["outputs"]:
+                            for val in ctx["outputs"][var_name]:
+                                await target_place.add_value(val)
                     return True
-            except Exception:
-                continue # If evaluation fails or indices shifted out under us, try next combo
+
+                except Exception as e:
+                    self.has_faulted = True
+                    self.fault_reason = f"{type(e).__name__}: {str(e)}"
+                    self.fault_context = {"consumed_inputs": ctx_inputs}
+                    print(f"\n!!! [FAULT] '{self.name}' crashed: {self.fault_reason}")
+                    return False
         return False
+
 
 class SubNet:
     def __init__(self, name: str):
@@ -80,8 +163,10 @@ class SubNet:
         self.places: Dict[str, Place] = {}
         self.transitions: List[Transition] = []
 
-    async def run_loop(self):
+    async def run_loop(self, stop_place: Place = None):
         while True:
+            if stop_place and len(await stop_place.peek_tokens()) > 0:
+                return
             fired = False
             for t in self.transitions:
                 if await t.step():
@@ -89,40 +174,8 @@ class SubNet:
             if not fired:
                 await asyncio.sleep(0.01)
 
-class AsyncSubNetTransition:
-    def __init__(self, name: str, child_net: SubNet, input_mappings: list, output_mappings: list):
-        self.name = name
-        self.child_net = child_net
-        self.input_mappings = input_mappings   # list of (parent_p, child_p_str)
-        self.output_mappings = output_mappings # list of (child_p_str, parent_p)
 
-    async def step(self) -> bool:
-        """Compatibility with SubNet.run_loop — async transitions self-poll via run()."""
-        return False
-
-    async def run(self):
-        subnet_task = asyncio.create_task(self.child_net.run_loop())
-        try:
-            while True:
-                # Ingress mapping (Many-to-One cross orchestration)
-                for parent_p, child_port_name in self.input_mappings:
-                    token = await parent_p.try_take_by_index(0) if len(await parent_p.peek_tokens()) > 0 else None
-                    if token:
-                        await self.child_net.places[child_port_name].add(token)
-
-                # Egress mapping
-                for child_port_name, parent_p in self.output_mappings:
-                    child_p = self.child_net.places[child_port_name]
-                    token = await child_p.try_take_by_index(0) if len(await child_p.peek_tokens()) > 0 else None
-                    if token:
-                        await parent_p.add(token)
-                await asyncio.sleep(0.02)
-        finally:
-            subnet_task.cancel()
-
-# --- 2. Lark Extended BNF Grammar ---
-
-cpn_grammar = """
+cpn_grammar = r"""
     start: definitions
     definitions: (color_def | net_def)+
 
@@ -130,17 +183,16 @@ cpn_grammar = """
     TYPE_EXPR: "Int" | "String" | "struct" /[^;]+/
 
     net_def: "net" IDENTIFIER "{" net_body "}"
-    net_body: (port_def | place_def | transition_def | async_def)*
+    net_body: (place_def | transition_def)*
 
-    port_def: "port" ("in"|"out") IDENTIFIER ":" IDENTIFIER ";"
     place_def: "place" IDENTIFIER ":" IDENTIFIER "=" INITIAL_TOKENS ";"
-    INITIAL_TOKENS: "[" [/[^\\]]+/ ] "]"
+    INITIAL_TOKENS: "[" (/[^\]]+/)? "]"
 
-    transition_def: "transition" IDENTIFIER "{" "from" ":" "[" ident_list "]" ";" "to" ":" "[" ident_list "]" ";" "guard" ":" EXPR ";" "action" ":" EXPR ";" "}"
-    async_def: "async" "transition" IDENTIFIER ":" IDENTIFIER "{" "from" ":" "[" map_list "]" ";" "to" ":" "[" map_list "]" ";" "}"
+    transition_def: "transition" IDENTIFIER "{" "activate" ":" "{" arc_group "}" ";" "consume" ":" "{" arc_group "}" ";" "guard" ":" EXPR ";" "action" ":" EXPR ";" "}"
 
-    ident_list: [IDENTIFIER ("," IDENTIFIER)*]
-    map_list: [mapping ("," mapping)*]
+    arc_group: STRATEGY ":" "[" mapping_list "]"
+    STRATEGY: "any_of" | "all_of"
+    mapping_list: [mapping ("," mapping)*]
     mapping: IDENTIFIER "->" IDENTIFIER
 
     EXPR: /[^;]+/
@@ -152,7 +204,6 @@ cpn_grammar = """
     %ignore CPP_COMMENT
 """
 
-# --- 3. AST Transformer to Native Engine Objects ---
 
 class CPNBuilder(Transformer):
     def __init__(self):
@@ -163,18 +214,15 @@ class CPNBuilder(Transformer):
         return self.nets
 
     def net_def(self, items):
-        net_name = str(items[0])
-        net_body = items[1]
-        
-        net = SubNet(net_name)
-        # Hydrate internal components
-        for item in net_body:
+        name = str(items[0])
+        body = items[1]
+        net = SubNet(name)
+        for item in body:
             if isinstance(item, Place):
                 net.places[item.name] = item
-            elif isinstance(item, (Transition, AsyncSubNetTransition, tuple)):
+            elif isinstance(item, (Transition, tuple)):
                 net.transitions.append(item)
-        
-        self.nets[net_name] = net
+        self.nets[name] = net
         return net
 
     def net_body(self, items):
@@ -183,115 +231,100 @@ class CPNBuilder(Transformer):
     def place_def(self, items):
         name = str(items[0])
         color = str(items[1])
-        # Unsafe primitive evaluation of mock tokens representation safely scoped
         tokens_str = str(items[2])
         tokens = eval(tokens_str)
         return Place(name, color, tokens)
 
     def transition_def(self, items):
         name = str(items[0])
-        inputs = [str(x) for x in items[1]]
-        outputs = [str(x) for x in items[2]]
+        activation = items[1]
+        consumption = items[2]
         guard = str(items[3]).strip()
         action = str(items[4]).strip()
-        
-        # Real binding will wrap actual Object arrays later via orchestration mapping hook
-        return ("local_t", name, inputs, outputs, guard, action)
 
-    def async_def(self, items):
-        name = str(items[0])
-        child_net_type = str(items[1])
-        inputs = items[2]  # List of (parent_p, child_p)
-        outputs = items[3] # List of (child_p, parent_p)
-        return ("async_t", name, child_net_type, inputs, outputs)
+        output_place_names = re.findall(r"""outputs\s*\[\s*['"](\w+)['"]\s*\]""", action)
 
-    def ident_list(self, items):
-        return [str(x) for x in items if x is not None]
+        return (name, activation, consumption, guard, action, output_place_names)
 
-    def map_list(self, items):
+    def arc_group(self, items):
+        strategy = str(items[0])
+        mappings = items[1] if len(items) > 1 else []
+        return LogicalArcGroup(strategy, mappings)
+
+    def mapping_list(self, items):
         return items
 
     def mapping(self, items):
         return (str(items[0]), str(items[1]))
 
-# --- 4. DSL Text Script Execution ---
+    def ident_list(self, items):
+        return [str(x) for x in items if x is not None]
+
 
 dsl_script = """
 color Msg = struct { id: Int, data: String };
-color Signal = Int;
+color Control = String;
 
-net ProcessMsg {
-  place I: Msg = [];
-  place Sig: Signal = [];
-  place O: Msg = [];
-
-  // MANY-TO-ONE: Fires only when a Msg AND a Signal arrive together
-  transition SyncValidate {
-    from: [I, Sig];
-    to: [O];
-    guard: inputs[0]['id'] > 0 and inputs[1] == 1;
-    action: outputs = [{'id': inputs[0]['id'], 'data': 'VALIDATED: ' + inputs[0]['data']}];
-  }
-}
-
-net Main {
-  place Incoming: Msg = [{"id": 101, "data": "payload data"}];
-  place Trigger: Signal = [1];
+net ProcessTask {
+  place Incoming: Msg = [{"id": 101, "priority": 5, "data": "payload"}];
+  place Cache: Msg = [];
+  place Worker: Control = ["worker_1"];
   place Done: Msg = [];
 
-  async transition Worker: ProcessMsg {
-    from: [Incoming -> I, Trigger -> Sig];
-    to:   [O -> Done];
+  transition Run {
+    activate: {
+      any_of: [Incoming -> req, Cache -> req]
+    };
+    consume: {
+      all_of: [Worker -> slot]
+    };
+    guard: inputs['req']['priority'] > 0;
+    action: outputs['Done'] = [{'id': inputs['req']['id'], 'worker': inputs['slot']}];
   }
 }
 """
 
-async def main():
-    # Parse and Transform the script text representation
-    parser = Lark(cpn_grammar, parser='lalr', transformer=CPNBuilder())
-    compiled_nets = parser.parse(dsl_script)
 
-    # Context binding stage (Link string definitions to actual runtime state references)
-    main_net = compiled_nets["Main"]
-    raw_worker = main_net.transitions[0] # Grab unlinked structural tuple
+def _resolve_arc_group(group: LogicalArcGroup, net: SubNet) -> LogicalArcGroup:
+    resolved = []
+    for entry in group.mappings:
+        place_name, var_name = entry
+        if place_name in net.places:
+            resolved.append((net.places[place_name], var_name))
+    return LogicalArcGroup(group.strategy, resolved)
 
-    _, name, child_type, in_maps, out_maps = raw_worker
-    child_blueprint = compiled_nets[child_type]
-    
-    # Deep copy/isolate child instance state spaces
-    import copy
-    child_instance = SubNet(child_blueprint.name)
-    for p_name, p_obj in child_blueprint.places.items():
-        child_instance.places[p_name] = Place(p_obj.name, p_obj.allowed_color)
-    
-    for t_type, t_name, t_in, t_out, t_guard, t_action in child_blueprint.transitions:
-        child_instance.transitions.append(Transition(
-            t_name,
-            [child_instance.places[x] for x in t_in],
-            [child_instance.places[x] for x in t_out],
-            t_guard, t_action
-        ))
 
-    # Reconstruct worker with physical reference mapping bounds
-    runtime_worker = AsyncSubNetTransition(
+def _bind_transition(net: SubNet, t_data: tuple) -> Transition:
+    name, activation, consumption, guard, action, output_names = t_data
+    resolved_outputs = []
+    for pname in output_names:
+        if pname in net.places:
+            resolved_outputs.append((pname, net.places[pname]))
+    return Transition(
         name=name,
-        child_net=child_instance,
-        input_mappings=[(main_net.places[p], c) for p, c in in_maps],
-        output_mappings=[(c, main_net.places[p]) for c, p in out_maps]
+        activation=_resolve_arc_group(activation, net),
+        consumption=_resolve_arc_group(consumption, net),
+        outputs=resolved_outputs,
+        guard_str=guard,
+        action_code=action,
     )
 
-    print("Running Parsed DSL Engine...")
-    worker_task = asyncio.create_task(runtime_worker.run())
 
-    # Block until execution complete token state is fulfilled
-    done_place = main_net.places["Done"]
-    while len(await done_place.peek_tokens()) == 0:
-        await asyncio.sleep(0.1)
-    final_tokens = await done_place.peek_tokens()
-    print(f"\nSuccess! Done tokens content parsed out: {final_tokens[0].value}")
-    worker_task.cancel()
+async def main():
+    parser = Lark(cpn_grammar, parser="lalr", transformer=CPNBuilder())
+    nets = parser.parse(dsl_script)
+
+    net = nets["ProcessTask"]
+    net.transitions = [_bind_transition(net, t) for t in net.transitions]
+
+    done_place = net.places["Done"]
+
+    print("Running DSL Engine...")
+    await net.run_loop(stop_place=done_place)
+
+    tokens = await done_place.peek_tokens()
+    print(f"Done: {[t.value for t in tokens]}")
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-
