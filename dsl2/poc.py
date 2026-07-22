@@ -162,9 +162,19 @@ class PendingTake:
         self.gripper = gripper
         self.source = source
         self.dest: Optional[Equipment] = None
+        self._guard: list[Place] = []
+        self._release: list[Place] = []
 
     def to(self, dest: Equipment) -> PendingTake:
         self.dest = dest
+        return self
+
+    def guard(self, *places: Place) -> PendingTake:
+        self._guard = list(places)
+        return self
+
+    def release(self, *places: Place) -> PendingTake:
+        self._release = list(places)
         return self
 
     def _compile(self, net: Net, robot: Place):
@@ -174,13 +184,13 @@ class PendingTake:
 
         net.add(Transition(
             f"{self.uid}.take:{self.source.name}→{self.gripper.name}",
-            [robot, *src_in],
+            [robot, *src_in, *self._guard],
             [robot, *src_out],
         ))
         net.add(Transition(
             f"{self.uid}.put:{self.gripper.name}→{self.dest.name}",
             [robot, *dst_in],
-            [robot, *dst_out],
+            [robot, *dst_out, *self._release],
         ))
 
 
@@ -321,6 +331,56 @@ def example_dual_cycle():
     cell.run()
 
 
+def example_batch():
+    """6 parts through one CNC, one gripper — with sequencing.
+
+    The guard/release pattern creates a sequencing token that
+    prevents picking the next raw part until the previous
+    finished part reaches outfeed.  Without this, the single
+    gripper deadlocks (holding raw while CNC has finished).
+    """
+    cell = Cell()
+    robot = cell.robot(grippers=1)
+    infeed = cell.tray("infeed", parts=6)
+    cnc = cell.cnc()
+    outfeed = cell.tray("outfeed")
+
+    seq = cell.net.place("seq", 1)
+
+    robot.transfer(infeed, cnc).guard(seq)
+    cell.net.add(cnc.cycle())
+    robot.transfer(cnc, outfeed).release(seq)
+
+    print("═══ 5. Batch: 6 parts, one gripper, sequenced ═══")
+    print("    seq token serialises the pipeline so take:infeed")
+    print("    only fires when the previous part is in outfeed.")
+    cell.run()
+
+
+def example_batch_dual():
+    """6 parts, two grippers — sequencing still helpful.
+
+    With two grippers the deadlock is less likely, but seq
+    still prevents one gripper from getting ahead of the other
+    and jamming the pipeline.
+    """
+    cell = Cell()
+    robot = cell.robot(grippers=2)
+    infeed = cell.tray("infeed", parts=6)
+    cnc = cell.cnc()
+    outfeed = cell.tray("outfeed")
+
+    seq = cell.net.place("seq", 1)
+
+    robot.transfer(infeed, cnc).guard(seq)
+    cell.net.add(cnc.cycle())
+    robot.transfer(cnc, outfeed).release(seq)
+
+    print("═══ 6. Batch: 6 parts, two grippers, sequenced ═══")
+    print("    G1 loads, G2 unloads — seq keeps them in lockstep.")
+    cell.run()
+
+
 if __name__ == "__main__":
     example_simple()
     print()
@@ -332,3 +392,9 @@ if __name__ == "__main__":
     print()
     print("─" * 56)
     example_dual_cycle()
+    print()
+    print("─" * 56)
+    example_batch()
+    print()
+    print("─" * 56)
+    example_batch_dual()
