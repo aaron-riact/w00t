@@ -112,13 +112,7 @@ class Equipment:
     name: str
     def provide(self, g: Gripper, net: Net) -> tuple[list[Place], list[Place]]:
         raise NotImplementedError
-    def accept(self, g: Gripper, net: Net) -> tuple[list[Place], list[Place], list[Place], list[Place]]:
-        """Return (put_inputs, put_outputs, reserve_inputs, reserve_outputs).
-
-        reserve_inputs are added to the *take* transition — they prevent
-        picking a part unless the destination is ready to receive it.
-        reserve_outputs (if any) are produced by the take.
-        """
+    def accept(self, g: Gripper, net: Net) -> tuple[list[Place], list[Place]]:
         raise NotImplementedError
 
 
@@ -131,27 +125,21 @@ class Tray(Equipment):
         return [g.empty, self.parts], [g.holding_raw]
 
     def accept(self, g: Gripper, net: Net):
-        return [g.holding_finished], [g.empty, self.parts], [], []
+        return [g.holding_finished], [g.empty, self.parts]
 
 
 class CNC(Equipment):
     def __init__(self, name: str, net: Net):
         self.name = name
-        self.empty = net.place(f"{name}.empty", 1)
-        self.accepting = net.place(f"{name}.accepting", 1)
+        self.idle = net.place(f"{name}.idle", 1)
         self.loaded = net.place(f"{name}.loaded", 0)
         self.done = net.place(f"{name}.done", 0)
 
     def provide(self, g: Gripper, net: Net):
-        return [g.empty, self.done], [g.holding_finished, self.empty, self.accepting]
+        return [g.empty, self.done], [g.holding_finished, self.idle]
 
     def accept(self, g: Gripper, net: Net):
-        return (
-            [g.holding_raw, self.empty],   # put inputs
-            [g.empty, self.loaded],         # put outputs
-            [self.accepting],               # reserve — take needs this
-            [],                              # reserve outputs — consumed, not produced
-        )
+        return [g.holding_raw, self.idle], [g.empty, self.loaded]
 
     def cycle(self) -> Transition:
         n = self.name
@@ -163,47 +151,65 @@ class CNC(Equipment):
 # ═══════════════════════════════════════════════════════════
 
 class PendingTake:
-    """A take(source) awaiting its to(destination)."""
+    """A take(source) awaiting its to(destination).
+
+    Atomic (transfer):  compiles to one transition — intermediate
+        gripper places cancel out.  Source and destination resources
+        are acquired in a single step.  No deadlock because the
+        gripper is never exposed as a holding state.
+
+    Split (take+to):    compiles to two transitions.  The gripper
+        holds the part between take and put, allowing interleaved
+        operations such as the dual-gripper swap.
+    """
 
     _uid = 0
 
-    def __init__(self, cell: Cell, gripper: Gripper, source: Equipment):
+    def __init__(self, cell: Cell, gripper: Gripper, source: Equipment, atomic: bool = False):
         PendingTake._uid += 1
         self.uid = PendingTake._uid
         self.cell = cell
         self.gripper = gripper
         self.source = source
         self.dest: Optional[Equipment] = None
-        self._guard: list[Place] = []
-        self._release: list[Place] = []
+        self._atomic = atomic
 
     def to(self, dest: Equipment) -> PendingTake:
         self.dest = dest
         return self
 
-    def guard(self, *places: Place) -> PendingTake:
-        self._guard = list(places)
-        return self
-
-    def release(self, *places: Place) -> PendingTake:
-        self._release = list(places)
-        return self
-
     def _compile(self, net: Net, robot: Place):
         assert self.dest, f"take from {self.source.name} has no destination"
         src_in, src_out = self.source.provide(self.gripper, net)
-        dst_in, dst_out, dst_res_in, dst_res_out = self.dest.accept(self.gripper, net)
+        dst_in, dst_out = self.dest.accept(self.gripper, net)
 
-        net.add(Transition(
-            f"{self.uid}.take:{self.source.name}→{self.gripper.name}",
-            [robot, *src_in, *dst_res_in, *self._guard],
-            [robot, *src_out, *dst_res_out],
-        ))
-        net.add(Transition(
-            f"{self.uid}.put:{self.gripper.name}→{self.dest.name}",
-            [robot, *dst_in],
-            [robot, *dst_out, *self._release],
-        ))
+        if self._atomic:
+            # Single transition — gripper intermediate places cancel
+            ins = list(src_in) + list(dst_in)
+            outs = list(src_out) + list(dst_out)
+            i = 0
+            while i < len(ins):
+                if ins[i] in outs:
+                    outs.remove(ins[i])
+                    ins.pop(i)
+                else:
+                    i += 1
+            net.add(Transition(
+                f"{self.uid}.xfer:{self.source.name}→{self.dest.name}",
+                [robot, *ins],
+                [robot, *outs],
+            ))
+        else:
+            net.add(Transition(
+                f"{self.uid}.take:{self.source.name}→{self.gripper.name}",
+                [robot, *src_in],
+                [robot, *src_out],
+            ))
+            net.add(Transition(
+                f"{self.uid}.put:{self.gripper.name}→{self.dest.name}",
+                [robot, *dst_in],
+                [robot, *dst_out],
+            ))
 
 
 class Robot:
@@ -221,8 +227,11 @@ class Robot:
         return pt
 
     def transfer(self, source: Equipment, dest: Equipment) -> PendingTake:
-        pt = self.take(source)
+        g = self.grippers[self._next % len(self.grippers)]
+        self._next += 1
+        pt = PendingTake(self.cell, g, source, atomic=True)
         pt.to(dest)
+        self.cell.pending.append(pt)
         return pt
 
 
@@ -281,8 +290,7 @@ def example_swap():
     cnc = cell.cnc()
     outfeed = cell.tray("outfeed")
 
-    cnc.empty.tokens = 0
-    cnc.accepting.tokens = 1
+    cnc.idle.tokens = 0
     cnc.done.tokens = 1
 
     raw = robot.take(infeed)
@@ -345,12 +353,8 @@ def example_dual_cycle():
 
 
 def example_batch():
-    """6 parts through one CNC, one gripper.
+    """6 parts through one CNC — atomic transfers prevent deadlock."""
 
-    The CNC's *accepting* token prevents take:infeed from
-    firing while the machine is loaded/cycling — the robot
-    is naturally forced to unload first.  No external lock.
-    """
     cell = Cell()
     robot = cell.robot(grippers=1)
     infeed = cell.tray("infeed", parts=6)
@@ -362,27 +366,9 @@ def example_batch():
     robot.transfer(cnc, outfeed)
 
     print("═══ 5. Batch: 6 parts, one gripper ═══")
-    print("    No seq lock — cnc.accepting guards take:infeed,")
-    print("    cnc.empty guards put:cnc. Resource tokens")
-    print("    prevent the deadlock naturally.")
-    cell.run()
-
-
-def example_batch_dual():
-    """6 parts, two grippers — resource tokens handle it all."""
-    cell = Cell()
-    robot = cell.robot(grippers=2)
-    infeed = cell.tray("infeed", parts=6)
-    cnc = cell.cnc()
-    outfeed = cell.tray("outfeed")
-
-    robot.transfer(infeed, cnc)
-    cell.net.add(cnc.cycle())
-    robot.transfer(cnc, outfeed)
-
-    print("═══ 6. Batch: 6 parts, two grippers ═══")
-    print("    G1 loads, G2 unloads — cnc.accepting and cnc.empty")
-    print("    coordinate them without any manual sequencing.")
+    print("    Atomic xfer: infeed.parts+cnc.idle → cnc.loaded")
+    print("    No intermediate gripper-holding state,")
+    print("    so the deadlock path doesn't exist.")
     cell.run()
 
 
@@ -400,6 +386,3 @@ if __name__ == "__main__":
     print()
     print("─" * 56)
     example_batch()
-    print()
-    print("─" * 56)
-    example_batch_dual()
