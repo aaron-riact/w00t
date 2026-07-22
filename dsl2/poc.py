@@ -78,8 +78,14 @@ class Net:
         for step in range(max_steps):
             enabled = [t for t in self.transitions if t.enabled]
             if not enabled:
+                # FIXME(5): no quiescence detection for continuous
+                # production.  If a loop construct is added, "no
+                # transitions enabled" ≠ "done".
                 print(f"{pad}✓ Done ({step} steps)")
                 return
+            # FIXME(4): deterministic scheduler (first-enabled-wins)
+            # masks concurrency bugs.  Consider random selection or
+            # priority-based scheduling to surface races.
             t = enabled[0]
             print(f"{pad}⏺ {t.name}")
             t.fire()
@@ -184,7 +190,19 @@ class PendingTake:
         dst_in, dst_out = self.dest.accept(self.gripper, net)
 
         if self._atomic:
-            # Single transition — gripper intermediate places cancel
+            # Single transition — gripper intermediate places cancel.
+            #
+            # FIXME(1): if source.provide and dest.accept use different
+            # holding types (e.g. Tray→Tray or CNC→CNC) the cancel
+            # won't align and a bogus net is generated.
+            #
+            # FIXME(2): no type check that source output type (raw /
+            # finished) is compatible with dest input type.  Should
+            # validate at compile time.
+            #
+            # TODO(3): gripper identity is erased here (gripper places
+            # cancel).  Future features (wear tracking, calibration)
+            # need gripper-level state in the net.
             ins = list(src_in) + list(dst_in)
             outs = list(src_out) + list(dst_out)
             i = 0
@@ -251,6 +269,10 @@ class Cell:
         return CNC(name, self.net)
 
     def run(self, max_steps: int = 50):
+        # FIXME(6): no guard against duplicate transitions.  If the
+        # user mixes transfer(infeed, cnc) and take(infeed).to(cnc)
+        # both compile into the net, creating two transitions that
+        # claim to move the same part.
         for pt in self.pending:
             pt._compile(self.net, self.robot_avail)
         self.net.dump()
