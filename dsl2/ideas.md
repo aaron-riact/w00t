@@ -30,6 +30,15 @@ compile error.
   declaration?  Equipment-as-domain-contract seems more self-documenting.
 - Domain values: enum strings, or something richer (payload, type params)?
 
+### What this buys
+
+| Concern | Before | After |
+|---|---|---|
+| Places to draw per gripper | 3 (empty, holding_raw, holding_finished) | 1 with 3 sockets |
+| Intermediate grip state | Separate place per gripper | Socket on the destination |
+| Lock conceptualization | "moved the cnc.idle token" | "cnc is pending" |
+| Mutex | Manual invariant | Compiler-enforced domain constraint |
+
 ---
 
 ## Lock arc / unlock arc / swap arc
