@@ -1,5 +1,15 @@
 # Ideas to explore
 
+## Quick reference
+
+| Concept | What it is | Status |
+|---|---|---|
+| **Typed place** | A single place node whose arcs connect to named sockets; compiles to multiple P/T places with a mutex invariant | Concept agreed |
+| **Socket** | A named connection point on a place (e.g. `gripper[empty]`, `cnc[free]`) | Naming TBD, concept agreed |
+| **Lock arc** | An arc that claims a socket on the destination; the token stays on the destination, not on the gripper | Unclear if just sugar or new primitive |
+| **Unlock / swap arcs** | Explicit arcs that convert a lock to a token or free it | Exploratory — needs examples |
+| **Equipment as domain contract** | Each equipment type declares its own state enum; sockets derive from that | Needs design |
+
 ## Typed places
 
 A place that carries a typed domain determines which **sockets** its arcs connect to.
