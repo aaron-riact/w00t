@@ -395,16 +395,37 @@ def example_batch():
 
 
 if __name__ == "__main__":
-    example_simple()
-    print()
-    print("─" * 56)
-    example_swap()
-    print()
-    print("─" * 56)
-    example_two_cncs()
-    print()
-    print("─" * 56)
-    example_dual_cycle()
-    print()
-    print("─" * 56)
-    example_batch()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("examples", nargs="*", type=int,
+                        help="example numbers to run (default: all)")
+    args = parser.parse_args()
+
+    examples = [
+        (1, example_simple,     "Simple: one part through CNC"),
+        (2, example_swap,       "Dual-Gripper Swap"),
+        (3, example_two_cncs,   "Two CNCs, One Robot"),
+        (4, example_dual_cycle, "Two Grippers, One Part"),
+        (5, example_batch,      "Batch: 6 parts, one gripper"),
+    ]
+
+    if args.examples:
+        seen = set()
+        for n in args.examples:
+            match = [e for e in examples if e[0] == n]
+            if match:
+                fn = match[0][1]
+                if fn not in seen:
+                    fn()
+                    seen.add(fn)
+                if n != args.examples[-1]:
+                    print()
+                    print("─" * 56)
+            else:
+                print(f"unknown example {n}")
+    else:
+        for i, (n, fn, _) in enumerate(examples):
+            fn()
+            if i < len(examples) - 1:
+                print()
+                print("─" * 56)
