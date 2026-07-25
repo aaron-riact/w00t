@@ -138,3 +138,15 @@ def test_marking_creates_correct_token_kinds() -> None:
     free = net.places["robot_free"].tokens
     assert all(isinstance(t, ResourceToken) for t in free)
     assert {t.resource_id for t in free} == {"R1"}
+
+
+def test_robot_paths_through_washer() -> None:
+    """The robot goes through wash_unload → holding_washed → place_out for
+    washed parts. At the end it must be returned to robot_free."""
+    net = load_scenario(SCENARIOS["machine_tending"])
+    eng = PetriEngine(net)
+    _drive_to_completion(eng, FirstAvailable())
+
+    assert len(net.places["output"].tokens) == 5
+    assert len(net.places["robot_free"].tokens) == 1
+    assert len(net.places["washer_free"].tokens) == 1

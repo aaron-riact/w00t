@@ -18,7 +18,8 @@ places:
   holding_out:        {label: "robot holds (out)",     x:  820, y: 240}
   in_washer:          {label: "in washer",             x: 1000, y: 240}
   washed:             {label: "washed",                x: 1160, y: 240}
-  output:             {label: "output bin",            x: 1320, y: 240}
+  holding_washed:     {label: "robot holds (washed)",   x: 1320, y: 240}
+  output:             {label: "output bin",            x: 1480, y: 240}
 
   # Resource pools (drawn below the main flow).
   robot_free:         {label: "robot free",   x:  280, y: 420, resource_pool: robot}
@@ -87,11 +88,12 @@ transitions:
     consume:
       - {place: cnc_done,   bind: held, unpack: [part, cnc]}
       - {place: robot_free, bind: robot}
+      - {place: washer_free, bind: washer}
     produce:
-      - {place: holding_out, pack: [part, robot]}
+      - {place: holding_out, pack: [part, robot, washer]}
       - {place: cnc_free,    ref: cnc, is_return: true}
 
-  # Loading the washer reserves a washer slot; robot returns home.
+  # Loading the washer drops the part in; robot returns home.
   wash_load:
     label: "load washer"
     x: 900
@@ -99,8 +101,7 @@ transitions:
     phases:
       - {name: place, duration: 1}
     consume:
-      - {place: holding_out, bind: held, unpack: [part, robot]}
-      - {place: washer_free, bind: washer}
+      - {place: holding_out, bind: held, unpack: [part, robot, washer]}
     produce:
       - {place: in_washer,  pack: [part, washer]}
       - {place: robot_free, ref: robot, is_return: true}
@@ -117,16 +118,34 @@ transitions:
     produce:
       - {place: washed, ref: held}
 
-  place_out:
-    label: "place out"
+  wash_unload:
+    label: "unload washer"
     x: 1240
     y: 240
     phases:
-      - {name: drop, duration: 1}
+      - {name: approach, duration: 1}
+      - {name: grasp,    duration: 1}
+      - {name: retreat,  duration: 1}
     consume:
-      - {place: washed, bind: held, unpack: [part, washer]}
+      - {place: washed,     bind: held, unpack: [part, washer]}
+      - {place: robot_free, bind: robot}
     produce:
-      - {place: output,      ref: part}
+      - {place: holding_washed, pack: [part, robot, washer]}
+
+  place_out:
+    label: "place out"
+    x: 1400
+    y: 240
+    phases:
+      - {name: approach, duration: 1}
+      - {name: grasp,    duration: 1}
+      - {name: drop,     duration: 1}
+      - {name: retreat,  duration: 1}
+    consume:
+      - {place: holding_washed, bind: held, unpack: [part, robot, washer]}
+    produce:
+      - {place: output,     ref: part}
+      - {place: robot_free, ref: robot, is_return: true}
       - {place: washer_free, ref: washer, is_return: true}
 
 # ---------------------------------------------------------------- #
