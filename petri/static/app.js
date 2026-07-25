@@ -850,7 +850,7 @@ function renderMeta(s) {
   const inAuto = running && withSched;
   const inRun  = running && !withSched;
   $("btnAuto").textContent = inAuto ? "Auto ⏸" : "Auto ▶▶";
-  $("btnAuto").classList.toggle("primary", !inAuto);
+  $("btnAuto").classList.toggle("primary", inAuto);
   $("btnRun").textContent  = inRun  ? "Stop Run"  : "Run ▶";
   $("btnRun").classList.toggle("primary", inRun);
 }
