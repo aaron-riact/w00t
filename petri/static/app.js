@@ -147,23 +147,31 @@ function _pulseFromEvents(s) {
     if (ev.seq <= _lastEventSeq) continue;
     _lastEventSeq = ev.seq;
     if (ev.type === "transition_fired") {
+      const consumed = ev.payload.consumed || [];
       for (const arc of s.net.arcs) {
         if (arc.dst === ev.payload.transition_id && arc.kind === "in") {
           pulseArc(arc);
+          if (consumed.length) animateTokenAlongArc(arc, consumed[0], s);
           if (s.net.merges?.some(m => m.id === arc.src)) {
             for (const inner of s.net.arcs) {
-              if (inner.dst === arc.src && inner.kind === "merge_in")
+              if (inner.dst === arc.src && inner.kind === "merge_in") {
                 pulseArc(inner);
+                if (consumed.length) animateTokenAlongArc(inner, consumed[0], s);
+              }
             }
           }
         }
       }
     } else if (ev.type === "transition_completed") {
-      const produced = new Set((ev.payload.produced || []).map(p => p.place));
+      const produced = ev.payload.produced || [];
+      const producedPlaces = new Set(produced.map(p => p.place));
       for (const arc of s.net.arcs) {
         if (arc.src === ev.payload.transition_id && arc.kind === "out"
-            && produced.has(arc.dst))
+            && producedPlaces.has(arc.dst)) {
           pulseArc(arc);
+          const prod = produced.find(p => p.place === arc.dst);
+          if (prod) animateTokenAlongArc(arc, prod.token, s);
+        }
       }
     }
   }
@@ -220,6 +228,28 @@ function pulseArc(arc) {
     line.style.opacity = "0";
   });
   line.addEventListener("transitionend", () => line.remove());
+}
+
+function animateTokenAlongArc(arc, tokData, s) {
+  const src = nodeOf(s.net, arc.src);
+  const dst = nodeOf(s.net, arc.dst);
+  if (!src || !dst) return;
+  const [x1, y1] = arcEndpoints(src, dst, true);
+  const [x2, y2] = arcEndpoints(dst, src, false);
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < 1) return;
+  const g = document.createElementNS(SVG_NS, "g");
+  drawSingleToken(g, tokData, 0, 0, 9);
+  g.setAttribute("transform", `translate(${x1},${y1})`);
+  $("arcs").appendChild(g);
+  const dur = 400;
+  const t0 = performance.now();
+  (function frame(now) {
+    const t = Math.min((now - t0) / dur, 1);
+    const e = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
+    g.setAttribute("transform", `translate(${x1 + (x2 - x1) * e},${y1 + (y2 - y1) * e})`);
+    if (t < 1) requestAnimationFrame(frame); else g.remove();
+  })(t0);
 }
 
 function markingFor(s, placeId) {
