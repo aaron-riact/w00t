@@ -580,6 +580,8 @@ function _updateGroups(s) {
     rect.setAttribute("y", bounds.y);
     rect.setAttribute("width", bounds.w);
     rect.setAttribute("height", bounds.h);
+    rect.classList.toggle("selected",
+      state.selection?.kind === "group" && state.selection.id === g.id);
     const lbl = groupsG.querySelector(`text.group-label`);
     if (lbl) {
       lbl.setAttribute("x", bounds.x + 10);
@@ -1094,6 +1096,24 @@ function setupEditMode() {
     document.removeEventListener("mouseup", endDrag);
   };
 
+// Collect every node/graph ID that belongs to a group, recursively.
+function _groupDescendantIds(net, groupId, seen) {
+  seen = seen || new Set();
+  const g = (net.groups || []).find(gr => gr.id === groupId);
+  if (!g) return [];
+  const ids = [];
+  for (const cid of (g.children || [])) {
+    if (seen.has(cid)) continue;
+    seen.add(cid);
+    ids.push(cid);
+    // If child is itself a group, recurse.
+    if ((net.groups || []).some(gr => gr.id === cid)) {
+      ids.push(..._groupDescendantIds(net, cid, seen));
+    }
+  }
+  return ids;
+}
+
   svg.addEventListener("mousedown", (ev) => {
     if (!state.editMode) return;
     const node = ev.target.closest(".node");
@@ -1109,6 +1129,10 @@ function setupEditMode() {
       origX: liveNode.layout.x, origY: liveNode.layout.y,
       startX: start.x, startY: start.y,
     };
+    // For groups, collect all descendant IDs so we can move them as one.
+    if (kind === "group" && state.live) {
+      dragging.groupChildren = _groupDescendantIds(state.live.net, id);
+    }
     node.classList.add("dragging");
     // Track across the document so the drag survives leaving the SVG.
     document.addEventListener("mousemove", docMove);
@@ -1118,13 +1142,28 @@ function setupEditMode() {
   svg.addEventListener("mousemove", (ev) => {
     if (!dragging) return;
     const cur = toSvg(ev);
-    const x = dragging.origX + (cur.x - dragging.startX);
-    const y = dragging.origY + (cur.y - dragging.startY);
-    // Apply to the cached net so rendering follows the cursor.
-    const nodeRef = nodeOf(state.live.net, dragging.id);
-    nodeRef.layout = { x, y };
-    state.pendingLayout = state.pendingLayout || {};
-    state.pendingLayout[dragging.id] = { x, y };
+    const dx = cur.x - dragging.startX;
+    const dy = cur.y - dragging.startY;
+    if (dragging.kind === "group" && dragging.groupChildren) {
+      // Move all group descendants by the drag delta.
+      state.pendingLayout = state.pendingLayout || {};
+      for (const cid of dragging.groupChildren) {
+        const ref = nodeOf(state.live.net, cid);
+        if (!ref) continue;
+        // Recalculate from original + current delta each frame.
+        const ox = state.pendingLayout[cid]?.origX ?? ref.layout.x;
+        const oy = state.pendingLayout[cid]?.origY ?? ref.layout.y;
+        ref.layout = { x: ox + dx, y: oy + dy };
+        state.pendingLayout[cid] = { x: ox + dx, y: oy + dy, origX: ox, origY: oy };
+      }
+    } else {
+      const x = dragging.origX + dx;
+      const y = dragging.origY + dy;
+      const nodeRef = nodeOf(state.live.net, dragging.id);
+      nodeRef.layout = { x, y };
+      state.pendingLayout = state.pendingLayout || {};
+      state.pendingLayout[dragging.id] = { x, y };
+    }
     render();
   });
 
@@ -1282,6 +1321,8 @@ async function init() {
       selectNode("place", id);
     } else if (kind === "merge") {
       selectNode("merge", id);
+    } else if (kind === "group") {
+      selectNode("group", id);
     }
   });
 
