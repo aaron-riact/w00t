@@ -1,4 +1,4 @@
-"""Token value types — mostly-immutable, composable.
+"""Token value types — immutable, composable.
 
 A token is a piece of evidence of presence in a `Place`. Three flavours:
 
@@ -10,9 +10,8 @@ A token is a piece of evidence of presence in a `Place`. Three flavours:
     locking mechanism. The composite simply rides through the net as one
     indivisible token; on the producing side it is unpacked into its parts.
 
-Tokens are frozen except for `age`, which is mutated in-place by `aged_by`.
-Identity stability (id, kind, data, parts) is preserved during binding and
-history snapshots.
+`birthday` is the engine tick when the token entered its current place.
+Age is computed as `clock - birthday`. Tokens are fully immutable.
 """
 from __future__ import annotations
 
@@ -41,19 +40,18 @@ class Token:
     kind: str = "token"
     data: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
     parts: Mapping[str, "Token"] = field(default_factory=_empty_parts)
-    age: int = 0
+    birthday: int = 0  # engine tick when token entered current place
 
     @property
     def is_composite(self) -> bool:
         return bool(self.parts)
 
-    def aged_by(self, n: int = 1) -> "Token":
-        object.__setattr__(self, "age", self.age + n)
-        return self
+    def age(self, clock: int) -> int:
+        return max(0, clock - self.birthday)
 
-    def at_age_zero(self) -> "Token":
-        """Return a copy whose age is reset to 0 (used on entry to a place)."""
-        return self if self.age == 0 else replace(self, age=0)
+    def at_age_zero(self, clock: int = 0) -> "Token":
+        """Return a copy whose birthday is set to *clock* (entry to a place)."""
+        return self if self.birthday == clock else replace(self, birthday=clock)
 
     def label(self) -> str:
         if "label" in self.data:
@@ -70,7 +68,6 @@ class Token:
             "id": self.id,
             "kind": self.kind,
             "data": dict(self.data),
-            "age": self.age,
         }
         if self.parts:
             d["parts"] = {k: v.to_dict() for k, v in self.parts.items()}

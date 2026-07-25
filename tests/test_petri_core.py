@@ -197,13 +197,13 @@ def test_overlapping_instances_complete_independently() -> None:
         eng.tick()
     for _ in range(3):
         eng.tick()
-    assert [(t.data["label"], t.age) for t in f.net.places["b"].tokens] == [("P1", 0)]
+    assert [(t.data["label"], eng.clock - t.birthday) for t in f.net.places["b"].tokens] == [("P1", 0)]
 
     eng.tick()
-    assert [(t.data["label"], t.age) for t in f.net.places["b"].tokens] == [("P1", 1), ("P2", 0)]
+    assert [(t.data["label"], eng.clock - t.birthday) for t in f.net.places["b"].tokens] == [("P1", 1), ("P2", 0)]
 
     eng.tick()
-    assert [(t.data["label"], t.age) for t in f.net.places["b"].tokens] == [
+    assert [(t.data["label"], eng.clock - t.birthday) for t in f.net.places["b"].tokens] == [
         ("P1", 2), ("P2", 1), ("P3", 0),
     ]
 
@@ -374,27 +374,25 @@ def test_with_layout_returns_modified_copy() -> None:
 # Token aging — frozen-token semantics                                        #
 # --------------------------------------------------------------------------- #
 
-def test_token_age_defaults_to_zero_and_serializes() -> None:
+def test_token_birthday_defaults_to_zero() -> None:
     t = Token(kind="part")
-    assert t.age == 0
-    assert t.to_dict()["age"] == 0
+    assert t.birthday == 0
 
 
-def test_aged_by_mutates_in_place() -> None:
-    a = Token(kind="part")
-    b = a.aged_by(3)
-    assert a.age == 3          # mutated in-place
-    assert b.age == 3
-    assert b is a              # same object
+def test_age_is_clock_minus_birthday() -> None:
+    t = Token(kind="part")
+    assert t.age(0) == 0
+    assert t.age(5) == 5
+    assert t.age(10) == 10
 
 
-def test_at_age_zero_resets_age() -> None:
-    aged = Token(kind="part").aged_by(7)
-    fresh = aged.at_age_zero()
-    assert fresh.age == 0
-    assert fresh.id == aged.id
-    # No-op when already zero (returns same instance, cheap fast-path).
-    assert fresh.at_age_zero() is fresh
+def test_at_age_zero_sets_birthday_to_clock() -> None:
+    tok = Token(kind="part")
+    fresh = tok.at_age_zero(clock=7)
+    assert fresh.birthday == 7
+    assert fresh.id == tok.id
+    # Returns same instance when birthday already matches.
+    assert fresh.at_age_zero(clock=7) is fresh
 
 
 # --------------------------------------------------------------------------- #
@@ -569,10 +567,8 @@ def test_merge_tokens_are_aged_on_tick() -> None:
     f.net.places["p"].add(tok)
     eng = PetriEngine(f.build())
     eng.tick()
-    # Merge list was rebuilt from places — tokens may be new objects
-    # with advanced age.
     assert len(f.net.merges["m"].tokens) == 1
-    assert f.net.merges["m"].tokens[0].age == 1
+    assert f.net.merges["m"].tokens[0].age(eng.clock) == 1
 
 
 def test_place_merge_views_wired_by_add_merge() -> None:
@@ -752,13 +748,13 @@ def test_step_increments_age_of_tokens_in_places() -> None:
     seed = Token(kind="part")
     eng.net.places["p"].add(seed)
 
-    assert eng.net.places["p"].tokens[0].age == 0
+    assert eng.net.places["p"].tokens[0].age(eng.clock) == 0
     eng.tick()
-    assert eng.net.places["p"].tokens[0].age == 1
+    assert eng.net.places["p"].tokens[0].age(eng.clock) == 1
     eng.tick()
     eng.tick()
-    assert eng.net.places["p"].tokens[0].age == 3
-    # Identity preserved through aging.
+    assert eng.net.places["p"].tokens[0].age(eng.clock) == 3
+    # Identity preserved (birthday is immutable).
     assert eng.net.places["p"].tokens[0].id == seed.id
 
 
@@ -795,11 +791,11 @@ def test_produced_token_starts_at_age_zero() -> None:
         phases=[Phase("run", 1)],
     )
     eng = PetriEngine(f.build())
-    aged_seed = Token(kind="part").aged_by(99)
-    eng.net.places["p"].add(aged_seed)
+    old_token = Token(kind="part")
+    eng.net.places["p"].add(old_token)
 
-    inst = eng.fire("t")
-    eng.tick()  # completes and also ages all in-place tokens
-    # Token now in q; should be age 0 (just produced this same step).
+    eng.fire("t")
+    eng.tick()
+    # Produced token has birthday set to completion tick.
     assert len(eng.net.places["q"].tokens) == 1
-    assert eng.net.places["q"].tokens[0].age == 0
+    assert eng.net.places["q"].tokens[0].age(eng.clock) == 0

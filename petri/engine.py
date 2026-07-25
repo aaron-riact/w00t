@@ -69,7 +69,7 @@ class TransitionInstance:
     finished_at: Optional[int] = None
     error: Optional[str] = None
 
-    def to_dict(self, transition: Transition) -> Dict[str, Any]:
+    def to_dict(self, transition: Transition, *, clock: int = 0) -> Dict[str, Any]:
         phase = transition.phases[self.phase_index]
         phase_duration = max(0, phase.duration)
         phase_elapsed = self._phase_elapsed(phase)
@@ -90,8 +90,8 @@ class TransitionInstance:
             "total_duration": total_duration,
             "total_elapsed": min(total_elapsed, total_duration),
             "phase_manual": phase.manual,
-            "binding": {k: v.to_dict() for k, v in self.binding.items()},
-            "consumed": [t.to_dict() for t in self.consumed],
+            "binding": {k: PetriEngine._token_dict(v, clock) for k, v in self.binding.items()},
+            "consumed": [PetriEngine._token_dict(t, clock) for t in self.consumed],
             "started_at": self.started_at,
             "finished_at": self.finished_at,
             "error": self.error,
@@ -151,14 +151,14 @@ class PetriEngine:
 
     def _merge_marking(self, merge_id: str) -> List[Dict[str, Any]]:
         """Tokens visible at a merge node, serialised."""
-        return [t.to_dict() for t in self.net.merges[merge_id].tokens]
+        return [self._token_dict(t, self.clock) for t in self.net.merges[merge_id].tokens]
 
     # ------------------------------------------------------------------ #
     # History snapshots                                                  #
     # ------------------------------------------------------------------ #
     def _capture_history_frame(self) -> Dict[str, Any]:
         marking = {
-            pid: [tok.to_dict() for tok in p.tokens]
+            pid: [self._token_dict(tok, self.clock) for tok in p.tokens]
             for pid, p in self.net.places.items()
         }
         # Add virtual merge-node markings.
@@ -169,7 +169,7 @@ class PetriEngine:
             "marking": marking,
             "enabled": self._enabled_snapshot(),
             "instances": [
-                inst.to_dict(self.net.transitions[inst.transition_id])
+                inst.to_dict(self.net.transitions[inst.transition_id], clock=self.clock)
                 for inst in self.instances.values()
             ],
         }
@@ -201,7 +201,7 @@ class PetriEngine:
             place_tokens = self._resolve_tokens(arc.place)
             options: List[Tuple[Token, Dict[str, Token]]] = []
             for tok in place_tokens:
-                if tok.age < arc.min_age:
+                if tok.age(self.clock) < arc.min_age:
                     continue  # dwell-time guard not yet satisfied
                 local: Dict[str, Token] = {arc.bind: tok}
                 if arc.unpack:
@@ -289,8 +289,8 @@ class PetriEngine:
             payload={
                 "instance_id": inst.id,
                 "transition_id": t.id,
-                "consumed": [tok.to_dict() for tok in consumed],
-                "binding": {k: v.to_dict() for k, v in binding.items()},
+                "consumed": [self._token_dict(tok, self.clock) for tok in consumed],
+                "binding": {k: self._token_dict(v, self.clock) for k, v in binding.items()},
                 "phase": t.phases[0].name,
             },
         ))
@@ -307,19 +307,14 @@ class PetriEngine:
     def tick(self) -> int:
         """Advance the engine clock by one tick.
 
-        Tick is a *time-only* operation: it ages every token sitting in
-        a place and progresses every running instance's current phase.
-        It does NOT consult the scheduler and never fires new
+        Tick advances the clock and progresses every running instance's
+        current phase.  It does NOT age tokens — a token's age at any
+        tick is simply `clock - birthday`.  Tick never fires new
         transitions; firing is an explicit, separate verb (`fire`). This
         separation is what lets a UI advance time (e.g. to satisfy a
         `min_age` dwell guard) without provoking unrelated transitions.
         """
         self.clock += 1
-        # Age every token currently sitting in a place. Aging applies to
-        # the outer token only; composite parts are independent and age
-        # in their own places (where, by definition, they are not).
-        for place in self.net.places.values():
-            place.tokens[:] = [tok.aged_by(1) for tok in place.tokens]
         for inst in list(self.instances.values()):
             if inst.state is not InstanceState.RUNNING:
                 continue
@@ -425,7 +420,7 @@ class PetriEngine:
         for arc in t.produce:
             if arc.guard is not None and not self._guard_matches(arc.guard, inst.binding):
                 continue  # guard predicate not satisfied — skip this arc
-            tok = self._materialise(arc, inst.binding).at_age_zero()
+            tok = self._materialise(arc, inst.binding).at_age_zero(self.clock)
             self.net.places[arc.place].add(tok)
             produced.append((arc.place, tok))
         inst.state = InstanceState.DONE
@@ -437,7 +432,8 @@ class PetriEngine:
                 "instance_id": inst.id,
                 "transition_id": t.id,
                 "produced": [
-                    {"place": pid, "token": tok.to_dict()} for pid, tok in produced
+                    {"place": pid, "token": self._token_dict(tok, self.clock)}
+                    for pid, tok in produced
                 ],
             },
         ))
@@ -455,14 +451,20 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Snapshot for UI                                                    #
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def _token_dict(tok: Token, clock: int) -> Dict[str, Any]:
+        d = tok.to_dict()
+        d["age"] = tok.age(clock)
+        return d
+
     def _enabled_snapshot(self) -> List[Dict[str, Any]]:
         return [
             {
                 "transition_id": t.id,
                 "bindings": [
                     {
-                        "tokens": [tok.to_dict() for tok in cands],
-                        "vars": {k: v.to_dict() for k, v in b.items()},
+                        "tokens": [self._token_dict(tok, self.clock) for tok in cands],
+                        "vars": {k: self._token_dict(v, self.clock) for k, v in b.items()},
                     }
                     for cands, b in bindings
                 ],
@@ -475,7 +477,7 @@ class PetriEngine:
             "tick": self.clock,
             "net": self.net.to_dict(),
             "instances": [
-                inst.to_dict(self.net.transitions[inst.transition_id])
+                inst.to_dict(self.net.transitions[inst.transition_id], clock=self.clock)
                 for inst in self.instances.values()
             ],
             "enabled": self._enabled_snapshot(),
