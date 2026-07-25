@@ -779,15 +779,14 @@ function renderSidebar(s) {
 // Enabled / Running side panels                                               //
 // --------------------------------------------------------------------------- //
 
-// Diff-based list rendering — updates DOM in-place so ephemeral buttons
-// and progress bars don't flicker on every snapshot during pump mode.
-function _renderList(ul, items, getId, renderItem) {
+// Diff-based list rendering — recreates the innerHTML only for brand new
+// rows.  Existing rows get their text content and progress bar updated
+// in-place without touching the button element, so it never flickers.
+function _renderList(ul, items, getId, createItem, updateItem) {
   const ids = new Set(items.map(getId));
-  // Remove stale items.
   for (const li of ul.children) {
     if (!ids.has(li.dataset.listId)) li.remove();
   }
-  // Add/update items, preserving insertion order.
   let prev = null;
   for (const item of items) {
     const id = getId(item);
@@ -795,11 +794,10 @@ function _renderList(ul, items, getId, renderItem) {
     if (!li) {
       li = document.createElement("li");
       li.dataset.listId = id;
-      renderItem(li, item);
-      // Insert after the previous sibling to maintain order.
+      createItem(li, item);
       if (prev) prev.after(li); else ul.prepend(li);
     } else {
-      renderItem(li, item);
+      updateItem(li, item);
     }
     prev = li;
   }
@@ -818,16 +816,26 @@ function renderEnabledList(s) {
   }
   _renderList(ul, en,
     e => e.transition_id,
+    // createItem — full innerHTML once
     (li, e) => {
       const t = s.net.transitions.find(t => t.id === e.transition_id);
-      const bindings = e.bindings || [];
       li.className = "enabled";
       li.innerHTML =
-        `<div><span class="label">${escapeHTML(t?.label || e.transition_id)}</span>` +
-        ` <span class="meta">${bindings.length} binding${bindings.length === 1 ? "" : "s"}</span></div>` +
+        `<div><span class="label"></span> <span class="meta"></span></div>` +
         `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${e.transition_id}">Fire ▸</button></div>`;
+      updateEnabledItem(li, e, s);
     },
+    // updateItem — text content only, button untouched
+    (li, e) => { updateEnabledItem(li, e, s); },
   );
+}
+
+function updateEnabledItem(li, e, s) {
+  const t = s.net.transitions.find(t => t.id === e.transition_id);
+  const bindings = e.bindings || [];
+  li.querySelector(".label").textContent = t?.label || e.transition_id;
+  li.querySelector(".meta").textContent =
+    `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
 }
 
 function renderRunningList(s) {
@@ -843,22 +851,36 @@ function renderRunningList(s) {
   }
   _renderList(ul, insts,
     i => i.id,
+    // createItem
     (li, inst) => {
-      const t = s.net.transitions.find(t => t.id === inst.transition_id);
-      const isManual = inst.phase_remaining < 0;
-      const pct = Math.round(progressFraction(inst.total_elapsed, inst.total_duration) * 100);
-      const phaseText = isManual
-        ? `${escapeHTML(inst.phase_name)} manual`
-        : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
-      const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
-      li.className = "running" + (isManual ? " manual" : "");
+      li.className = "running";
       li.innerHTML =
-        `<div><span class="label">${escapeHTML(t?.label || inst.transition_id)}</span>` +
-        ` <span class="meta">total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}</span></div>` +
-        `<div class="actions"><button class="btn small${isManual ? " primary" : ""}" data-action="complete" data-iid="${inst.id}">${isManual ? "Confirm ✓" : "Advance ▸"}</button></div>` +
-        `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>`;
+        `<div><span class="label"></span> <span class="meta"></span></div>` +
+        `<div class="actions"><button class="btn small" data-action="complete" data-iid="${inst.id}"></button></div>` +
+        `<div class="progress"><div class="bar"></div></div>`;
+      updateRunningItem(li, inst, s);
     },
+    // updateItem
+    (li, inst) => { updateRunningItem(li, inst, s); },
   );
+}
+
+function updateRunningItem(li, inst, s) {
+  const t = s.net.transitions.find(t => t.id === inst.transition_id);
+  const isManual = inst.phase_remaining < 0;
+  const pct = Math.round(progressFraction(inst.total_elapsed, inst.total_duration) * 100);
+  const phaseText = isManual
+    ? `${escapeHTML(inst.phase_name)} manual`
+    : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
+  const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
+  li.className = "running" + (isManual ? " manual" : "");
+  li.querySelector(".label").textContent = t?.label || inst.transition_id;
+  li.querySelector(".meta").textContent =
+    `total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}`;
+  const btn = li.querySelector("button");
+  btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
+  btn.className = "btn small" + (isManual ? " primary" : "");
+  li.querySelector(".bar").style.width = `${pct}%`;
 }
 
 function renderResources(s) {
