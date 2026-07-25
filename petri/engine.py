@@ -6,7 +6,7 @@ completion time. There are no callbacks: scenarios are pure data.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from itertools import product
 from types import MappingProxyType
@@ -63,7 +63,6 @@ class TransitionInstance:
     binding: Dict[str, Token]
     consumed: List[Token]
     state: InstanceState = InstanceState.RUNNING
-    produced_places: List[str] = field(default_factory=list)
     phase_index: int = 0
     phase_remaining: int = 0
     started_at: int = 0
@@ -95,7 +94,6 @@ class TransitionInstance:
             "consumed": [PetriEngine._token_dict(t, clock) for t in self.consumed],
             "started_at": self.started_at,
             "finished_at": self.finished_at,
-            "produced_places": self.produced_places,
             "error": self.error,
         }
 
@@ -427,7 +425,6 @@ class PetriEngine:
             produced.append((arc.place, tok))
         inst.state = InstanceState.DONE
         inst.finished_at = self.clock
-        inst.produced_places = [pid for pid, _ in produced]
         self._record_event(Event(
             type="transition_completed",
             t=self.clock,
