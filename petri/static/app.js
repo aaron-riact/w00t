@@ -802,47 +802,85 @@ function _renderList(ul, items, getId, createItem, updateItem) {
   }
 }
 
-// Transition list — enabled and running in one `<ul>` in their natural
-// order so transitions never visually jump between lists.
+// Stable-order transition list — each transition gets one row that
+// never moves.  New transitions appear at the top; existing rows stay
+// in place and just change appearance (enabled ↔ running) until they
+// leave the system.
+const _transitionOrder = [];
+
 function renderTransitionList(s) {
   const ul = $("transitionList");
   const insts = (s.instances || []).filter(i => i.state === "running");
   const en = (s.enabled || []);
-  const total = insts.length + en.length;
+
+  // Build active set and group instances by transition_id.
+  const activeTids = new Set();
+  for (const inst of insts) activeTids.add(inst.transition_id);
+  for (const e of en) activeTids.add(e.transition_id);
+  const total = activeTids.size;
   $("transitionCount").textContent = total ? `(${total})` : "";
+
   if (!total) {
     ul.innerHTML = "";
+    _transitionOrder.length = 0;
     const li = document.createElement("li");
     li.className = "muted small"; li.textContent = "(none)";
     ul.appendChild(li);
     return;
   }
-  // Enabled first, then running — same order as the original two panels.
-  const items = [
-    ...en.map(e => ({ kind: "en", id: e.transition_id, data: e })),
-    ...insts.map(i => ({ kind: "inst", id: i.id, data: i })),
-  ];
+
+  // Maintain stable insertion order — new transitions prepended.
+  for (const tid of activeTids) {
+    if (!_transitionOrder.includes(tid)) _transitionOrder.unshift(tid);
+  }
+  for (let i = _transitionOrder.length - 1; i >= 0; i--) {
+    if (!activeTids.has(_transitionOrder[i])) _transitionOrder.splice(i, 1);
+  }
+
+  const enMap = new Map(en.map(e => [e.transition_id, e]));
+  const instGroups = new Map();
+  for (const inst of insts) {
+    if (!instGroups.has(inst.transition_id)) instGroups.set(inst.transition_id, []);
+    instGroups.get(inst.transition_id).push(inst);
+  }
+
+  // Build items: one primary entry per transition (key t:{tid}), plus
+  // extra entries for overlapping instances (key i:{instance_id}).
+  const items = [];
+  for (const tid of _transitionOrder) {
+    const group = instGroups.get(tid);
+    if (group) {
+      items.push({ kind: "inst", inst: group[0], key: `t:${tid}`, tid });
+      for (let i = 1; i < group.length; i++) {
+        items.push({ kind: "inst", inst: group[i], key: `i:${group[i].id}`, tid: null });
+      }
+    } else if (enMap.has(tid)) {
+      items.push({ kind: "en", en: enMap.get(tid), key: `t:${tid}`, tid });
+    }
+  }
+
   _renderList(ul, items,
-    item => `${item.kind}:${item.id}`,
+    item => item.key,
     (li, item) => {
       if (item.kind === "inst") {
+        const inst = item.inst;
         li.className = "running";
         li.innerHTML =
           `<div><span class="label"></span> <span class="meta"></span></div>` +
-          `<div class="actions"><button class="btn small" data-action="complete" data-iid="${item.id}"></button></div>` +
+          `<div class="actions"><button class="btn small" data-action="complete" data-iid="${inst.id}"></button></div>` +
           `<div class="progress"><div class="bar"></div></div>`;
-        updateRunningItem(li, item.data, s);
+        updateRunningItem(li, inst, s);
       } else {
         li.className = "enabled";
         li.innerHTML =
           `<div><span class="label"></span> <span class="meta"></span></div>` +
-          `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.id}">Fire ▸</button></div>`;
-        updateEnabledItem(li, item.data, s);
+          `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}">Fire ▸</button></div>`;
+        updateEnabledItem(li, item.en, s);
       }
     },
     (li, item) => {
-      if (item.kind === "inst") { updateRunningItem(li, item.data, s); }
-      else { updateEnabledItem(li, item.data, s); }
+      if (item.kind === "inst") { updateRunningItem(li, item.inst, s); }
+      else { updateEnabledItem(li, item.en, s); }
     },
   );
 }
