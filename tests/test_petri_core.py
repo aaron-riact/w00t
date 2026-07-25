@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, InputArc, OutputArc, PetriEngine, Phase, Ref, ResourcePool,
-    ResourceToken, Token, Transition,
+    Flow, InputArc, MergeNode, NodeLayout, OutputArc, PetriEngine, Phase,
+    Ref, ResourcePool, ResourceToken, Token, Transition,
     FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
 )
@@ -496,6 +496,109 @@ def test_guard_is_optional_defaults_to_none() -> None:
     assert arc.guard is None
     d = arc.to_dict()
     assert "guard" not in d
+
+
+# --------------------------------------------------------------------------- #
+# Merge nodes (virtual OR-join place)                                         #
+# --------------------------------------------------------------------------- #
+
+def test_basic_transition_from_merge_resolves_input() -> None:
+    """A transition that consumes from a merge node sees the union of its
+    inputs' tokens and can fire."""
+    f = Flow()
+    f.place("src_a")
+    f.place("src_b")
+    f.place("dst")
+    f.net.add_merge(MergeNode("merged", inputs=("src_a", "src_b")))
+    f.transition(
+        "t",
+        consume=[consume("merged", "x")],
+        produce=[emit("dst", "x")],
+    )
+    tok_a = Token(kind="part", data={"label": "A"})
+    tok_b = Token(kind="part", data={"label": "B"})
+    f.net.places["src_a"].add(tok_a)
+    f.net.places["src_b"].add(tok_b)
+
+    eng = PetriEngine(f.build())
+    # Should be enabled — merge exposes both tokens
+    enabled = eng.enabled_transitions()
+    assert len(enabled) == 1
+    assert len(enabled[0][1]) == 2  # two bindings (one per token)
+
+    # Fire with the token from src_a
+    eng.fire("t", [tok_a.id])
+    eng.tick()
+    assert len(f.net.places["dst"].tokens) == 1
+    assert f.net.places["dst"].tokens[0].data["label"] == "A"
+    # Token removed from src_a, but src_b still has its token
+    assert len(f.net.places["src_a"].tokens) == 0
+    assert len(f.net.places["src_b"].tokens) == 1
+
+
+def test_merge_marking_shows_in_snapshot() -> None:
+    """The engine snapshot includes computed merge-node markings."""
+    f = Flow()
+    f.place("p")
+    f.place("q")
+    f.net.add_merge(MergeNode("merged", inputs=("p", "q")))
+    f.net.places["p"].add(Token(kind="a"))
+    f.net.places["q"].add(Token(kind="b"))
+
+    eng = PetriEngine(f.build())
+    snap = eng.snapshot()
+    merge_tokens = snap["merge_marking"].get("merged", [])
+    kinds = {t["kind"] for t in merge_tokens}
+    assert kinds == {"a", "b"}
+
+
+def test_merge_is_not_a_real_place() -> None:
+    """You cannot mark a merge node directly in initial marking; it's a
+    read-only view."""
+    f = Flow()
+    f.place("p")
+    f.net.add_merge(MergeNode("merged", inputs=("p",)))
+    with pytest.raises(ValueError, match="unknown output place"):
+        f.transition(
+            "bad",
+            consume=[consume("p", "x")],
+            produce=[emit("merged", "x")],
+        )
+
+
+def test_merge_with_layout_is_returned() -> None:
+    f = Flow()
+    f.place("p")
+    f.net.add_merge(MergeNode("m", label="M", inputs=("p",), layout=NodeLayout(x=10, y=20)))
+    net = f.build()
+    assert net.merges["m"].layout.x == 10
+    assert net.merges["m"].label == "M"
+    assert net.merges["m"].inputs == ("p",)
+
+
+def test_merge_to_dict_roundtrip() -> None:
+    m = MergeNode("m", label="M", inputs=("a", "b"))
+    d = m.to_dict()
+    assert d["id"] == "m"
+    assert d["inputs"] == ["a", "b"]
+    assert d["label"] == "M"
+
+
+def test_merge_validation_rejects_unknown_input_place() -> None:
+    """Adding a merge with a non-existent input place should fail."""
+    f = Flow()
+    f.place("p")
+    with pytest.raises(ValueError, match="unknown place"):
+        f.net.add_merge(MergeNode("m", inputs=("nonexistent",)))
+
+
+def test_merge_validation_rejects_duplicate_id() -> None:
+    """Adding two merges with the same id should fail."""
+    f = Flow()
+    f.place("p")
+    f.net.add_merge(MergeNode("m", inputs=("p",)))
+    with pytest.raises(ValueError, match="duplicate merge"):
+        f.net.add_merge(MergeNode("m", inputs=("p",)))
 
 
 # --------------------------------------------------------------------------- #

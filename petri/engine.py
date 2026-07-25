@@ -15,7 +15,8 @@ import uuid
 
 from .events import Event, EventLog
 from .net import (
-    InputArc, OutputArc, Pack, PetriNet, Phase, Place, Ref, Transition,
+    InputArc, MergeNode, OutputArc, Pack, PetriNet, Phase, Place, Ref,
+    Transition,
 )
 from .tokens import ResourceToken, Token, pack as pack_tokens
 
@@ -124,15 +125,59 @@ class PetriEngine:
         self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
 
     # ------------------------------------------------------------------ #
+    # Merge resolution (OR-join virtual place)                            #
+    # ------------------------------------------------------------------ #
+    def _resolve_tokens(self, place_id: str) -> List[Token]:
+        """Return tokens visible at *place_id*, resolving merges to the
+        union of their input places."""
+        merge = self.net.merges.get(place_id)
+        if merge is not None:
+            result: List[Token] = []
+            seen_ids: set[str] = set()
+            for pid in merge.inputs:
+                for tok in self.net.places[pid].tokens:
+                    if tok.id not in seen_ids:
+                        seen_ids.add(tok.id)
+                        result.append(tok)
+            return result
+        return self.net.places[place_id].tokens
+
+    def _consume_from_place(self, place_id: str, token: Token) -> None:
+        """Remove *token* from the place (or merge input) identified by
+        *place_id*."""
+        merge = self.net.merges.get(place_id)
+        if merge is not None:
+            for pid in merge.inputs:
+                match = next(
+                    (t for t in self.net.places[pid].tokens if t.id == token.id),
+                    None,
+                )
+                if match is not None:
+                    self.net.places[pid].remove(match)
+                    return
+            raise RuntimeError(
+                f"token {token.id} not found in any input of merge {place_id}"
+            )
+        self.net.places[place_id].remove(token)
+
+    def _merge_marking(self, merge_id: str) -> List[Dict[str, Any]]:
+        """Tokens visible at a merge node, serialised."""
+        return [t.to_dict() for t in self._resolve_tokens(merge_id)]
+
+    # ------------------------------------------------------------------ #
     # History snapshots                                                  #
     # ------------------------------------------------------------------ #
     def _capture_history_frame(self) -> Dict[str, Any]:
+        marking = {
+            pid: [tok.to_dict() for tok in p.tokens]
+            for pid, p in self.net.places.items()
+        }
+        # Add virtual merge-node markings.
+        for mid in self.net.merges:
+            marking[mid] = self._merge_marking(mid)
         return {
             "tick": self.clock,
-            "marking": {
-                pid: [tok.to_dict() for tok in p.tokens]
-                for pid, p in self.net.places.items()
-            },
+            "marking": marking,
             "enabled": self._enabled_snapshot(),
             "instances": [
                 inst.to_dict(self.net.transitions[inst.transition_id])
@@ -164,7 +209,7 @@ class PetriEngine:
         # For each input arc, list (token, partial_binding) candidates.
         per_arc: List[List[Tuple[Token, Dict[str, Token]]]] = []
         for arc in t.consume:
-            place_tokens = self.net.places[arc.place].tokens
+            place_tokens = self._resolve_tokens(arc.place)
             options: List[Tuple[Token, Dict[str, Token]]] = []
             for tok in place_tokens:
                 if tok.age < arc.min_age:
@@ -237,7 +282,7 @@ class PetriEngine:
                 )
 
         for arc, tok in zip(t.consume, consumed):
-            self.net.places[arc.place].remove(tok)
+            self._consume_from_place(arc.place, tok)
 
         inst = TransitionInstance(
             id=uuid.uuid4().hex[:8],
@@ -447,6 +492,10 @@ class PetriEngine:
             "enabled": self._enabled_snapshot(),
             "event_count": len(self.events),
             "manual_resources": sorted(self.manual_resources),
+            "merge_marking": {
+                mid: self._merge_marking(mid)
+                for mid in self.net.merges
+            },
         }
 
     def set_manual_resource(self, resource_id: str, manual: bool) -> None:

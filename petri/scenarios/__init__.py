@@ -35,8 +35,8 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 import yaml
 
 from ..net import (
-    InputArc, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place, Ref,
-    Transition,
+    InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place,
+    Ref, Transition,
 )
 from ..tokens import ResourceToken, Token
 
@@ -67,6 +67,8 @@ def load_scenario(path: Path) -> PetriNet:
         net.add_place(_build_place(pid, spec or {}))
     for tid, spec in (raw.get("transitions") or {}).items():
         net.add_transition(_build_transition(tid, spec or {}))
+    for mid, spec in (raw.get("merges") or {}).items():
+        net.add_merge(_build_merge(mid, spec or {}))
 
     # Apply initial marking after structure is in place.
     for pid, tokens in (raw.get("marking") or {}).items():
@@ -86,6 +88,15 @@ def list_scenarios(directory: Path = SCENARIO_DIR) -> Dict[str, Path]:
 # --------------------------------------------------------------------------- #
 # Builders (one per node kind — small, focused, testable)                     #
 # --------------------------------------------------------------------------- #
+
+def _build_merge(mid: str, spec: Mapping[str, Any]) -> MergeNode:
+    return MergeNode(
+        id=mid,
+        label=str(spec.get("label", mid)),
+        inputs=tuple(spec.get("inputs") or ()),
+        layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
+    )
+
 
 def _build_place(pid: str, spec: Mapping[str, Any]) -> Place:
     return Place(
