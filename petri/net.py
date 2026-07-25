@@ -47,15 +47,14 @@ class Phase:
 # Merge node (virtual place)                                                  #
 # --------------------------------------------------------------------------- #
 
-@dataclass(frozen=True)
+@dataclass
 class MergeNode:
     """A virtual place that presents the union of its input places' tokens.
 
-    A merge node is NOT a real place — tokens cannot be directly deposited
-    into it.  It exists purely as a read-only aggregate view.  When a
-    transition consumes from a merge, the engine non-deterministically picks
-    one of the input places that actually holds the token and removes it from
-    there.
+    The `tokens` list is maintained by `Place.add` / `Place.remove` on
+    the merge's input places.  This gives O(1) insertion-order FIFO
+    semantics: tokens appear in the merge view in the order they entered
+    any input place, which is true arrival order.
 
     This is a simplified OR-join (YAWL, 2003) — no synchronisation, just
     a union of witness markings.  In the UI it renders as a diamond.
@@ -64,10 +63,11 @@ class MergeNode:
     label: str = ""
     inputs: Tuple[str, ...] = ()
     layout: NodeLayout = field(default_factory=NodeLayout)
+    tokens: List[Token] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.label:
-            object.__setattr__(self, "label", self.id)
+            self.label = self.id
 
     def to_dict(self) -> Dict[str, Any]:
         return {

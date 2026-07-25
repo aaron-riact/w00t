@@ -499,6 +499,31 @@ def test_guard_is_optional_defaults_to_none() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# MergeNode dataclass (mutable, with token list)                               #
+# --------------------------------------------------------------------------- #
+
+def test_merge_node_can_set_label_after_init() -> None:
+    """MergeNode is no longer frozen — mutable fields work."""
+    m = MergeNode("m")
+    m.label = "my merge"
+    assert m.label == "my merge"
+
+
+def test_merge_tokens_list_is_empty_by_default() -> None:
+    m = MergeNode("m")
+    assert m.tokens == []
+
+
+def test_merge_to_dict_does_not_include_tokens() -> None:
+    """Runtime token state stays out of serialization."""
+    tok = Token()
+    m = MergeNode("m")
+    m.tokens.append(tok)
+    d = m.to_dict()
+    assert "tokens" not in d
+
+
+# --------------------------------------------------------------------------- #
 # Merge nodes (virtual OR-join place)                                         #
 # --------------------------------------------------------------------------- #
 
