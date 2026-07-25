@@ -231,6 +231,51 @@ def test_manual_phase_blocks_until_complete_phase_call() -> None:
     assert inst.state.value == "done"
 
 
+def test_merge_consumption_appears_in_snapshot_immediately() -> None:
+    """When an async transition fires from a merge, the snapshot taken
+    immediately after fire shows: the instance present, the consumed
+    token removed from the input place, and no output token yet.
+    The incoming-arc pulse (place->merge->transition) relies on this
+    ordering -- the instance appearing in the snapshot is the signal to
+    animate, and by that point the input has already been consumed."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("dst")
+    f.net.add_merge(MergeNode("merged", inputs=("a", "b")))
+    f.transition(
+        "t",
+        consume=[consume("merged", "x")],
+        produce=[emit("dst", "x")],
+        phases=[Phase("work", 5)],
+    )
+    f.net.places["a"].add(Token("part", data={"label": "A"}))
+    f.net.places["b"].add(Token("part", data={"label": "B"}))
+    eng = PetriEngine(f.build())
+
+    inst = eng.fire("t")
+    snap = eng.snapshot()
+
+    # Instance appears immediately (still running).
+    assert len(snap["instances"]) == 1
+    assert snap["instances"][0]["state"] == "running"
+
+    # Consumed token removed from its input place.
+    assert len(f.net.places["a"].tokens) == 0
+
+    # Other input place unaffected.
+    assert len(f.net.places["b"].tokens) == 1
+
+    # No output token yet.
+    assert len(f.net.places["dst"].tokens) == 0
+
+    for _ in range(5):
+        eng.tick()
+
+    # After completion: output token arrives, instance done.
+    snap = eng.snapshot()
+    assert len(f.net.places["dst"].tokens) == 1
+    assert snap["instances"][0]["state"] == "done"
+
+
 def test_async_transition_does_not_drop_output_tokens_before_completion() -> None:
     """Output tokens must not appear before the transition fully completes.
     The arc-pulse animation depends on this ordering: it fires when the
