@@ -4,6 +4,43 @@ The parallel overlapping "wash" transition doesnt work correctly.  I loaded the 
 
 The "Run" button doesnt work as expected.  It only "runs" after a transition has fired, and then you click the run button.  And it appears to stop running when the transition is completed.  But it should continue to run (button should toggle to "Stop"?), so that all transitions step through their phases automatically when fired.
 
+# MergeNode token-view design decision
+
+**Problem:** MergeNode is a virtual OR-join — it reads tokens from
+multiple input places but is not a real place.  The engine resolves
+tokens at query time (slow, depends on dedup logic).  The frontend
+and history want a stable snapshot of "what tokens are at the merge
+right now."
+
+**Approach A (query-time, abandoned):**  `_resolve_tokens` iterates
+input places, deduplicating by token id.  Works but: O(n*m) per
+access, no natural ordering guarantee, and every consumer
+(frontend, history, engine) must re-implement the merge resolution.
+
+**Approach B (maintain a view, implemented):**  Each MergeNode holds
+a `tokens: list[Token]` list.  Place.add/Place.remove propagate to
+`merge_views` (reverse links).  Engine.tick() rebuilds merge lists
+after aging.
+
+Pros:
+- Merge tokens are always O(1) to read (just `merge.tokens`).
+- Natural FIFO ordering — tokens appear in insertion order.
+- Clear ownership: place is source of truth, merge is a read-only
+  view that stays in sync.
+- Engine code is simpler: just return `merge.tokens`.
+
+Cons:
+- Slightly more bookkeeping in Place.add/remove (two extra lines).
+- tick must rebuild after aging (one extra block).
+- Two merges on the same input place both get copies — they're the
+  same Python objects, so memory is the same, but iteration cost
+  doubles.
+
+Trade-offs accepted: The minor maintenance cost of the reverse link
+is far outweighed by the simplification of every consumer.
+
+---
+
 # Deferred: wildcard guard `machine_id == "*"`
 
 When the guard on an output arc is `*`, it should mean "route to any
