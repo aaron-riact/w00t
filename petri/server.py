@@ -7,7 +7,7 @@ Single Python command runs both backend and SPA frontend:
 
 Layout persistence: when the user edits node positions in the UI, the
 positions for that scenario are saved to a hidden file
-`./.petri-layout/{scenario}.json` and loaded automatically next time.
+`./.petri-layout/{scenario}.jsonl` and loaded automatically next time.
 """
 from __future__ import annotations
 
@@ -44,11 +44,15 @@ SCHEDULERS: Dict[str, type[Scheduler]] = {
 
 
 # --------------------------------------------------------------------------- #
-# Layout persistence (very small file-backed JSON)                            #
+# Layout persistence (append-only JSONL log)                                  #
+#                                                                             #
+# Every drag appends one JSON line per moved node.  load_layout replays the   #
+# log from the YAML positions, so the last write for a given node wins.       #
+# This gives free undo: drop the last N lines and replay.                     #
 # --------------------------------------------------------------------------- #
 
 def _layout_path(scenario_id: str) -> Path:
-    return LAYOUT_DIR / f"{scenario_id}.json"
+    return LAYOUT_DIR / f"{scenario_id}.jsonl"
 
 
 def load_layout(scenario_id: str) -> Dict[str, Dict[str, float]]:
@@ -56,14 +60,29 @@ def load_layout(scenario_id: str) -> Dict[str, Dict[str, float]]:
     if not p.exists():
         return {}
     try:
-        return json.loads(p.read_text())
-    except (OSError, json.JSONDecodeError):
+        lines = p.read_text().splitlines()
+    except OSError:
         return {}
+    result: Dict[str, Dict[str, float]] = {}
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if "id" in entry and "x" in entry and "y" in entry:
+            result[entry["id"]] = {"x": entry["x"], "y": entry["y"]}
+    return result
 
 
 def save_layout(scenario_id: str, layouts: Dict[str, Dict[str, float]]) -> None:
     LAYOUT_DIR.mkdir(exist_ok=True)
-    _layout_path(scenario_id).write_text(json.dumps(layouts, indent=2))
+    p = _layout_path(scenario_id)
+    with open(p, "a") as f:
+        for node_id, pos in layouts.items():
+            f.write(json.dumps({"id": node_id, "x": pos["x"], "y": pos["y"]}) + "\n")
 
 
 # --------------------------------------------------------------------------- #

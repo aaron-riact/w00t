@@ -194,6 +194,24 @@ def test_layout_save_and_load_roundtrip(client, tmp_path, monkeypatch):
     assert raw["layout"]["x"] == 999.0
 
 
+def test_layout_partial_save_does_not_clobber(client, tmp_path, monkeypatch):
+    """Saving one node must not erase previously-saved positions for others."""
+    client.post("/api/layout", json={"layouts": {"raw": {"x": 10.0, "y": 20.0}}})
+    client.post("/api/layout", json={"layouts": {"output": {"x": 30.0, "y": 40.0}}})
+    got = client.get("/api/layout").json()
+    assert got["layouts"]["raw"]["x"] == 10.0
+    assert got["layouts"]["output"]["x"] == 30.0
+
+
+def test_layout_last_writer_wins(client, tmp_path, monkeypatch):
+    """When the same node is dragged twice the later line replaces the earlier."""
+    client.post("/api/layout", json={"layouts": {"raw": {"x": 1.0, "y": 2.0}}})
+    client.post("/api/layout", json={"layouts": {"raw": {"x": 3.0, "y": 4.0}}})
+    got = client.get("/api/layout").json()
+    assert got["layouts"]["raw"]["x"] == 3.0
+    assert got["layouts"]["raw"]["y"] == 4.0
+
+
 # --------------------------------------------------------------------------- #
 # SSE stream                                                                  #
 # --------------------------------------------------------------------------- #
