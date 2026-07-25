@@ -252,7 +252,7 @@ body {
    its state-driven stroke colour clearly underneath. */
 .transition.selected { filter: drop-shadow(0 0 6px var(--pink)); }
 .transition.enabled:hover {
-  stroke-width: 3; filter: drop-shadow(0 0 8px var(--ok));
+  filter: drop-shadow(0 0 10px rgba(52,211,153,0.5));
 }
 .transition-label {
   fill: var(--text); font-size: 11px; text-anchor: middle;
