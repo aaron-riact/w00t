@@ -30,7 +30,6 @@ const state = {
   showReturns: false,
   editMode: false,
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
-  _lastFireAt: 0,
   _svgBuilt: false,   // true once the static SVG structure has been created
   scenarios: {},
 };
@@ -836,9 +835,6 @@ async function flushLayout() {
 // --------------------------------------------------------------------------- //
 
 async function fireTransition(id) {
-  const now = Date.now();
-  if (now - state._lastFireAt < 150) return; // soft debounce
-  state._lastFireAt = now;
   await api.fire(id);
 }
 
