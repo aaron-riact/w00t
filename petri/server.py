@@ -236,7 +236,7 @@ async def stop_pump(session: "Session") -> None:
         task.cancel()
         try:
             await task
-        except (asyncio.CancelledError, BaseException):
+        except BaseException:
             pass
         session._pump_task = None
 
