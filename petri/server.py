@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +29,8 @@ from .engine import PetriEngine
 from .scenarios import list_scenarios, load_scenario
 from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
 
+
+logger = logging.getLogger(__name__)
 
 STATIC_DIR = Path(__file__).parent / "static"
 LAYOUT_DIR = Path(".petri-layout")
@@ -187,7 +190,10 @@ def _step_once(session: "Session") -> None:
             try:
                 session.engine.fire(t.id, [tok.id for tok in consumed])
             except RuntimeError:
-                pass  # raced with a manual fire; ignore
+                logger.warning(
+                    "pump tried to fire %s but it was no longer enabled "
+                    "(likely raced with a manual fire)", t.id,
+                )
     session.engine.tick()
 
 
