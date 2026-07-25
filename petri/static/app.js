@@ -140,38 +140,27 @@ function viewState() {
 //                                                                             //
 // Two independent trackers, each responsible for one half of the animation:   //
 //                                                                             //
-//   _prevPlaceTokens   — when a place gains tokens, pulse its incoming        //
-//                        output arcs.  This respects guards naturally (only   //
-//                        the arcs that actually delivered tokens increase     //
-//                        the destination's count).                            //
+//   _prevPlaceTokens   — tracks which places lost tokens between snapshots,   //
+//                        used by pulseIncomingArcs to filter merge_in arcs.   //
 //                                                                             //
-//   _prevInstanceIds   — when a new running/completed instance appears,       //
-//                        pulse the transition's incoming arcs (tokens just    //
-//                        consumed).  For async transitions this fires well    //
-//                        before the output tokens appear; for sync it fires   //
-//                        simultaneously.                                     //
+//   _prevInstanceIds   — when a new running instance appears, pulse the       //
+//                        transition's incoming arcs (tokens consumed) and     //
+//                        outgoing arcs (tokens produced).                     //
 // --------------------------------------------------------------------------- //
 
 let _prevPlaceTokens = {};
 let _prevInstanceIds = new Set();
-let _lastLostPlaces = []; // place IDs that lost tokens in the most recent detectNewTokens call
+let _lastLostPlaces = []; // place IDs that lost tokens in the most recent _trackLostTokens call
 
-function _detectNewTokens(s) {
-  const cur = {};
+function _trackLostTokens(s) {
   _lastLostPlaces = [];
   for (const p of s.net.places) {
-    cur[p.id] = markingFor(s, p.id).length;
     const prev = _prevPlaceTokens[p.id] ?? -1;
-    if (prev >= 0 && cur[p.id] > prev) {
-      for (const arc of s.net.arcs) {
-        if (arc.dst === p.id && arc.kind === "out") pulseArc(arc);
-      }
-    }
-    if (prev >= 0 && cur[p.id] < prev) {
-      _lastLostPlaces.push(p.id);
-    }
+    if (prev < 0) { _prevPlaceTokens[p.id] = markingFor(s, p.id).length; continue; }
+    const cur = markingFor(s, p.id).length;
+    if (cur < prev) _lastLostPlaces.push(p.id);
+    _prevPlaceTokens[p.id] = cur;
   }
-  _prevPlaceTokens = cur;
 }
 
 function _detectNewInstances(s) {
@@ -179,7 +168,12 @@ function _detectNewInstances(s) {
   for (const id of curIds) {
     if (!_prevInstanceIds.has(id)) {
       const inst = s.instances.find(i => i.id === id);
-      if (inst) pulseIncomingArcs(inst.transition_id, s);
+      if (inst) {
+        pulseIncomingArcs(inst.transition_id, s);
+        for (const arc of s.net.arcs) {
+          if (arc.src === inst.transition_id && arc.kind === "out") pulseArc(arc);
+        }
+      }
     }
   }
   _prevInstanceIds = curIds;
@@ -189,7 +183,7 @@ function render() {
   const s = viewState();
   if (!s || !s.net) return;
   if (!s._scrubbed && state.live) {
-    _detectNewTokens(s);
+    _trackLostTokens(s);
     _detectNewInstances(s);
   } else if (s._scrubbed) {
     _prevPlaceTokens = {};
