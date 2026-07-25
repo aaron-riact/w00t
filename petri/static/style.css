@@ -310,3 +310,24 @@ body {
 }
 .transition.running:hover { animation: pulse-soft 3s ease-in-out infinite; }
 
+/* Flash toast in top-right corner */
+#toast {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 9999;
+  background: var(--danger);
+  color: #fff;
+  padding: 10px 18px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity .2s, transform .2s;
+  pointer-events: none;
+  max-width: 360px;
+}
+#toast.show { opacity: 1; transform: translateY(0); }
+#toast.warn { background: var(--warn); color: #000; }
+

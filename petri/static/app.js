@@ -40,11 +40,18 @@ const state = {
 // Networking                                                                  //
 // --------------------------------------------------------------------------- //
 
-const _post = (url, body) => fetch(url, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify(body || {}),
-});
+const _post = async (url, body) => {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body || {}),
+  });
+  if (!res.ok) {
+    const msg = await res.text().catch(() => "request failed");
+    throw new Error(msg);
+  }
+  return res.json();
+};
 
 const api = {
   fire:     (id, tokenIds)     => _post("/api/fire", { transition_id: id, token_ids: tokenIds }),
@@ -60,6 +67,22 @@ const api = {
   events:   ()                 => fetch("/api/events").then(r => r.json()),
   scenarios:()                 => fetch("/api/scenarios").then(r => r.json()),
 };
+
+// --------------------------------------------------------------------------- //
+// Flash notification (transient toast)                                        //
+// --------------------------------------------------------------------------- //
+
+const _toast = document.createElement("div");
+_toast.id = "toast";
+document.body.appendChild(_toast);
+
+function flash(msg, kind = "") {
+  _toast.textContent = msg;
+  _toast.className = kind;
+  _toast.classList.add("show");
+  clearTimeout(_toast._timer);
+  _toast._timer = setTimeout(() => _toast.classList.remove("show"), 2500);
+}
 
 // --------------------------------------------------------------------------- //
 // SVG helpers                                                                 //
@@ -632,7 +655,10 @@ function renderRunningList(s) {
     btn.title = isManual
       ? "This phase requires explicit operator confirmation"
       : "Skip the remainder of the current phase and advance";
-    btn.addEventListener("click", () => { if (state._sseConnected) api.complete(inst.id); });
+    btn.addEventListener("click", async () => {
+      if (!state._sseConnected) { flash("Not connected"); return; }
+      try { await api.complete(inst.id); } catch (e) { flash(e.message, "warn"); }
+    });
     actions.appendChild(btn);
     li.appendChild(actions);
     const prog = document.createElement("div");
@@ -798,7 +824,10 @@ function renderDetails(s) {
     if (inst && inst.phase_remaining < 0) {
       const btn = document.createElement("button");
       btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
-      btn.addEventListener("click", () => { if (state._sseConnected) api.complete(inst.id); });
+      btn.addEventListener("click", async () => {
+        if (!state._sseConnected) { flash("Not connected"); return; }
+        try { await api.complete(inst.id); } catch (e) { flash(e.message, "warn"); }
+      });
       const wrap = document.createElement("div"); wrap.className = "actions";
       wrap.appendChild(btn);
       body.appendChild(wrap);
@@ -934,8 +963,12 @@ async function flushLayout() {
 // --------------------------------------------------------------------------- //
 
 async function fireTransition(id) {
-  if (!state._sseConnected) return;
-  await api.fire(id);
+  if (!state._sseConnected) { flash("Not connected"); return; }
+  try {
+    await api.fire(id);
+  } catch (e) {
+    flash(e.message, "warn");
+  }
 }
 
 // --------------------------------------------------------------------------- //
