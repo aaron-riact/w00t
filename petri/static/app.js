@@ -824,6 +824,7 @@ function renderTransitionList(s) {
   _renderList(ul, items,
     item => item.key,
     (li, item) => {
+      li.dataset.itemKind = item.kind;
       if (item.kind === "inst") {
         const inst = item.inst;
         li.className = "running";
@@ -841,6 +842,22 @@ function renderTransitionList(s) {
       }
     },
     (li, item) => {
+      if (li.dataset.itemKind !== item.kind) {
+        li.dataset.itemKind = item.kind;
+        if (item.kind === "inst") {
+          const inst = item.inst;
+          li.className = "running";
+          li.innerHTML =
+            `<div><span class="label"></span> <span class="meta"></span></div>` +
+            `<div class="actions"><button class="btn small" data-action="complete" data-iid="${inst.id}"></button></div>` +
+            `<div class="progress"><div class="bar"></div></div>`;
+        } else {
+          li.className = "enabled";
+          li.innerHTML =
+            `<div><span class="label"></span> <span class="meta"></span></div>` +
+            `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}">Fire ▸</button></div>`;
+        }
+      }
       if (item.kind === "inst") { updateRunningItem(li, item.inst, s); }
       else { updateEnabledItem(li, item.en, s); }
     },
