@@ -11,19 +11,19 @@ description: |
 # Places                                                           #
 # ---------------------------------------------------------------- #
 places:
-  raw:                {label: "raw stock",            x:   80, y: 240}
-  holding_in:         {label: "robot holds (in)",      x:  280, y: 120}
-  in_cnc:             {label: "in CNC",                x:  460, y: 120}
-  cnc_done:           {label: "CNC done",              x:  640, y: 120}
-  holding_out:        {label: "robot holds (out)",     x:  820, y: 240}
-  in_washer:          {label: "in washer",             x: 1000, y: 240}
-  washed:             {label: "washed",                x: 1160, y: 240}
-  holding_washed:     {label: "robot holds (washed)",   x: 1320, y: 240}
-  output:             {label: "output bin",            x: 1480, y: 240}
+  raw:                {label: "raw stock",            x:   80, y: 260}
+  holding_in:         {label: "robot holds (in)",      x:  240, y: 140}
+  in_cnc:             {label: "in CNC",                x:  400, y: 140}
+  cnc_done:           {label: "CNC done",              x:  560, y: 140}
+  holding_out:        {label: "robot holds (out)",     x:  720, y: 260}
+  in_washer:          {label: "in washer",             x:  880, y: 260}
+  washed:             {label: "washed",                x: 1040, y: 260}
+  holding_washed:     {label: "robot holds (washed)",   x: 1200, y: 260}
+  output:             {label: "output bin",            x: 1360, y: 260}
 
   # Resource pools (drawn below the main flow).
-  robot_free:         {label: "robot free",   x:  280, y: 420, resource_pool: robot}
-  cnc_free:           {label: "CNC free",     x:  460, y: 420, resource_pool: cnc}
+  robot_free:         {label: "robot free",   x:  320, y: 420, resource_pool: robot}
+  cnc_free:           {label: "CNC free",     x:  480, y: 420, resource_pool: cnc}
   washer_free:        {label: "washer free",  x: 1000, y: 420, resource_pool: washer}
 
 # ---------------------------------------------------------------- #
@@ -35,8 +35,8 @@ transitions:
   # is a destination it can drop the part into.
   pick:
     label: "pick"
-    x: 180
-    y: 240
+    x: 160
+    y: 200
     phases:
       - {name: approach, duration: 1}
       - {name: grasp,    duration: 1}
@@ -52,8 +52,8 @@ transitions:
   # (inside the in_cnc composite) until unload.
   load:
     label: "load CNC"
-    x: 360
-    y: 120
+    x: 320
+    y: 140
     phases:
       - {name: approach, duration: 1}
       - {name: place,    duration: 1}
@@ -66,8 +66,8 @@ transitions:
 
   machine:
     label: "machine"
-    x: 540
-    y: 120
+    x: 480
+    y: 140
     phases:
       - {name: rough,  duration: 2}
       - {name: finish, duration: 2}
@@ -79,8 +79,8 @@ transitions:
   # Unload re-acquires the robot, frees the CNC.
   unload:
     label: "unload"
-    x: 720
-    y: 180
+    x: 640
+    y: 200
     phases:
       - {name: approach, duration: 1}
       - {name: grasp,    duration: 1}
@@ -96,8 +96,8 @@ transitions:
   # Loading the washer drops the part in; robot returns home.
   wash_load:
     label: "load washer"
-    x: 900
-    y: 240
+    x: 800
+    y: 260
     phases:
       - {name: place, duration: 1}
     consume:
@@ -108,8 +108,8 @@ transitions:
 
   wash:
     label: "wash"
-    x: 1080
-    y: 240
+    x: 960
+    y: 260
     phases:
       - {name: soak,  duration: 2}
       - {name: rinse, duration: 1}
@@ -120,8 +120,8 @@ transitions:
 
   wash_unload:
     label: "unload washer"
-    x: 1240
-    y: 240
+    x: 1120
+    y: 260
     phases:
       - {name: approach, duration: 1}
       - {name: grasp,    duration: 1}
@@ -134,8 +134,8 @@ transitions:
 
   place_out:
     label: "place out"
-    x: 1400
-    y: 240
+    x: 1280
+    y: 260
     phases:
       - {name: approach, duration: 1}
       - {name: grasp,    duration: 1}
