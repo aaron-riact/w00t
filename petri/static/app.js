@@ -8,8 +8,9 @@
 //   viewState    ← what we actually render (live or a frozen history frame)
 //   editMode     ← drag places/transitions; on exit we POST /api/layout
 //
-// Single-flight click-to-fire: a fire request is rejected immediately if
-// another is in flight, so impatient clicks never queue up.
+// Clicks on SVG nodes are handled via event delegation on <svg id="graph">
+// so they never get lost when the SVG is re-rendered.  A soft 150 ms
+// debounce prevents duplicate fire requests without a hard lockout.
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -29,7 +30,7 @@ const state = {
   showReturns: false,
   editMode: false,
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
-  fireInFlight: false,
+  _lastFireAt: 0,
   scenarios: {},
 };
 
@@ -175,11 +176,6 @@ function renderPlaces(s) {
                      /*offsetY*/ 0, /*compact*/ false,
                      /*ageScale*/ maxMinAge.get(p.id) || 0);
 
-    g.addEventListener("click", (ev) => {
-      if (state.editMode) return;
-      ev.stopPropagation();
-      selectNode("place", p.id);
-    });
     placesG.appendChild(g);
   }
 }
@@ -279,15 +275,6 @@ function renderTransitions(s) {
       });
     }
 
-    g.addEventListener("click", (ev) => {
-      if (state.editMode) return;
-      ev.stopPropagation();
-      if (enabled && state.scrubFrame === null) {
-        fireTransition(t.id);
-      } else {
-        selectNode("transition", t.id);
-      }
-    });
     trG.appendChild(g);
   }
 }
@@ -808,10 +795,10 @@ async function flushLayout() {
 // --------------------------------------------------------------------------- //
 
 async function fireTransition(id) {
-  if (state.fireInFlight) return;          // single-flight, swallow extras
-  state.fireInFlight = true;
-  try { await api.fire(id); }
-  finally { state.fireInFlight = false; }
+  const now = Date.now();
+  if (now - state._lastFireAt < 150) return; // soft debounce
+  state._lastFireAt = now;
+  await api.fire(id);
 }
 
 // --------------------------------------------------------------------------- //
@@ -901,6 +888,31 @@ async function init() {
     state.editMode = e.target.checked;
     $("graph").classList.toggle("editing", state.editMode);
     if (!state.editMode) await flushLayout();
+  });
+
+  // Click delegation on the stable SVG root — survives re-renders.
+  $("graph").addEventListener("click", (ev) => {
+    if (state.editMode) return;
+    const node = ev.target.closest("[data-kind]");
+    if (!node) return;
+    const kind = node.getAttribute("data-kind");
+    const id   = node.getAttribute("data-id");
+
+    if (kind === "transition") {
+      const s = viewState();
+      if (!s) return;
+      const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
+      const runningTr = new Set((s.instances || [])
+        .filter(i => i.state === "running").map(i => i.transition_id));
+      const enabled = enabledIds.has(id) && !runningTr.has(id);
+      if (enabled && state.scrubFrame === null) {
+        fireTransition(id);
+      } else {
+        selectNode("transition", id);
+      }
+    } else if (kind === "place") {
+      selectNode("place", id);
+    }
   });
 
   setupEditMode();
