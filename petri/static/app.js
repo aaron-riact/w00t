@@ -1126,7 +1126,7 @@ function _groupDescendantIds(net, groupId, seen) {
     const id   = node.getAttribute("data-id");
     const kind = node.getAttribute("data-kind");
     const start = toSvg(ev);
-    const liveNode = nodeOf(state.live.net, id);
+    const liveNode = kind === "group" ? { layout: { x: start.x, y: start.y } } : nodeOf(state.live.net, id);
     if (!liveNode) return;
     dragging = {
       id, kind, node,
