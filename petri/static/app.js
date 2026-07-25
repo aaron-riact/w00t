@@ -779,75 +779,86 @@ function renderSidebar(s) {
 // Enabled / Running side panels                                               //
 // --------------------------------------------------------------------------- //
 
-function renderEnabledList(s) {
-  const ul = $("enabledList"); ul.innerHTML = "";
-  const en = (s.enabled || []);
-  $("enabledCount").textContent = en.length ? `(${en.length})` : "";
-  if (!en.length) {
-    const li = document.createElement("li");
-    li.className = "muted small"; li.textContent = "(none)";
-    ul.appendChild(li); return;
+// Diff-based list rendering — updates DOM in-place so ephemeral buttons
+// and progress bars don't flicker on every snapshot during pump mode.
+function _renderList(ul, items, getId, renderItem) {
+  const ids = new Set(items.map(getId));
+  // Remove stale items.
+  for (const li of ul.children) {
+    if (!ids.has(li.dataset.listId)) li.remove();
   }
-  // `enabled` lists transitions, each potentially with multiple bindings.
-  // We render one row per transition; clicking fires a binding.
-  for (const e of en) {
-    const t = s.net.transitions.find(t => t.id === e.transition_id);
-    const li = document.createElement("li");
-    li.className = "enabled";
-    const bindings = e.bindings || [];
-    li.innerHTML =
-      `<div><span class="label">${escapeHTML(t?.label || e.transition_id)}</span>` +
-      ` <span class="meta">${bindings.length} binding${bindings.length === 1 ? "" : "s"}</span></div>`;
-    const actions = document.createElement("div");
-    actions.className = "actions";
-    const btn = document.createElement("button");
-    btn.className = "btn small primary"; btn.textContent = "Fire ▸";
-    btn.dataset.action = "fire"; btn.dataset.tid = e.transition_id;
-    actions.appendChild(btn);
-    li.appendChild(actions);
-    ul.appendChild(li);
+  // Add/update items, preserving insertion order.
+  let prev = null;
+  for (const item of items) {
+    const id = getId(item);
+    let li = ul.querySelector(`[data-list-id="${id}"]`);
+    if (!li) {
+      li = document.createElement("li");
+      li.dataset.listId = id;
+      renderItem(li, item);
+      // Insert after the previous sibling to maintain order.
+      if (prev) prev.after(li); else ul.prepend(li);
+    } else {
+      renderItem(li, item);
+    }
+    prev = li;
   }
 }
 
+function renderEnabledList(s) {
+  const ul = $("enabledList");
+  const en = (s.enabled || []);
+  $("enabledCount").textContent = en.length ? `(${en.length})` : "";
+  if (!en.length) {
+    ul.innerHTML = "";
+    const li = document.createElement("li");
+    li.className = "muted small"; li.textContent = "(none)";
+    ul.appendChild(li);
+    return;
+  }
+  _renderList(ul, en,
+    e => e.transition_id,
+    (li, e) => {
+      const t = s.net.transitions.find(t => t.id === e.transition_id);
+      const bindings = e.bindings || [];
+      li.className = "enabled";
+      li.innerHTML =
+        `<div><span class="label">${escapeHTML(t?.label || e.transition_id)}</span>` +
+        ` <span class="meta">${bindings.length} binding${bindings.length === 1 ? "" : "s"}</span></div>` +
+        `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${e.transition_id}">Fire ▸</button></div>`;
+    },
+  );
+}
+
 function renderRunningList(s) {
-  const ul = $("runningList"); ul.innerHTML = "";
+  const ul = $("runningList");
   const insts = (s.instances || []).filter(i => i.state === "running");
   $("runningCount").textContent = insts.length ? `(${insts.length})` : "";
   if (!insts.length) {
+    ul.innerHTML = "";
     const li = document.createElement("li");
     li.className = "muted small"; li.textContent = "(none)";
-    ul.appendChild(li); return;
-  }
-  for (const inst of insts) {
-    const t = s.net.transitions.find(t => t.id === inst.transition_id);
-    const isManual = inst.phase_remaining < 0;
-    const pct = Math.round(progressFraction(inst.total_elapsed, inst.total_duration) * 100);
-    const phaseText = isManual
-      ? `${escapeHTML(inst.phase_name)} manual`
-      : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
-    const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
-    const li = document.createElement("li");
-    li.className = "running" + (isManual ? " manual" : "");
-    li.innerHTML =
-      `<div><span class="label">${escapeHTML(t?.label || inst.transition_id)}</span>` +
-      ` <span class="meta">total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}</span></div>`;
-    const actions = document.createElement("div");
-    actions.className = "actions";
-    const btn = document.createElement("button");
-    btn.className = "btn small" + (isManual ? " primary" : "");
-    btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
-    btn.title = isManual
-      ? "This phase requires explicit operator confirmation"
-      : "Skip the remainder of the current phase and advance";
-    btn.dataset.action = "complete"; btn.dataset.iid = inst.id;
-    actions.appendChild(btn);
-    li.appendChild(actions);
-    const prog = document.createElement("div");
-    prog.className = "progress";
-    prog.innerHTML = `<div class="bar" style="width:${pct}%"></div>`;
-    li.appendChild(prog);
     ul.appendChild(li);
+    return;
   }
+  _renderList(ul, insts,
+    i => i.id,
+    (li, inst) => {
+      const t = s.net.transitions.find(t => t.id === inst.transition_id);
+      const isManual = inst.phase_remaining < 0;
+      const pct = Math.round(progressFraction(inst.total_elapsed, inst.total_duration) * 100);
+      const phaseText = isManual
+        ? `${escapeHTML(inst.phase_name)} manual`
+        : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
+      const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
+      li.className = "running" + (isManual ? " manual" : "");
+      li.innerHTML =
+        `<div><span class="label">${escapeHTML(t?.label || inst.transition_id)}</span>` +
+        ` <span class="meta">total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}</span></div>` +
+        `<div class="actions"><button class="btn small${isManual ? " primary" : ""}" data-action="complete" data-iid="${inst.id}">${isManual ? "Confirm ✓" : "Advance ▸"}</button></div>` +
+        `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>`;
+    },
+  );
 }
 
 function renderResources(s) {
