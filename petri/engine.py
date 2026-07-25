@@ -485,6 +485,7 @@ class PetriEngine:
             ],
             "enabled": self._enabled_snapshot(),
             "event_count": len(self.events),
+            "events": [e.to_dict() for e in self.events.slice(-5)],
             "manual_resources": sorted(self.manual_resources),
             "merge_marking": {
                 mid: self._merge_marking(mid)

@@ -719,6 +719,29 @@ def test_merge_marking_shows_in_snapshot() -> None:
     assert kinds == {"a", "b"}
 
 
+def test_snapshot_includes_recent_events() -> None:
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition("t", consume=[consume("a", "x")], produce=[emit("b", "x")])
+    f.net.places["a"].add(Token("part"))
+    eng = PetriEngine(f.build())
+
+    snap = eng.snapshot()
+    assert snap["events"] == []  # no events before firing
+
+    eng.fire("t")
+    snap = eng.snapshot()
+    assert len(snap["events"]) == 1
+    assert snap["events"][0]["type"] == "transition_fired"
+    assert snap["events"][0]["payload"]["transition_id"] == "t"
+
+    eng.tick()
+    snap = eng.snapshot()
+    assert len(snap["events"]) == 2
+    assert snap["events"][-1]["type"] == "transition_completed"
+    assert snap["events"][-1]["payload"]["transition_id"] == "t"
+
+
 def test_merge_is_not_a_real_place() -> None:
     """You cannot mark a merge node directly in initial marking; it's a
     read-only view."""
