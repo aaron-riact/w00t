@@ -240,7 +240,7 @@ body {
   stroke: transparent;
   stroke-width: 14;
   rx: 12; ry: 12;
-  pointer-events: all;
+  pointer-events: stroke;
   cursor: grab;
 }
 .group-label {
