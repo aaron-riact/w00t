@@ -524,6 +524,80 @@ def test_merge_to_dict_does_not_include_tokens() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Place ↔ MergeNode wiring (merge_views + token propagation)                  #
+# --------------------------------------------------------------------------- #
+
+def test_merge_receives_tokens_from_input_place() -> None:
+    """Adding a token to an input place also adds it to the merge's list."""
+    f = Flow()
+    f.place("p")
+    f.net.add_merge(MergeNode("m", inputs=("p",)))
+    tok = Token()
+    f.net.places["p"].add(tok)
+    assert tok in f.net.merges["m"].tokens
+
+
+def test_merge_loses_tokens_on_input_place_remove() -> None:
+    """Removing from an input place also removes from the merge's list."""
+    f = Flow()
+    f.place("p")
+    f.net.add_merge(MergeNode("m", inputs=("p",)))
+    tok = Token()
+    f.net.places["p"].add(tok)
+    f.net.places["p"].remove(tok)
+    assert tok not in f.net.merges["m"].tokens
+
+
+def test_merge_unites_multiple_input_places() -> None:
+    """Two input places both feed the same merge."""
+    f = Flow()
+    f.place("a")
+    f.place("b")
+    f.net.add_merge(MergeNode("m", inputs=("a", "b")))
+    ta = Token()
+    tb = Token()
+    f.net.places["a"].add(ta)
+    f.net.places["b"].add(tb)
+    assert list(f.net.merges["m"].tokens) == [ta, tb]
+
+
+def test_merge_tokens_are_aged_on_tick() -> None:
+    """After tick(), merge tokens reference the aged copy (same id)."""
+    f = Flow()
+    f.place("p")
+    f.net.add_merge(MergeNode("m", inputs=("p",)))
+    tok = Token()
+    f.net.places["p"].add(tok)
+    eng = PetriEngine(f.build())
+    eng.tick()
+    # Merge list was rebuilt from places — tokens may be new objects
+    # with advanced age.
+    assert len(f.net.merges["m"].tokens) == 1
+    assert f.net.merges["m"].tokens[0].age == 1
+
+
+def test_place_merge_views_wired_by_add_merge() -> None:
+    f = Flow()
+    f.place("p")
+    m = MergeNode("m", inputs=("p",))
+    f.net.add_merge(m)
+    assert f.net.places["p"].merge_views == [m]
+
+
+def test_two_merges_on_one_place_both_receive_tokens() -> None:
+    f = Flow()
+    f.place("p")
+    m1 = MergeNode("m1", inputs=("p",))
+    m2 = MergeNode("m2", inputs=("p",))
+    f.net.add_merge(m1)
+    f.net.add_merge(m2)
+    tok = Token()
+    f.net.places["p"].add(tok)
+    assert tok in m1.tokens
+    assert tok in m2.tokens
+
+
+# --------------------------------------------------------------------------- #
 # Merge nodes (virtual OR-join place)                                         #
 # --------------------------------------------------------------------------- #
 

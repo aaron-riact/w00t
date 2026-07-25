@@ -157,6 +157,10 @@ class Place:
     # Free tokens of these resource types live in this place. Optional
     # display hint that the UI uses to render the resource panel.
     resource_pool: Optional[str] = None
+    # Merge nodes that read from this place.  Maintained by
+    # PetriNet.add_merge; Place.add / Place.remove push changes
+    # through to each merge's token list automatically.
+    merge_views: List[MergeNode] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.label:
@@ -166,9 +170,18 @@ class Place:
         if self.capacity is not None and len(self.tokens) >= self.capacity:
             raise OverflowError(f"place '{self.id}' is at capacity {self.capacity}")
         self.tokens.append(token)
+        for mv in self.merge_views:
+            mv.tokens.append(token)
 
     def remove(self, token: Token) -> None:
         self.tokens.remove(token)
+        for mv in self.merge_views:
+            # Place tokens age independently (new object, same id),
+            # so match merge-entries by id rather than object identity.
+            for i, t in enumerate(mv.tokens):
+                if t.id == token.id:
+                    del mv.tokens[i]
+                    break
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -295,6 +308,10 @@ class PetriNet:
         for pid in merge.inputs:
             if pid not in self.places:
                 raise ValueError(f"merge references unknown place: {pid}")
+        # Wire the merge as a view on each input place so that
+        # Place.add / Place.remove automatically maintain merge.tokens.
+        for pid in merge.inputs:
+            self.places[pid].merge_views.append(merge)
         self.merges[merge.id] = merge
         return merge
 
