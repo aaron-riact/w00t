@@ -538,7 +538,7 @@ function _updateTransitions(s) {
 function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScale = 0) {
   if (!toks || toks.length === 0) return;
   const shown = toks.slice(0, 4);
-  const TR = compact ? 6 : 7;
+  const TR = compact ? 6 : 9;
   shown.forEach((tok, i) => {
     let tx = 0, ty = offsetY;
     if (shown.length > 1) {
