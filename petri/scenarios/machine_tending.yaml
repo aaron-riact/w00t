@@ -182,6 +182,14 @@ transitions:
       - {place: washer_free, ref: washer, is_return: true}
 
 # ---------------------------------------------------------------- #
+# Visual groups (no semantic meaning — just boxes around nodes)    #
+# ---------------------------------------------------------------- #
+groups:
+  cnc_A_cell:
+    label: "CNC A cell"
+    children: [in_cnc_A, machine_A, cnc_done_A]
+
+# ---------------------------------------------------------------- #
 # Initial marking                                                  #
 # ---------------------------------------------------------------- #
 marking:

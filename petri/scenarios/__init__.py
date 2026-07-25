@@ -35,7 +35,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional
 import yaml
 
 from ..net import (
-    InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place,
+    Group, InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place,
     Ref, Transition,
 )
 from ..tokens import ResourceToken, Token
@@ -69,6 +69,13 @@ def load_scenario(path: Path) -> PetriNet:
         net.add_merge(_build_merge(mid, spec or {}))
     for tid, spec in (raw.get("transitions") or {}).items():
         net.add_transition(_build_transition(tid, spec or {}))
+
+    for gid, spec in (raw.get("groups") or {}).items():
+        net.groups[gid] = Group(
+            id=gid,
+            label=str(spec.get("label", gid)),
+            children=list(spec.get("children", [])),
+        )
 
     # Apply initial marking after structure is in place.
     for pid, tokens in (raw.get("marking") or {}).items():
