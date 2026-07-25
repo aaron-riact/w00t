@@ -142,6 +142,7 @@ function viewState() {
 let _lastEventSeq = -1;
 
 function _pulseFromEvents(s) {
+  if (s.event_count === 0 || _lastEventSeq >= s.event_count) _lastEventSeq = -1;
   for (const ev of (s.events || [])) {
     if (ev.seq <= _lastEventSeq) continue;
     _lastEventSeq = ev.seq;
