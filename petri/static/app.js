@@ -976,8 +976,9 @@ function escapeHTML(s) {
 
 function renderDetails(s) {
   const sel = state.selection;
+  const body = $("detailsBody");
+  const prevScroll = body.querySelector("pre")?.scrollTop ?? 0;
   const title = $("detailsTitle");
-  const body  = $("detailsBody");
   if (!sel) {
     title.textContent = "Details";
     body.innerHTML = `<span class="muted">Click a place, transition or resource.</span>`;
@@ -1044,6 +1045,8 @@ function renderDetails(s) {
     wrap.appendChild(btn);
     body.appendChild(wrap);
   }
+  const pre = body.querySelector("pre");
+  if (pre) pre.scrollTop = prevScroll;
 }
 
 function selectNode(kind, id) {
