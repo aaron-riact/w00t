@@ -16,6 +16,7 @@ const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
 
 const PLACE_R = 28;
+const MERGE_R = 28;
 const TR_W    = 96;
 const TR_H    = 44;
 
@@ -115,14 +116,16 @@ function render() {
   const s = viewState();
   if (!s || !s.net) return;
   if (!state._svgBuilt) {
-    clear($("arcs")); clear($("places")); clear($("transitions"));
+    clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges"));
     _buildArcs(s);
     _buildPlaces(s);
+    _buildMerges(s);
     _buildTransitions(s);
     state._svgBuilt = true;
   }
   _updateArcs(s);
   _updatePlaces(s);
+  _updateMerges(s);
   _updateTransitions(s);
   renderSidebar(s);
   renderMeta(s);
@@ -153,7 +156,15 @@ function _buildArcs(s) {
       const ly = y1 + (y2 - y1) * 0.65 - 6;
       arcsG.appendChild(el("text", {
         "data-label-for": `${a.src}→${a.dst}`,
-        class: "arc-label", x: lx, y: ly, text: `≥${a.min_age}`,
+        class: "arc-label age-label", x: lx, y: ly, text: `≥${a.min_age}`,
+      }));
+    }
+    if (a.guard) {
+      const lx = x1 + (x2 - x1) * 0.35;
+      const ly = y1 + (y2 - y1) * 0.35 + 6;
+      arcsG.appendChild(el("text", {
+        "data-label-for": `${a.src}→${a.dst}`,
+        class: "arc-label guard-label", x: lx, y: ly, text: a.guard,
       }));
     }
   }
@@ -178,12 +189,19 @@ function _updateArcs(s) {
     line.setAttribute("x1", x1); line.setAttribute("y1", y1);
     line.setAttribute("x2", x2); line.setAttribute("y2", y2);
     line.classList.toggle("live", live);
-    // Age label position follows the arc.
+    // Label positions follow the arc.
     if (a.min_age) {
-      const lbl = arcsG.querySelector(`text[data-label-for="${a.src}→${a.dst}"]`);
+      const lbl = arcsG.querySelector(`text.age-label[data-label-for="${a.src}→${a.dst}"]`);
       if (lbl) {
         lbl.setAttribute("x", x1 + (x2 - x1) * 0.65);
         lbl.setAttribute("y", y1 + (y2 - y1) * 0.65 - 6);
+      }
+    }
+    if (a.guard) {
+      const lbl = arcsG.querySelector(`text.guard-label[data-label-for="${a.src}→${a.dst}"]`);
+      if (lbl) {
+        lbl.setAttribute("x", x1 + (x2 - x1) * 0.35);
+        lbl.setAttribute("y", y1 + (y2 - y1) * 0.35 + 6);
       }
     }
   }
@@ -233,6 +251,57 @@ function _updatePlaces(s) {
                      maxMinAge.get(p.id) || 0);
   }
 }
+
+function mergeMarkingFor(s, mergeId) {
+  // Merge markings come from s.merge_marking (computed by the engine)
+  // or from _historyMarking during scrub (which includes merge markings
+  // in the marking map).
+  if (s._historyMarking) return s._historyMarking[mergeId] || [];
+  return (s.merge_marking && s.merge_marking[mergeId]) || [];
+}
+
+
+function _buildMerges(s) {
+  const mergesG = $("merges");
+  for (const m of (s.net.merges || [])) {
+    const g = el("g", {
+      transform: `translate(${m.layout.x},${m.layout.y})`,
+      "data-id": m.id, "data-kind": "merge",
+    });
+    g.classList.add("node");
+    // Diamond shape: rotated square.
+    const r = MERGE_R;
+    const d = `M0,-${r} L${r},0 L0,${r} L-${r},0 Z`;
+    g.appendChild(el("path", { class: "merge", d }));
+    g.appendChild(el("text", {
+      class: "merge-label", x: 0, y: MERGE_R + 14, text: m.label,
+    }));
+    g.appendChild(el("g", { class: "merge-tokens" }));
+    mergesG.appendChild(g);
+  }
+}
+
+
+function _updateMerges(s) {
+  const mergesG = $("merges");
+  if (!mergesG) return;
+  for (const m of (s.net.merges || [])) {
+    const g = mergesG.querySelector(`[data-id="${m.id}"]`);
+    if (!g) continue;
+    g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
+    const toks = mergeMarkingFor(s, m.id);
+    const selected = state.selection?.kind === "merge" && state.selection.id === m.id;
+    const path = g.querySelector(".merge");
+    const cls = ["merge"];
+    if (toks.length) cls.push("has-tokens");
+    if (selected) cls.push("selected");
+    path.setAttribute("class", cls.join(" "));
+    const tokenG = g.querySelector(".merge-tokens");
+    clear(tokenG);
+    drawTokensInside(tokenG, toks, MERGE_R - 8, 0, false, 0);
+  }
+}
+
 
 function _buildTransitions(s) {
   const trG = $("transitions");
@@ -461,7 +530,9 @@ function synthHeldComposite(inst) {
 }
 
 function nodeOf(net, id) {
-  return net.places.find(p => p.id === id) || net.transitions.find(t => t.id === id);
+  return net.places.find(p => p.id === id)
+      || (net.merges && net.merges.find(m => m.id === id))
+      || net.transitions.find(t => t.id === id);
 }
 
 function arcEndpoints(src, dst) {
@@ -471,8 +542,9 @@ function arcEndpoints(src, dst) {
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len;
   const isTr = (n) => "phases" in n;
-  const offSrc = isTr(src) ? clipRect(ux, uy, TR_W, TR_H) : PLACE_R + 1;
-  const offDst = isTr(dst) ? clipRect(ux, uy, TR_W, TR_H) : PLACE_R + 1;
+  const isPlace = (n) => "capacity" in n;
+  const offSrc = isTr(src) ? clipRect(ux, uy, TR_W, TR_H) : (isPlace(src) ? PLACE_R : MERGE_R) + 1;
+  const offDst = isTr(dst) ? clipRect(ux, uy, TR_W, TR_H) : (isPlace(dst) ? PLACE_R : MERGE_R) + 1;
   return [x1 + ux * offSrc, y1 + uy * offSrc, x2 - ux * offDst, y2 - uy * offDst];
 }
 
@@ -691,6 +763,18 @@ function renderDetails(s) {
       `<dt>capacity</dt><dd>${p.capacity ?? "∞"}</dd>` +
       `<dt>tokens</dt><dd>${toks.length}</dd>` +
       (p.resource_pool ? `<dt>pool</dt><dd>${p.resource_pool}</dd>` : "") +
+      `</dl>` +
+      `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre>`;
+  } else if (sel.kind === "merge") {
+    const m = s.net.merges && s.net.merges.find(m => m.id === sel.id);
+    if (!m) return;
+    const toks = mergeMarkingFor(s, m.id);
+    title.textContent = `Merge — ${m.label}`;
+    body.innerHTML =
+      `<dl>` +
+      `<dt>id</dt><dd>${m.id}</dd>` +
+      `<dt>inputs</dt><dd>${m.inputs.join(", ")}</dd>` +
+      `<dt>tokens</dt><dd>${toks.length}</dd>` +
       `</dl>` +
       `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre>`;
   } else if (sel.kind === "transition") {
@@ -973,6 +1057,8 @@ async function init() {
       }
     } else if (kind === "place") {
       selectNode("place", id);
+    } else if (kind === "merge") {
+      selectNode("merge", id);
     }
   });
 

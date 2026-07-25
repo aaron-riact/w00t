@@ -210,6 +210,20 @@ body {
 #scrubLabel { font-size: 12px; color: var(--muted); min-width: 120px; }
 
 /* SVG nodes */
+
+.merge {
+  fill: var(--bg-card); stroke: var(--accent); stroke-width: 2;
+  stroke-dasharray: 4 2;
+  transition: stroke .2s, fill .2s;
+}
+.merge.has-tokens { stroke: var(--accent); stroke-dasharray: none; }
+.merge.selected { filter: drop-shadow(0 0 6px var(--pink)); }
+.merge-label {
+  fill: var(--muted); font-size: 10px; text-anchor: middle;
+  pointer-events: none; user-select: none;
+  font-style: italic;
+}
+
 .place {
   fill: var(--bg-card); stroke: var(--line); stroke-width: 2;
   transition: stroke .2s, fill .2s;
@@ -277,6 +291,9 @@ body {
   fill: var(--warn); font-size: 9px; text-anchor: middle;
   font-weight: 700; pointer-events: none; user-select: none;
   paint-order: stroke; stroke: var(--bg); stroke-width: 3;
+}
+.arc-label.guard-label {
+  fill: var(--info); font-size: 9px;
 }
 .age-ring {
   stroke: var(--warn); stroke-width: 1.5;
