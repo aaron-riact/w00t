@@ -79,6 +79,35 @@ class MergeNode:
 
 
 # --------------------------------------------------------------------------- #
+# Group (visual-only container)                                               #
+# --------------------------------------------------------------------------- #
+
+
+@dataclass
+class Group:
+    """A visual-only container that draws a box around a set of nodes.
+
+    Groups have no semantic meaning in the Petri net — they only affect
+    rendering.  The bounding box is computed from the children's absolute
+    positions on the frontend (no stored layout).  Dragging a group moves
+    all of its children.
+
+    Children may reference places, transitions, merges, or other groups
+    (arbitrary nesting).
+    """
+    id: str
+    label: str = ""
+    children: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "children": list(self.children),
+        }
+
+
+# --------------------------------------------------------------------------- #
 # Output expressions                                                          #
 # --------------------------------------------------------------------------- #
 
@@ -281,6 +310,7 @@ class PetriNet:
     places: Dict[str, Place] = field(default_factory=dict)
     transitions: Dict[str, Transition] = field(default_factory=dict)
     merges: Dict[str, MergeNode] = field(default_factory=dict)
+    groups: Dict[str, Group] = field(default_factory=dict)
 
     def add_place(self, place: Place) -> Place:
         if place.id in self.places:
@@ -374,5 +404,6 @@ class PetriNet:
             "places": [p.to_dict() for p in self.places.values()],
             "transitions": [t.to_dict() for t in self.transitions.values()],
             "merges": [m.to_dict() for m in self.merges.values()],
+            "groups": [g.to_dict() for g in self.groups.values()],
             "arcs": self.arcs(),
         }

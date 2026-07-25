@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, InputArc, MergeNode, NodeLayout, OutputArc, PetriEngine, Phase,
+    Flow, Group, InputArc, MergeNode, NodeLayout, OutputArc, PetriEngine, Phase,
     Ref, ResourcePool, ResourceToken, Token, Transition,
     FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
@@ -872,3 +872,39 @@ def test_produced_token_starts_at_age_zero() -> None:
     # Produced token has birthday set to completion tick.
     assert len(eng.net.places["q"].tokens) == 1
     assert eng.net.places["q"].tokens[0].age(eng.clock) == 0
+
+
+# --------------------------------------------------------------------------- #
+# Groups (visual-only containers)                                             #
+# --------------------------------------------------------------------------- #
+
+def test_group_defaults() -> None:
+    g = Group("grp1")
+    assert g.id == "grp1"
+    assert g.label == ""
+    assert g.children == []
+
+
+def test_group_with_children() -> None:
+    g = Group("cell", label="Cell A", children=["p1", "t1", "g_sub"])
+    assert g.id == "cell"
+    assert g.label == "Cell A"
+    assert g.children == ["p1", "t1", "g_sub"]
+
+
+def test_group_to_dict() -> None:
+    g = Group("zone", label="Zone 1", children=["a", "b"])
+    d = g.to_dict()
+    assert d == {"id": "zone", "label": "Zone 1", "children": ["a", "b"]}
+
+
+def test_group_in_net_to_dict() -> None:
+    from petri import PetriNet
+    net = PetriNet("test")
+    net.groups["g1"] = Group("g1", label="Group 1", children=["p1", "t1"])
+    net.groups["g2"] = Group("g2", children=["g1"])
+    d = net.to_dict()
+    groups = d["groups"]
+    assert len(groups) == 2
+    assert groups[0] == {"id": "g1", "label": "Group 1", "children": ["p1", "t1"]}
+    assert groups[1] == {"id": "g2", "label": "", "children": ["g1"]}
