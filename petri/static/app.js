@@ -31,6 +31,7 @@ const state = {
   editMode: false,
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
   _svgBuilt: false,   // true once the static SVG structure has been created
+  _sseConnected: false,
   scenarios: {},
 };
 
@@ -76,6 +77,18 @@ function el(tag, attrs = {}, kids = []) {
 
 function clear(g) { while (g.firstChild) g.removeChild(g.firstChild); }
 
+function _updateButtonStates() {
+  const disabled = !state._sseConnected;
+  for (const id of ["btnTick", "btnStep", "btnRun", "btnAuto", "btnReset"]) {
+    $(id).disabled = disabled;
+  }
+  $("scheduler").disabled = disabled;
+  $("scenarioPicker").disabled = disabled;
+  for (const btn of document.querySelectorAll(".firelist button, #detailsBody .actions button")) {
+    btn.disabled = disabled;
+  }
+}
+
 // --------------------------------------------------------------------------- //
 // Rendering                                                                   //
 // --------------------------------------------------------------------------- //
@@ -113,6 +126,7 @@ function render() {
   _updateTransitions(s);
   renderSidebar(s);
   renderMeta(s);
+  _updateButtonStates();
 }
 
 function markingFor(s, placeId) {
@@ -544,7 +558,7 @@ function renderRunningList(s) {
     btn.title = isManual
       ? "This phase requires explicit operator confirmation"
       : "Skip the remainder of the current phase and advance";
-    btn.addEventListener("click", () => api.complete(inst.id));
+    btn.addEventListener("click", () => { if (state._sseConnected) api.complete(inst.id); });
     actions.appendChild(btn);
     li.appendChild(actions);
     const prog = document.createElement("div");
@@ -698,7 +712,7 @@ function renderDetails(s) {
     if (inst && inst.phase_remaining < 0) {
       const btn = document.createElement("button");
       btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
-      btn.addEventListener("click", () => api.complete(inst.id));
+      btn.addEventListener("click", () => { if (state._sseConnected) api.complete(inst.id); });
       const wrap = document.createElement("div"); wrap.className = "actions";
       wrap.appendChild(btn);
       body.appendChild(wrap);
@@ -710,9 +724,7 @@ function renderDetails(s) {
     const btn = document.createElement("button");
     btn.className = "btn small";
     btn.textContent = isManual ? "Disable manual" : "Require manual confirm";
-    btn.addEventListener("click", async () => {
-      await api.manual(sel.id, !isManual);
-    });
+    btn.addEventListener("click", () => { if (state._sseConnected) api.manual(sel.id, !isManual); });
     const wrap = document.createElement("div"); wrap.className = "actions";
     wrap.appendChild(btn);
     body.appendChild(wrap);
@@ -835,6 +847,7 @@ async function flushLayout() {
 // --------------------------------------------------------------------------- //
 
 async function fireTransition(id) {
+  if (!state._sseConnected) return;
   await api.fire(id);
 }
 
@@ -847,12 +860,19 @@ function connectSSE() {
   if (sse) sse.close();
   $("connStatus").className = "conn"; $("connStatus").textContent = "connecting";
   sse = new EventSource("/api/stream");
+  sse.onopen = () => {
+    state._sseConnected = true;
+    _updateButtonStates();
+  };
   sse.addEventListener("state", (msg) => {
+    state._sseConnected = true;
     state.live = JSON.parse(msg.data);
     $("connStatus").className = "conn live"; $("connStatus").textContent = "live";
     render();
   });
   sse.onerror = () => {
+    state._sseConnected = false;
+    _updateButtonStates();
     $("connStatus").className = "conn dead"; $("connStatus").textContent = "reconnecting…";
     // EventSource auto-reconnects; we just reflect status.
   };
@@ -944,7 +964,8 @@ async function init() {
       const runningTr = new Set((s.instances || [])
         .filter(i => i.state === "running").map(i => i.transition_id));
       const enabled = enabledIds.has(id) && !runningTr.has(id);
-      if (enabled && state.scrubFrame === null) {
+      const canFire = enabled && state.scrubFrame === null && state._sseConnected;
+      if (canFire) {
         fireTransition(id);
       } else {
         selectNode("transition", id);
