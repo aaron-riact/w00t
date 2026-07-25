@@ -191,17 +191,19 @@ function render() {
     _prevInstanceIds.clear();
   }
   if (!state._svgBuilt) {
-    clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges"));
+    clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("groups"));
     _buildArcs(s);
     _buildPlaces(s);
     _buildMerges(s);
     _buildTransitions(s);
+    _buildGroups(s);
     state._svgBuilt = true;
   }
   _updateArcs(s);
   _updatePlaces(s);
   _updateMerges(s);
   _updateTransitions(s);
+  _updateGroups(s);
   renderSidebar(s);
   renderMeta(s);
   _updateButtonStates();
@@ -546,6 +548,80 @@ function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScal
       text: `+${toks.length - shown.length}`,
     }));
   }
+}
+
+// --------------------------------------------------------------------------- //
+// Groups (visual-only containers)                                             //
+// --------------------------------------------------------------------------- //
+
+function _buildGroups(s) {
+  const groupsG = $("groups");
+  for (const g of (s.net.groups || [])) {
+    const rect = el("rect", {
+      class: "group-box",
+      "data-id": g.id, "data-kind": "group",
+    });
+    rect.dataset.id = g.id; rect.dataset.kind = "group";
+    rect.classList.add("node");
+    groupsG.appendChild(rect);
+    const lbl = el("text", { class: "group-label" });
+    lbl.textContent = g.label || "";
+    groupsG.appendChild(lbl);
+  }
+}
+
+function _updateGroups(s) {
+  const groupsG = $("groups");
+  for (const g of (s.net.groups || [])) {
+    const rect = groupsG.querySelector(`rect[data-id="${g.id}"]`);
+    if (!rect) continue;
+    const bounds = computeGroupBounds(g, s);
+    rect.setAttribute("x", bounds.x);
+    rect.setAttribute("y", bounds.y);
+    rect.setAttribute("width", bounds.w);
+    rect.setAttribute("height", bounds.h);
+    const lbl = groupsG.querySelector(`text.group-label`);
+    if (lbl) {
+      lbl.setAttribute("x", bounds.x + 10);
+      lbl.setAttribute("y", bounds.y + 18);
+    }
+  }
+}
+
+function computeGroupBounds(g, s, seen = new Set()) {
+  const PAD = 16;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const cid of (g.children || [])) {
+    if (seen.has(cid)) continue;
+    seen.add(cid);
+    // Check if the child is a sub-group.
+    const sub = (s.net.groups || []).find(gr => gr.id === cid);
+    if (sub) {
+      const b = computeGroupBounds(sub, s, seen);
+      minX = Math.min(minX, b.x);
+      minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.w);
+      maxY = Math.max(maxY, b.y + b.h);
+      continue;
+    }
+    const node = nodeOf(s.net, cid);
+    if (!node) continue;
+    const isTr = "phases" in node;
+    const isPlace = "capacity" in node;
+    const hw = isTr ? TR_W / 2 : (isPlace || "inputs" in node ? PLACE_R : 0);
+    const hh = isTr ? TR_H / 2 : (isPlace || "inputs" in node ? PLACE_R : 0);
+    minX = Math.min(minX, node.layout.x - hw);
+    minY = Math.min(minY, node.layout.y - hh);
+    maxX = Math.max(maxX, node.layout.x + hw);
+    maxY = Math.max(maxY, node.layout.y + hh);
+  }
+  if (!isFinite(minX)) return { x: 0, y: 0, w: 0, h: 0 };
+  return {
+    x: minX - PAD,
+    y: minY - PAD,
+    w: (maxX - minX) + 2 * PAD,
+    h: (maxY - minY) + 2 * PAD,
+  };
 }
 
 function progressFraction(elapsed, duration) {
