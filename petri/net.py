@@ -318,6 +318,10 @@ class PetriNet:
                 if arc.guard is not None:
                     d["guard"] = arc.guard
                 out.append(d)
+        # Virtual arcs from merge input places to the merge node.
+        for mid, merge in self.merges.items():
+            for pid in merge.inputs:
+                out.append({"src": pid, "dst": mid, "kind": "merge_in"})
         return out
 
     def with_layout(self, layouts: Mapping[str, Mapping[str, float]]) -> "PetriNet":

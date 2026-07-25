@@ -145,11 +145,13 @@ function _buildArcs(s) {
     const dst = nodeOf(s.net, a.dst);
     if (!src || !dst) continue;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
-    const cls = a.is_return ? "arc return" : "arc";
+    const isMergeIn = a.kind === "merge_in";
+    const cls = isMergeIn ? "arc merge-in" : a.is_return ? "arc return" : "arc";
+    const marker = isMergeIn ? "url(#arrow)" : a.is_return ? "url(#arrow-return)" : "url(#arrow)";
     arcsG.appendChild(el("line", {
       "data-src": a.src, "data-dst": a.dst,
       x1, y1, x2, y2, class: cls,
-      "marker-end": a.is_return ? "url(#arrow-return)" : "url(#arrow)",
+      "marker-end": marker,
     }));
     if (a.min_age) {
       const lx = x1 + (x2 - x1) * 0.65;

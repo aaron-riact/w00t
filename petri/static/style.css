@@ -287,6 +287,7 @@ body {
 }
 .arc.live { stroke: var(--accent); color: var(--accent); }
 .arc.return { stroke-dasharray: 4 3; opacity: 0.55; }
+.arc.merge-in { stroke-dasharray: 6 3; stroke: var(--accent); opacity: 0.6; }
 .arc-label {
   fill: var(--warn); font-size: 9px; text-anchor: middle;
   font-weight: 700; pointer-events: none; user-select: none;
