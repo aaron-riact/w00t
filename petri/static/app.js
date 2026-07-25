@@ -154,9 +154,11 @@ function viewState() {
 
 let _prevPlaceTokens = {};
 let _prevInstanceIds = new Set();
+let _lastLostPlaces = []; // place IDs that lost tokens in the most recent detectNewTokens call
 
 function _detectNewTokens(s) {
   const cur = {};
+  _lastLostPlaces = [];
   for (const p of s.net.places) {
     cur[p.id] = markingFor(s, p.id).length;
     const prev = _prevPlaceTokens[p.id] ?? -1;
@@ -164,6 +166,9 @@ function _detectNewTokens(s) {
       for (const arc of s.net.arcs) {
         if (arc.dst === p.id && arc.kind === "out") pulseArc(arc);
       }
+    }
+    if (prev >= 0 && cur[p.id] < prev) {
+      _lastLostPlaces.push(p.id);
     }
   }
   _prevPlaceTokens = cur;
@@ -213,11 +218,13 @@ function pulseIncomingArcs(transitionId, s) {
   for (const arc of s.net.arcs) {
     if (arc.dst === transitionId && arc.kind === "in") {
       pulseArc(arc);
-      // If the arc's source is a merge node, also pulse the merge_in
-      // arcs that feed into it, giving a visual chain place→merge→transition.
+      // If the arc's source is a merge node, only pulse the merge_in arcs
+      // from places that actually lost a token (i.e., the one that carried
+      // the consumed token), not every merge input.
       if (s.net.merges?.some(m => m.id === arc.src)) {
         for (const inner of s.net.arcs) {
-          if (inner.dst === arc.src && inner.kind === "merge_in") {
+          if (inner.dst === arc.src && inner.kind === "merge_in"
+              && _lastLostPlaces.includes(inner.src)) {
             pulseArc(inner);
           }
         }
