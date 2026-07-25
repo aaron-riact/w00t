@@ -830,6 +830,7 @@ function setupEditMode() {
     if (!dragging) return;
     dragging.node.classList.remove("dragging");
     dragging = null;
+    flushLayout();
   };
   svg.addEventListener("mouseup", endDrag);
   svg.addEventListener("mouseleave", endDrag);
