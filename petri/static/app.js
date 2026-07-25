@@ -135,24 +135,30 @@ function viewState() {
   };
 }
 
-// Track previous instance IDs to detect newly fired transitions for arc pulse.
-let _prevInstanceIds = new Set();
+// Track previous token count per place so we can pulse incoming arcs when a
+// token actually arrives.  This fires at the right time for both sync and
+// async transitions, and naturally respects guard conditions (a guarded arc
+// that didn't fire won't increase the destination's token count).
+let _prevPlaceTokens = {};
 
 function render() {
   const s = viewState();
   if (!s || !s.net) return;
-  // Detect newly fired transitions (live mode only).
+  // Detect places that gained tokens (live mode only).
   if (!s._scrubbed && state.live) {
-    const curIds = new Set((s.instances || []).map(i => i.id));
-    for (const id of curIds) {
-      if (!_prevInstanceIds.has(id)) {
-        const inst = s.instances.find(i => i.id === id);
-        if (inst) animateFiredArcs(inst.transition_id);
+    const cur = {};
+    for (const p of s.net.places) {
+      cur[p.id] = markingFor(s, p.id).length;
+      const prev = _prevPlaceTokens[p.id] ?? -1;
+      if (prev >= 0 && cur[p.id] > prev) {
+        for (const arc of s.net.arcs) {
+          if (arc.dst === p.id && arc.kind === "out") pulseArc(arc);
+        }
       }
     }
-    _prevInstanceIds = curIds;
+    _prevPlaceTokens = cur;
   } else if (s._scrubbed) {
-    _prevInstanceIds.clear();
+    _prevPlaceTokens = {};
   }
   if (!state._svgBuilt) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges"));
@@ -169,15 +175,6 @@ function render() {
   renderSidebar(s);
   renderMeta(s);
   _updateButtonStates();
-}
-
-function animateFiredArcs(transitionId) {
-  if (!state.live) return;
-  for (const arc of state.live.net.arcs) {
-    if (arc.src === transitionId && arc.kind === "out") {
-      pulseArc(arc);
-    }
-  }
 }
 
 function pulseArc(arc) {
