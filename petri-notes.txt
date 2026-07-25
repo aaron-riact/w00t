@@ -4,4 +4,28 @@ The parallel overlapping "wash" transition doesnt work correctly.  I loaded the 
 
 The "Run" button doesnt work as expected.  It only "runs" after a transition has fired, and then you click the run button.  And it appears to stop running when the transition is completed.  But it should continue to run (button should toggle to "Stop"?), so that all transitions step through their phases automatically when fired.
 
+# Deferred: wildcard guard `machine_id == "*"`
+
+When the guard on an output arc is `*`, it should mean "route to any
+free machine — defer the decision."  Three possible designs:
+
+1. **Catch-all/default** — `*` matches only when no named guard on
+   any other output arc of the same transition matches.  Named guards
+   take priority.
+
+2. **Fan-out with runtime selection** — all matching guards fire, and
+   the runtime picks one non-deterministically (or round-robin, or by
+   lowest-utilisation).  This requires the runtime to look at target
+   place capacity / marking to decide — "look-ahead" behaviour that
+   goes beyond pure token-data filtering.
+
+3. **Route-to-any-free** — `*` means "consume a free CNC without
+   specifying which one up front."  This changes the token data model:
+   the part doesn't carry a specific CNC identity; the runtime picks
+   one when the output arc fires.
+
+All three require extending the guard model beyond simple
+resource_id string matching.  Deferred until the use case is
+concrete enough to decide which direction.
+
 
