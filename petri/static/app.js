@@ -140,6 +140,9 @@ function viewState() {
 // --------------------------------------------------------------------------- //
 
 let _lastEventSeq = -1;
+let _pendingHeld = new Set();       // instance IDs whose held token is still animating in
+let _pendingProduced = new Map();   // placeId → Set of token IDs still animating out
+let _pendingOutCount = 0;           // how many outgoing arcs are still animating
 
 function _pulseFromEvents(s) {
   if (s.event_count === 0 || _lastEventSeq >= s.event_count) _lastEventSeq = -1;
@@ -148,29 +151,62 @@ function _pulseFromEvents(s) {
     _lastEventSeq = ev.seq;
     if (ev.type === "transition_fired") {
       const consumed = ev.payload.consumed || [];
+      // Build composite matching synthHeldComposite so animated token
+      // and eventual held token are visually identical.
+      const parts = {};
+      let pi = 0;
+      for (const tok of consumed) {
+        const sub = tok.parts && Object.keys(tok.parts).length ? tok.parts : { [`_${pi++}`]: tok };
+        for (const [role, p] of Object.entries(sub)) parts[role] = p;
+      }
+      const animTok = { id: `anim:${ev.payload.instance_id}`, kind: "held", data: {}, parts };
+      _pendingHeld.add(ev.payload.instance_id);
+      let arcCount = 0;
+      const done = () => {
+        if (--arcCount > 0) return;
+        _pendingHeld.delete(ev.payload.instance_id);
+        render();
+      };
+      const animate = (arc, tok, cb) => {
+        if (animateTokenAlongArc(arc, tok, s, cb)) arcCount++;
+      };
       for (const arc of s.net.arcs) {
         if (arc.dst === ev.payload.transition_id && arc.kind === "in") {
           pulseArc(arc);
-          if (consumed.length) animateTokenAlongArc(arc, consumed[0], s);
+          animate(arc, animTok, done);
           if (s.net.merges?.some(m => m.id === arc.src)) {
             for (const inner of s.net.arcs) {
               if (inner.dst === arc.src && inner.kind === "merge_in") {
                 pulseArc(inner);
-                if (consumed.length) animateTokenAlongArc(inner, consumed[0], s);
+                animate(inner, animTok, done);
               }
             }
           }
         }
       }
+      if (arcCount === 0) { _pendingHeld.delete(ev.payload.instance_id); }
     } else if (ev.type === "transition_completed") {
       const produced = ev.payload.produced || [];
       const producedPlaces = new Set(produced.map(p => p.place));
+      for (const p of produced) {
+        if (!_pendingProduced.has(p.place)) _pendingProduced.set(p.place, new Set());
+        _pendingProduced.get(p.place).add(p.token.id);
+      }
+      const outDone = () => {
+        if (--_pendingOutCount > 0) return;
+        _pendingProduced.clear();
+        render();
+      };
       for (const arc of s.net.arcs) {
         if (arc.src === ev.payload.transition_id && arc.kind === "out"
             && producedPlaces.has(arc.dst)) {
           pulseArc(arc);
           const prod = produced.find(p => p.place === arc.dst);
-          if (prod) animateTokenAlongArc(arc, prod.token, s);
+          if (prod) {
+            if (animateTokenAlongArc(arc, prod.token, s, outDone)) {
+              _pendingOutCount++;
+            }
+          }
         }
       }
     }
@@ -184,6 +220,9 @@ function render() {
     _pulseFromEvents(s);
   } else if (s._scrubbed) {
     _lastEventSeq = -1;
+    _pendingHeld.clear();
+    _pendingProduced.clear();
+    _pendingOutCount = 0;
   }
   if (!state._svgBuilt) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("groups"));
@@ -230,14 +269,14 @@ function pulseArc(arc) {
   line.addEventListener("transitionend", () => line.remove());
 }
 
-function animateTokenAlongArc(arc, tokData, s) {
+function animateTokenAlongArc(arc, tokData, s, onDone) {
   const src = nodeOf(s.net, arc.src);
   const dst = nodeOf(s.net, arc.dst);
-  if (!src || !dst) return;
+  if (!src || !dst) return false;
   const [x1, y1] = arcEndpoints(src, dst, true);
   const [x2, y2] = arcEndpoints(dst, src, false);
   const len = Math.hypot(x2 - x1, y2 - y1);
-  if (len < 1) return;
+  if (len < 1) return false;
   const g = document.createElementNS(SVG_NS, "g");
   drawSingleToken(g, tokData, 0, 0, 9);
   g.setAttribute("transform", `translate(${x1},${y1})`);
@@ -248,8 +287,9 @@ function animateTokenAlongArc(arc, tokData, s) {
     const t = Math.min((now - t0) / dur, 1);
     const e = t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t;
     g.setAttribute("transform", `translate(${x1 + (x2 - x1) * e},${y1 + (y2 - y1) * e})`);
-    if (t < 1) requestAnimationFrame(frame); else g.remove();
+    if (t < 1) requestAnimationFrame(frame); else { g.remove(); if (onDone) onDone(); }
   })(t0);
+  return true;
 }
 
 function markingFor(s, placeId) {
@@ -361,15 +401,17 @@ function _updatePlaces(s) {
     if (!g) continue;
     g.setAttribute("transform", `translate(${p.layout.x},${p.layout.y})`);
     const toks = markingFor(s, p.id);
+    const pendingIds = _pendingProduced.get(p.id);
+    const shown = pendingIds ? toks.filter(t => !pendingIds.has(t.id)) : toks;
     const selected = state.selection?.kind === "place" && state.selection.id === p.id;
     const circle = g.querySelector("circle");
     const cls = ["place"];
-    if (toks.length) cls.push("has-tokens");
+    if (shown.length) cls.push("has-tokens");
     if (selected) cls.push("selected");
     circle.setAttribute("class", cls.join(" "));
     const tokenG = g.querySelector(".place-tokens");
     clear(tokenG);
-    drawTokensInside(tokenG, toks, PLACE_R - 8, 0, false,
+    drawTokensInside(tokenG, shown, PLACE_R - 8, 0, false,
                      maxMinAge.get(p.id) || 0);
   }
 }
@@ -518,7 +560,9 @@ function _updateTransitions(s) {
       const heldY  = -TR_H / 2 - HELD_R - 4;
       insts.forEach((i, idx) => {
         const cx = baseX + idx * stride;
-        drawSingleToken(dyn, synthHeldComposite(i), cx, heldY, HELD_R);
+        if (!_pendingHeld.has(i.id)) {
+          drawSingleToken(dyn, synthHeldComposite(i), cx, heldY, HELD_R);
+        }
       });
     }
   }
