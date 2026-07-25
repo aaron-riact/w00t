@@ -961,6 +961,25 @@ function setupEditMode() {
     return pt.matrixTransform(svg.getScreenCTM().inverse());
   };
 
+  // Relay mouse events from document to the SVG so the drag stays alive
+  // even when the cursor leaves the SVG area.
+  const docMove = (ev) => {
+    if (!dragging) return;
+    svg.dispatchEvent(new MouseEvent("mousemove", {
+      clientX: ev.clientX, clientY: ev.clientY, bubbles: false,
+    }));
+  };
+
+  // End the current drag, flush layout, and release document-level listeners.
+  const endDrag = () => {
+    if (!dragging) return;
+    dragging.node.classList.remove("dragging");
+    dragging = null;
+    flushLayout();
+    document.removeEventListener("mousemove", docMove);
+    document.removeEventListener("mouseup", endDrag);
+  };
+
   svg.addEventListener("mousedown", (ev) => {
     if (!state.editMode) return;
     const node = ev.target.closest(".node");
@@ -977,6 +996,9 @@ function setupEditMode() {
       startX: start.x, startY: start.y,
     };
     node.classList.add("dragging");
+    // Track across the document so the drag survives leaving the SVG.
+    document.addEventListener("mousemove", docMove);
+    document.addEventListener("mouseup", endDrag);
   });
 
   svg.addEventListener("mousemove", (ev) => {
@@ -992,12 +1014,6 @@ function setupEditMode() {
     render();
   });
 
-  const endDrag = () => {
-    if (!dragging) return;
-    dragging.node.classList.remove("dragging");
-    dragging = null;
-    flushLayout();
-  };
   svg.addEventListener("mouseup", endDrag);
   svg.addEventListener("mouseleave", endDrag);
 }
@@ -1038,6 +1054,13 @@ function connectSSE() {
   sse.addEventListener("state", (msg) => {
     state._sseConnected = true;
     state.live = JSON.parse(msg.data);
+    // Re-apply any uncommitted drag positions so SSE does not snap nodes back.
+    if (state.pendingLayout) {
+      for (const [id, pos] of Object.entries(state.pendingLayout)) {
+        const ref = nodeOf(state.live.net, id);
+        if (ref) ref.layout = { x: pos.x, y: pos.y };
+      }
+    }
     $("connStatus").className = "conn live"; $("connStatus").textContent = "live";
     render();
   });
