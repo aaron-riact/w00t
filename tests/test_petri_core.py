@@ -720,6 +720,7 @@ def test_merge_marking_shows_in_snapshot() -> None:
 
 
 def test_snapshot_includes_recent_events() -> None:
+    """Each snapshot carries only events since the previous snapshot."""
     f = Flow()
     f.place("a"); f.place("b")
     f.transition("t", consume=[consume("a", "x")], produce=[emit("b", "x")])
@@ -737,9 +738,9 @@ def test_snapshot_includes_recent_events() -> None:
 
     eng.tick()
     snap = eng.snapshot()
-    assert len(snap["events"]) == 2
-    assert snap["events"][-1]["type"] == "transition_completed"
-    assert snap["events"][-1]["payload"]["transition_id"] == "t"
+    assert len(snap["events"]) == 1                   # only the new tick's event
+    assert snap["events"][0]["type"] == "transition_completed"
+    assert snap["events"][0]["payload"]["transition_id"] == "t"
 
 
 def test_merge_is_not_a_real_place() -> None:

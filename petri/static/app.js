@@ -143,12 +143,19 @@ let _lastEventSeq = -1;
 let _pendingHeld = new Set();       // instance IDs whose held token is still animating in
 let _pendingProduced = new Map();   // placeId → Set of token IDs still animating out
 let _pendingOutCount = 0;           // how many outgoing arcs are still animating
+let _accumulatedEvents = [];        // full event log, grown from SSE deltas
+let _accumulatedMaxSeq = -1;        // highest seq we've appended
+let _bootstrapping = false;         // guard for the one-time /api/events fetch
 
 function _pulseFromEvents(s) {
   if (s.event_count === 0 || _lastEventSeq >= s.event_count) _lastEventSeq = -1;
   for (const ev of (s.events || [])) {
     if (ev.seq <= _lastEventSeq) continue;
     _lastEventSeq = ev.seq;
+    if (ev.seq > _accumulatedMaxSeq) {
+      _accumulatedEvents.push(ev);
+      _accumulatedMaxSeq = ev.seq;
+    }
     if (ev.type === "transition_fired") {
       const consumed = ev.payload.consumed || [];
       // Build composite matching synthHeldComposite so animated token
@@ -217,6 +224,15 @@ function render() {
   const s = viewState();
   if (!s || !s.net) return;
   if (!s._scrubbed && state.live) {
+    if (_accumulatedEvents.length !== s.event_count && !_bootstrapping) {
+      _bootstrapping = true;
+      api.events().then(r => {
+        _accumulatedEvents = r.events;
+        _accumulatedMaxSeq = r.count - 1;
+        _bootstrapping = false;
+        render();
+      }).catch(() => { _bootstrapping = false; });
+    }
     _pulseFromEvents(s);
   } else if (s._scrubbed) {
     _lastEventSeq = -1;
@@ -1027,18 +1043,8 @@ function collectComposite(tok, visit) {
 }
 
 function renderEvents(s) {
-  const ev = $("eventList"); ev.innerHTML = "";
   $("eventCount").textContent = `(${s.event_count || 0})`;
-  // We don't have the full log in SSE snapshots — fetch lazily.
-  state._eventsCache = state._eventsCache || { count: -1, items: [] };
-  if (state._eventsCache.count !== s.event_count) {
-    api.events().then(r => {
-      state._eventsCache = { count: r.count, items: r.events };
-      drawEvents(r.events);
-    }).catch(() => {});
-  } else {
-    drawEvents(state._eventsCache.items);
-  }
+  drawEvents(_accumulatedEvents);
 }
 
 function drawEvents(events) {
@@ -1369,7 +1375,7 @@ async function init() {
   picker.addEventListener("change", async (ev) => {
     state.selection = null;
     state.scrubFrame = null;
-    state._eventsCache = null;
+    _accumulatedEvents = []; _accumulatedMaxSeq = -1; _bootstrapping = false;
     state._svgBuilt = false;
     await api.reset(ev.target.value);
   });
@@ -1378,7 +1384,7 @@ async function init() {
   $("btnStep").addEventListener("click", () => api.step());
   $("btnReset").addEventListener("click", async () => {
     state.scrubFrame = null; state.selection = null;
-    state._eventsCache = null;
+    _accumulatedEvents = []; _accumulatedMaxSeq = -1; _bootstrapping = false;
     state._svgBuilt = false;
     await api.reset();
   });

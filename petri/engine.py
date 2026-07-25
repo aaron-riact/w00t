@@ -119,6 +119,7 @@ class PetriEngine:
     def __init__(self, net: PetriNet) -> None:
         self.net = net
         self.events = EventLog()
+        self._pending_events: List[Dict[str, Any]] = []
         self.instances: Dict[str, TransitionInstance] = {}
         self.clock: int = 0
         self.manual_resources: set[str] = set()
@@ -176,6 +177,7 @@ class PetriEngine:
 
     def _record_event(self, event: Event) -> Event:
         self.events.append(event)
+        self._pending_events.append(event.to_dict())
         self._history.append(self._capture_history_frame())
         return event
 
@@ -473,6 +475,8 @@ class PetriEngine:
         ]
 
     def snapshot(self) -> Dict[str, Any]:
+        pending = self._pending_events
+        self._pending_events = []
         return {
             "tick": self.clock,
             "net": self.net.to_dict(),
@@ -482,7 +486,7 @@ class PetriEngine:
             ],
             "enabled": self._enabled_snapshot(),
             "event_count": len(self.events),
-            "events": [e.to_dict() for e in self.events.slice(-5)],
+            "events": pending,
             "manual_resources": sorted(self.manual_resources),
             "merge_marking": {
                 mid: self._merge_marking(mid)
