@@ -655,7 +655,7 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
       const d = `M${tx},${ty} L${x0},${y0} A${r},${r} 0 ${large} 1 ${x1},${y1} Z`;
       const cls = ["token", "composite", tokenColourClass(p)].join(" ");
       const path = el("path", { d, class: cls });
-      path.appendChild(el("title", { text: tokenTooltip(p) }));
+      path.appendChild(el("title", { text: tokenTooltip(tok) }));
       g.appendChild(path);
     });
     // Outer ring
