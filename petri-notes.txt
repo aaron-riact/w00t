@@ -66,3 +66,48 @@ resource_id string matching.  Deferred until the use case is
 concrete enough to decide which direction.
 
 
+# Group node — visual-only container
+
+A Group draws a box around a set of nodes for visual organisation only.
+No semantic meaning in the Petri net.  Children may reference places,
+transitions, merges, or other groups (arbitrary nesting).
+
+## Option A (implemented) — no stored position
+
+Group has `{id, label, children[]}` only.  The bounding box is computed
+from every child's absolute position on every render.  Dragging the
+group moves each descendant by the delta; the box follows because
+bounds are recomputed.
+
+Pros:
+- Zero new persistence — groups don't appear in layout saves.
+- No coordinate math beyond the frontend bounding-box computation.
+- Simple: a Group is just a list of child IDs.
+
+Cons:
+- No "empty" groups — if a group has no children it has zero size.
+- No direct position — you can't move the box without moving children.
+- All children must have positions (places, transitions, merges); a
+  group containing only sub-groups still works because the inner
+  groups' bounds are computed from their own children.
+
+## Option B — stored position (not implemented)
+
+Add `layout: NodeLayout` to Group.  The stored position acts as an
+anchor — the box is still computed from children but the position can
+be set independently (e.g. as the centroid of children on creation).
+
+Useful for:
+- Collapsing a group (hide children, show the box at a fixed position).
+- Moving the group rect without moving children (temporary re-layout).
+- Allowing empty groups to have a visible box.
+
+## Option C — relative child positions (not implemented)
+
+Children store offsets relative to their parent group's position.
+Absolute position = group1.pos + group2.pos + child.offset.
+
+Requires changing the entire position model (children's layouts become
+relative).  More complex, bigger surface area.
+
+
