@@ -224,7 +224,9 @@ function render() {
   const s = viewState();
   if (!s || !s.net) return;
   if (!s._scrubbed && state.live) {
-    if (_accumulatedEvents.length !== s.event_count && !_bootstrapping) {
+    _pulseFromEvents(s);
+    if (_accumulatedEvents.length < s.event_count && !_bootstrapping) {
+      console.warn("event log gap", { have: _accumulatedEvents.length, want: s.event_count });
       _bootstrapping = true;
       api.events().then(r => {
         _accumulatedEvents = r.events;
@@ -233,7 +235,6 @@ function render() {
         render();
       }).catch(() => { _bootstrapping = false; });
     }
-    _pulseFromEvents(s);
   } else if (s._scrubbed) {
     _lastEventSeq = -1;
     _pendingHeld.clear();
