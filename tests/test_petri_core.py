@@ -231,6 +231,34 @@ def test_manual_phase_blocks_until_complete_phase_call() -> None:
     assert inst.state.value == "done"
 
 
+def test_async_transition_does_not_drop_output_tokens_before_completion() -> None:
+    """Output tokens must not appear before the transition fully completes.
+    The arc-pulse animation depends on this ordering: it fires when the
+    token count of a place increases, so for async transitions the pulse
+    must wait until completion, not fire on instance creation."""
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition(
+        "work",
+        consume=[consume("src", "x")],
+        produce=[emit("dst", "x")],
+        phases=[Phase("work", 5)],
+    )
+    f.net.places["src"].add(Token())
+    eng = PetriEngine(f.build())
+
+    assert len(f.net.places["dst"].tokens) == 0   # no tokens yet
+
+    inst = eng.fire("work")
+    assert len(f.net.places["src"].tokens) == 0   # input consumed
+    assert len(f.net.places["dst"].tokens) == 0   # output NOT yet placed
+
+    for _ in range(5):
+        eng.tick()
+
+    assert len(f.net.places["dst"].tokens) == 1   # now arrived
+
+
 def test_resource_gating_pauses_running_instance() -> None:
     f = Flow()
     f.place("a"); f.place("b"); f.place("free")
