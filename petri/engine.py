@@ -17,7 +17,7 @@ from .events import Event, EventLog
 from .net import (
     InputArc, OutputArc, Pack, PetriNet, Phase, Place, Ref, Transition,
 )
-from .tokens import Token, pack as pack_tokens
+from .tokens import ResourceToken, Token, pack as pack_tokens
 
 
 class InstanceState(str, Enum):
@@ -28,6 +28,19 @@ class InstanceState(str, Enum):
 
 # A binding maps variable names → consumed Tokens.
 Binding = Mapping[str, Token]
+
+
+def _token_contains_gated_resource(
+    tok: Token, manual_resources: set[str],
+) -> bool:
+    """Recursively check whether `tok` (or any ResourceToken inside its parts)
+    has an id in `manual_resources`."""
+    if isinstance(tok, ResourceToken) and tok.resource_id in manual_resources:
+        return True
+    return any(
+        _token_contains_gated_resource(part, manual_resources)
+        for part in tok.parts.values()
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -312,14 +325,14 @@ class PetriEngine:
             self._complete(inst)
 
     def _is_resource_gated(self, inst: TransitionInstance) -> bool:
-        """True iff any consumed ResourceToken is operator-gated."""
+        """True iff any consumed ResourceToken (including inside composites)
+        is operator-gated."""
         if not self.manual_resources:
             return False
-        from .tokens import ResourceToken
-        for tok in inst.binding.values():
-            if isinstance(tok, ResourceToken) and tok.resource_id in self.manual_resources:
-                return True
-        return False
+        return any(
+            _token_contains_gated_resource(tok, self.manual_resources)
+            for tok in inst.binding.values()
+        )
 
     # ------------------------------------------------------------------ #
     # Forced completion / failure                                        #

@@ -6,7 +6,7 @@ import pytest
 from petri import (
     Flow, PetriEngine, Phase, ResourcePool, ResourceToken, Token,
     FirstAvailable, RandomChoice, RoundRobin,
-    consume, emit, emit_pack,
+    consume, emit, emit_pack, pack,
 )
 
 
@@ -249,6 +249,43 @@ def test_resource_gating_pauses_running_instance() -> None:
     assert inst.state.value == "running"   # blocked by manual gate
     eng.set_manual_resource("CNC_A", False)
     eng.tick(); eng.tick()
+    assert inst.state.value == "done"
+
+
+def test_resource_gating_works_through_composite() -> None:
+    """Resource gating must also block transitions that consume the
+    ResourceToken inside a composite *without* unpacking it.
+
+    Previously `_is_resource_gated` only checked top-level binding
+    values, so a token buried inside a composite was invisible and the
+    transition would auto-advance despite the gate.
+    """
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "process",
+        consume=[consume("a", "held")],
+        produce=[emit("b", "held")],
+        phases=[Phase("run", duration=10)],
+    )
+    # Build a composite with a ResourceToken inside, no unpack on consume.
+    part = Token(kind="part")
+    robot = ResourceToken(resource_type="robot", resource_id="R1")
+    composite = pack({"part": part, "robot": robot})
+    f.net.places["a"].add(composite)
+
+    eng = PetriEngine(f.build())
+    eng.set_manual_resource("R1", True)
+    inst = eng.fire("process")
+
+    # Should be stuck — R1 is gated and lives inside the composite.
+    for _ in range(20):
+        eng.tick()
+    assert inst.state.value == "running"
+
+    eng.set_manual_resource("R1", False)
+    for _ in range(10):
+        eng.tick()
     assert inst.state.value == "done"
 
 
