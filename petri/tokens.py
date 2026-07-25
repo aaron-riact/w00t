@@ -1,4 +1,4 @@
-"""Token value types — immutable, composable.
+"""Token value types — mostly-immutable, composable.
 
 A token is a piece of evidence of presence in a `Place`. Three flavours:
 
@@ -10,8 +10,9 @@ A token is a piece of evidence of presence in a `Place`. Three flavours:
     locking mechanism. The composite simply rides through the net as one
     indivisible token; on the producing side it is unpacked into its parts.
 
-Tokens are deliberately frozen so the engine can rely on identity stability
-during binding and history snapshots.
+Tokens are frozen except for `age`, which is mutated in-place by `aged_by`.
+Identity stability (id, kind, data, parts) is preserved during binding and
+history snapshots.
 """
 from __future__ import annotations
 
@@ -47,12 +48,8 @@ class Token:
         return bool(self.parts)
 
     def aged_by(self, n: int = 1) -> "Token":
-        """Return a copy with `age` advanced by `n` ticks.
-
-        Aging applies only to the outer token: composite parts keep their
-        own age — they are independent witnesses of presence.
-        """
-        return replace(self, age=self.age + n)
+        object.__setattr__(self, "age", self.age + n)
+        return self
 
     def at_age_zero(self) -> "Token":
         """Return a copy whose age is reset to 0 (used on entry to a place)."""

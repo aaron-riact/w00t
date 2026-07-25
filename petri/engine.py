@@ -320,12 +320,6 @@ class PetriEngine:
         # in their own places (where, by definition, they are not).
         for place in self.net.places.values():
             place.tokens[:] = [tok.aged_by(1) for tok in place.tokens]
-        # Rebuild merge token lists from the (now aged) input places.
-        for merge in self.net.merges.values():
-            merge.tokens[:] = [
-                tok for pid in merge.inputs
-                for tok in self.net.places[pid].tokens
-            ]
         for inst in list(self.instances.values()):
             if inst.state is not InstanceState.RUNNING:
                 continue

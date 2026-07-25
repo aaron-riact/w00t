@@ -380,13 +380,12 @@ def test_token_age_defaults_to_zero_and_serializes() -> None:
     assert t.to_dict()["age"] == 0
 
 
-def test_aged_by_returns_new_instance_with_advanced_age() -> None:
+def test_aged_by_mutates_in_place() -> None:
     a = Token(kind="part")
     b = a.aged_by(3)
-    assert a.age == 0          # original unchanged (frozen)
+    assert a.age == 3          # mutated in-place
     assert b.age == 3
-    assert b.id == a.id        # identity preserved
-    assert b is not a
+    assert b is a              # same object
 
 
 def test_at_age_zero_resets_age() -> None:
