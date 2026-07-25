@@ -130,6 +130,84 @@ def test_wash_heavy_uses_multiple_washers_in_parallel() -> None:
     assert seen_two_washers, "expected at least two washer slots in use"
 
 
+def test_robot_is_consumed_by_place_out() -> None:
+    """The robot token rides inside the composite through the washer
+    pipeline and is returned by place_out, not by wash_load.
+
+    Previously wash_load returned the robot to robot_free so it could
+    do other work during the wash cycle, but that created a deadlock
+    when the robot was grabbed by a concurrent unload before place_out
+    could fire.  Now the robot stays in the composite (passed through
+    wash via ref, unpacked by place_out) so it's always available when
+    place_out fires.
+    """
+    net = load_scenario(SCENARIOS["machine_tending"])
+    eng = PetriEngine(net)
+
+    def _pick_token_ids(*place_ids: str) -> list[str]:
+        return [net.places[pid].tokens[0].id for pid in place_ids]
+
+    # Fire pick once to start a part through the system.
+    eng.fire("pick", _pick_token_ids("raw", "robot_free", "cnc_free"))
+    for _ in range(3):
+        eng.tick()
+
+    # Fire load
+    eng.fire("load", _pick_token_ids("holding_in"))
+    for _ in range(3):
+        eng.tick()
+
+    # Fire machine
+    eng.fire("machine", _pick_token_ids("in_cnc"))
+    for _ in range(4):
+        eng.tick()
+
+    # Fire unload — robot is consumed from robot_free, packed into holding_out
+    eng.fire("unload", _pick_token_ids("cnc_done", "robot_free"))
+    for _ in range(3):
+        eng.tick()
+
+    # At this point: holding_out has the composite, robot_free is empty.
+    # Fire wash_load — robot goes into the in_washer composite, NOT to robot_free.
+    eng.fire("wash_load", _pick_token_ids("holding_out", "washer_free"))
+    for _ in range(1):
+        eng.tick()
+    assert len(net.places["robot_free"].tokens) == 0, \
+        "robot should NOT be returned by wash_load"
+    assert any(
+        getattr(t, "resource_id", None) == "R1"
+        for place_id in ("in_washer", "washed")
+        for t in _collect_all_tokens(net.places[place_id].tokens)
+    ), "robot should be inside the washer composite"
+
+    # Fire wash (consumes in_washer, produces to washed — robot stays inside)
+    eng.fire("wash")
+    for _ in range(3):
+        eng.tick()
+    assert len(net.places["robot_free"].tokens) == 0, \
+        "robot still not free during wash"
+    assert any(
+        getattr(t, "resource_id", None) == "R1"
+        for t in _collect_all_tokens(net.places["washed"].tokens)
+    ), "robot should be in washed composite"
+
+    # Fire place_out — robot is unpacked from the composite and returned
+    eng.fire("place_out")
+    for _ in range(4):
+        eng.tick()
+    assert len(net.places["robot_free"].tokens) == 1, \
+        "robot should be back in robot_free after place_out"
+    assert getattr(net.places["robot_free"].tokens[0], "resource_id", "") == "R1"
+
+
+def _collect_all_tokens(tokens):
+    """Yield all tokens and their sub-tokens (for composite traversal)."""
+    for t in tokens:
+        yield t
+        if t.parts:
+            yield from _collect_all_tokens(t.parts.values())
+
+
 def test_marking_creates_correct_token_kinds() -> None:
     net = load_scenario(SCENARIOS["machine_tending"])
     raw_tokens = net.places["raw"].tokens

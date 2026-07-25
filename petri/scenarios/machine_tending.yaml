@@ -102,8 +102,7 @@ transitions:
       - {place: holding_out, bind: held, unpack: [part, robot]}
       - {place: washer_free, bind: washer}
     produce:
-      - {place: in_washer,  pack: [part, washer]}
-      - {place: robot_free, ref: robot, is_return: true}
+      - {place: in_washer,  pack: [part, washer, robot]}
 
   wash:
     label: "wash"
@@ -122,12 +121,16 @@ transitions:
     x: 1240
     y: 240
     phases:
-      - {name: drop, duration: 1}
+      - {name: approach, duration: 1}
+      - {name: grasp,    duration: 1}
+      - {name: drop,     duration: 1}
+      - {name: retreat,  duration: 1}
     consume:
-      - {place: washed, bind: held, unpack: [part, washer]}
+      - {place: washed, bind: held, unpack: [part, washer, robot]}
     produce:
       - {place: output,      ref: part}
       - {place: washer_free, ref: washer, is_return: true}
+      - {place: robot_free,  ref: robot, is_return: true}
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #
