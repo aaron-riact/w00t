@@ -128,41 +128,30 @@ class PetriEngine:
     # Merge resolution (OR-join virtual place)                            #
     # ------------------------------------------------------------------ #
     def _resolve_tokens(self, place_id: str) -> List[Token]:
-        """Return tokens visible at *place_id*, resolving merges to the
-        union of their input places."""
+        """Return tokens at *place_id* — regular place or merge view."""
         merge = self.net.merges.get(place_id)
         if merge is not None:
-            result: List[Token] = []
-            seen_ids: set[str] = set()
-            for pid in merge.inputs:
-                for tok in self.net.places[pid].tokens:
-                    if tok.id not in seen_ids:
-                        seen_ids.add(tok.id)
-                        result.append(tok)
-            return result
+            return merge.tokens
         return self.net.places[place_id].tokens
 
     def _consume_from_place(self, place_id: str, token: Token) -> None:
-        """Remove *token* from the place (or merge input) identified by
-        *place_id*."""
+        """Remove *token* from the owning place (resolving merges)."""
         merge = self.net.merges.get(place_id)
-        if merge is not None:
-            for pid in merge.inputs:
-                match = next(
-                    (t for t in self.net.places[pid].tokens if t.id == token.id),
-                    None,
-                )
-                if match is not None:
-                    self.net.places[pid].remove(match)
-                    return
-            raise RuntimeError(
-                f"token {token.id} not found in any input of merge {place_id}"
-            )
-        self.net.places[place_id].remove(token)
+        if merge is None:
+            self.net.places[place_id].remove(token)
+            return
+        for pid in merge.inputs:
+            p = self.net.places[pid]
+            if any(t.id == token.id for t in p.tokens):
+                p.remove(token)  # Place.remove also cleans merge view
+                return
+        raise RuntimeError(
+            f"token {token.id} not found in any input of merge {place_id}"
+        )
 
     def _merge_marking(self, merge_id: str) -> List[Dict[str, Any]]:
         """Tokens visible at a merge node, serialised."""
-        return [t.to_dict() for t in self._resolve_tokens(merge_id)]
+        return [t.to_dict() for t in self.net.merges[merge_id].tokens]
 
     # ------------------------------------------------------------------ #
     # History snapshots                                                  #
