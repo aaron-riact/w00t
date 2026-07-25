@@ -86,12 +86,13 @@ def test_tick_advances_clock_without_firing(client):
     Even though `pick` is enabled at start, /api/tick must NOT fire it.
     This is what lets a user advance time (to satisfy a min_age dwell
     guard, or progress a running phase) without provoking unrelated
-    transitions \u2014 the bug that motivated the tick/step split.
+    transitions — the bug that motivated the tick/step split.
     """
     state = client.get("/api/state").json()
     assert state["event_count"] == 0
     assert state["tick"] == 0
-    after = client.post("/api/tick").json()
+    client.post("/api/tick")
+    after = client.get("/api/state").json()
     assert after["tick"] == 1
     assert after["event_count"] == 0      # nothing fired
 
@@ -154,19 +155,22 @@ def test_pump_run_mode_keeps_ticking_until_stopped(client):
     assert running["tick"] >= 3
     assert running["event_count"] == 0
 
-    stopped = client.post("/api/auto", json={"enabled": False}).json()
+    client.post("/api/auto", json={"enabled": False})
+    stopped = client.get("/api/state").json()
     assert stopped["running"] is False
 
 
 def test_scenario_switch_via_reset(client):
-    r = client.post("/api/reset", json={"scenario": "wash_heavy"}).json()
+    client.post("/api/reset", json={"scenario": "wash_heavy"})
+    r = client.get("/api/state").json()
     assert r["scenario"] == "wash_heavy"
     assert any(p["id"] == "washer_free" for p in r["net"]["places"])
 
 
 def test_manual_resource_endpoint(client):
-    r = client.post("/api/manual-resource",
-                    json={"resource_id": "CNC_A", "manual": True}).json()
+    client.post("/api/manual-resource",
+                json={"resource_id": "CNC_A", "manual": True})
+    r = client.get("/api/state").json()
     assert "CNC_A" in r["manual_resources"]
     client.post("/api/manual-resource",
                 json={"resource_id": "CNC_A", "manual": False})

@@ -361,7 +361,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
             except (RuntimeError, KeyError) as e:
                 raise HTTPException(400, str(e))
             session._publish()
-            return {"instance_id": inst.id, "state": session.snapshot()}
+            return {"status": "accepted", "instance_id": inst.id}
 
     @app.post("/api/tick")
     async def tick_endpoint() -> Dict[str, Any]:
@@ -376,7 +376,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         async with session._lock:
             session.engine.tick()
             session._publish()
-            return session.snapshot()
+            return {"status": "accepted"}
 
     @app.post("/api/step")
     async def step() -> Dict[str, Any]:
@@ -390,7 +390,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         async with session._lock:
             _step_once(session)
             session._publish()
-            return session.snapshot()
+            return {"status": "accepted"}
 
     @app.post("/api/complete-phase/{instance_id}")
     async def complete_phase(instance_id: str) -> Dict[str, Any]:
@@ -401,7 +401,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
             except (KeyError, RuntimeError) as e:
                 raise HTTPException(400, str(e))
             session._publish()
-            return session.snapshot()
+            return {"status": "accepted"}
 
     @app.post("/api/reset")
     async def reset(req: ResetRequest) -> Dict[str, Any]:
@@ -410,14 +410,14 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         async with session._lock:
             session.reset(req.scenario)
             session._publish()
-            return session.snapshot()
+            return {"status": "accepted"}
 
     @app.post("/api/scheduler")
     async def set_scheduler(req: SchedulerRequest) -> Dict[str, Any]:
         session: Session = app.state.session
         session.set_scheduler(req.name)
         session._publish()
-        return session.snapshot()
+        return {"status": "accepted"}
 
     @app.post("/api/auto")
     async def configure_pump(req: PumpRequest) -> Dict[str, Any]:
@@ -440,7 +440,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
             elif not req.enabled and session.running:
                 await stop_pump(session)
         session._publish()
-        return session.snapshot()
+        return {"status": "accepted"}
 
     @app.post("/api/manual-resource")
     async def manual_resource(req: ManualResourceRequest) -> Dict[str, Any]:
@@ -448,7 +448,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         async with session._lock:
             session.engine.set_manual_resource(req.resource_id, req.manual)
             session._publish()
-            return session.snapshot()
+            return {"status": "accepted"}
 
     @app.get("/api/layout")
     async def get_layout(scenario: Optional[str] = None) -> Dict[str, Any]:
