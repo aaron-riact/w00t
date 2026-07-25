@@ -769,8 +769,7 @@ function clipRect(ux, uy, w, h) {
 
 function renderSidebar(s) {
   renderResources(s);
-  renderEnabledList(s);
-  renderRunningList(s);
+  renderTransitionList(s);
   renderEvents(s);
   renderDetails(s);
 }
@@ -803,30 +802,47 @@ function _renderList(ul, items, getId, createItem, updateItem) {
   }
 }
 
-function renderEnabledList(s) {
-  const ul = $("enabledList");
+// Transition list — running instances first, then enabled transitions,
+// all in one `<ul>` so transitions never visually jump between lists.
+function renderTransitionList(s) {
+  const ul = $("transitionList");
+  const insts = (s.instances || []).filter(i => i.state === "running");
   const en = (s.enabled || []);
-  $("enabledCount").textContent = en.length ? `(${en.length})` : "";
-  if (!en.length) {
+  const total = insts.length + en.length;
+  $("transitionCount").textContent = total ? `(${total})` : "";
+  if (!total) {
     ul.innerHTML = "";
     const li = document.createElement("li");
     li.className = "muted small"; li.textContent = "(none)";
     ul.appendChild(li);
     return;
   }
-  _renderList(ul, en,
-    e => e.transition_id,
-    // createItem — full innerHTML once
-    (li, e) => {
-      const t = s.net.transitions.find(t => t.id === e.transition_id);
-      li.className = "enabled";
-      li.innerHTML =
-        `<div><span class="label"></span> <span class="meta"></span></div>` +
-        `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${e.transition_id}">Fire ▸</button></div>`;
-      updateEnabledItem(li, e, s);
+  const items = [
+    ...insts.map(i => ({ kind: "inst", id: i.id, data: i })),
+    ...en.map(e => ({ kind: "en", id: e.transition_id, data: e })),
+  ];
+  _renderList(ul, items,
+    item => `${item.kind}:${item.id}`,
+    (li, item) => {
+      if (item.kind === "inst") {
+        li.className = "running";
+        li.innerHTML =
+          `<div><span class="label"></span> <span class="meta"></span></div>` +
+          `<div class="actions"><button class="btn small" data-action="complete" data-iid="${item.id}"></button></div>` +
+          `<div class="progress"><div class="bar"></div></div>`;
+        updateRunningItem(li, item.data, s);
+      } else {
+        li.className = "enabled";
+        li.innerHTML =
+          `<div><span class="label"></span> <span class="meta"></span></div>` +
+          `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.id}">Fire ▸</button></div>`;
+        updateEnabledItem(li, item.data, s);
+      }
     },
-    // updateItem — text content only, button untouched
-    (li, e) => { updateEnabledItem(li, e, s); },
+    (li, item) => {
+      if (item.kind === "inst") { updateRunningItem(li, item.data, s); }
+      else { updateEnabledItem(li, item.data, s); }
+    },
   );
 }
 
@@ -836,33 +852,6 @@ function updateEnabledItem(li, e, s) {
   li.querySelector(".label").textContent = t?.label || e.transition_id;
   li.querySelector(".meta").textContent =
     `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
-}
-
-function renderRunningList(s) {
-  const ul = $("runningList");
-  const insts = (s.instances || []).filter(i => i.state === "running");
-  $("runningCount").textContent = insts.length ? `(${insts.length})` : "";
-  if (!insts.length) {
-    ul.innerHTML = "";
-    const li = document.createElement("li");
-    li.className = "muted small"; li.textContent = "(none)";
-    ul.appendChild(li);
-    return;
-  }
-  _renderList(ul, insts,
-    i => i.id,
-    // createItem
-    (li, inst) => {
-      li.className = "running";
-      li.innerHTML =
-        `<div><span class="label"></span> <span class="meta"></span></div>` +
-        `<div class="actions"><button class="btn small" data-action="complete" data-iid="${inst.id}"></button></div>` +
-        `<div class="progress"><div class="bar"></div></div>`;
-      updateRunningItem(li, inst, s);
-    },
-    // updateItem
-    (li, inst) => { updateRunningItem(li, inst, s); },
-  );
 }
 
 function updateRunningItem(li, inst, s) {
