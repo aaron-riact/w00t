@@ -669,7 +669,7 @@ function renderEnabledList(s) {
     actions.className = "actions";
     const btn = document.createElement("button");
     btn.className = "btn small primary"; btn.textContent = "Fire ▸";
-    btn.addEventListener("click", () => fireTransition(e.transition_id));
+    btn.dataset.action = "fire"; btn.dataset.tid = e.transition_id;
     actions.appendChild(btn);
     li.appendChild(actions);
     ul.appendChild(li);
@@ -706,10 +706,7 @@ function renderRunningList(s) {
     btn.title = isManual
       ? "This phase requires explicit operator confirmation"
       : "Skip the remainder of the current phase and advance";
-    btn.addEventListener("click", async () => {
-      if (!state._sseConnected) { flash("Not connected"); return; }
-      try { await api.complete(inst.id); } catch (e) { flash(e.message, "warn"); }
-    });
+    btn.dataset.action = "complete"; btn.dataset.iid = inst.id;
     actions.appendChild(btn);
     li.appendChild(actions);
     const prog = document.createElement("div");
@@ -875,10 +872,7 @@ function renderDetails(s) {
     if (inst && inst.phase_remaining < 0) {
       const btn = document.createElement("button");
       btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
-      btn.addEventListener("click", async () => {
-        if (!state._sseConnected) { flash("Not connected"); return; }
-        try { await api.complete(inst.id); } catch (e) { flash(e.message, "warn"); }
-      });
+      btn.dataset.action = "complete"; btn.dataset.iid = inst.id;
       const wrap = document.createElement("div"); wrap.className = "actions";
       wrap.appendChild(btn);
       body.appendChild(wrap);
@@ -1169,6 +1163,25 @@ async function init() {
     } else if (kind === "merge") {
       selectNode("merge", id);
     }
+  });
+
+  // Fire/Advance/Confirm buttons — event delegation on stable containers.
+  $("enabledList").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-action=fire]");
+    if (!btn) return;
+    fireTransition(btn.dataset.tid);
+  });
+  $("runningList").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-action=complete]");
+    if (!btn) return;
+    if (!state._sseConnected) { flash("Not connected"); return; }
+    api.complete(btn.dataset.iid).catch(e => flash(e.message, "warn"));
+  });
+  $("detailsBody").addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-action=complete]");
+    if (!btn) return;
+    if (!state._sseConnected) { flash("Not connected"); return; }
+    api.complete(btn.dataset.iid).catch(e => flash(e.message, "warn"));
   });
 
   setupEditMode();
