@@ -65,10 +65,10 @@ def load_scenario(path: Path) -> PetriNet:
     )
     for pid, spec in (raw.get("places") or {}).items():
         net.add_place(_build_place(pid, spec or {}))
-    for tid, spec in (raw.get("transitions") or {}).items():
-        net.add_transition(_build_transition(tid, spec or {}))
     for mid, spec in (raw.get("merges") or {}).items():
         net.add_merge(_build_merge(mid, spec or {}))
+    for tid, spec in (raw.get("transitions") or {}).items():
+        net.add_transition(_build_transition(tid, spec or {}))
 
     # Apply initial marking after structure is in place.
     for pid, tokens in (raw.get("marking") or {}).items():

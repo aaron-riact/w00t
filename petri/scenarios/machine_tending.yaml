@@ -7,14 +7,23 @@ description: |
   makes the robot naturally unavailable while holding a part, and ensures
   the robot only picks if a CNC destination is already reserved.
 
+  The two CNCs are modelled as explicit parallel lanes (A / B) fed by a
+  single `load` transition with guarded output arcs and merged again via
+  a virtual `cnc_done` merge node for the shared `unload` transition.
+
 # ---------------------------------------------------------------- #
 # Places                                                           #
 # ---------------------------------------------------------------- #
 places:
   raw:                {label: "raw stock",            x:   80, y: 240}
-  holding_in:         {label: "robot holds (in)",      x:  280, y: 120}
-  in_cnc:             {label: "in CNC",                x:  460, y: 120}
-  cnc_done:           {label: "CNC done",              x:  640, y: 120}
+
+  holding_in:         {label: "robot holds (in)",      x:  280, y: 240}
+
+  in_cnc_A:           {label: "in CNC A",              x:  460, y: 120}
+  cnc_done_A:         {label: "CNC A done",            x:  640, y: 120}
+  in_cnc_B:           {label: "in CNC B",              x:  460, y: 380}
+  cnc_done_B:         {label: "CNC B done",            x:  640, y: 380}
+
   holding_out:        {label: "robot holds (out)",     x:  820, y: 240}
   in_washer:          {label: "in washer",             x: 1000, y: 240}
   washed:             {label: "washed",                x: 1160, y: 240}
@@ -22,9 +31,19 @@ places:
   output:             {label: "output bin",            x: 1480, y: 240}
 
   # Resource pools (drawn below the main flow).
-  robot_free:         {label: "robot free",   x:  280, y: 420, resource_pool: robot}
-  cnc_free:           {label: "CNC free",     x:  460, y: 420, resource_pool: cnc}
-  washer_free:        {label: "washer free",  x: 1000, y: 420, resource_pool: washer}
+  robot_free:         {label: "robot free",   x:  280, y: 520, resource_pool: robot}
+  cnc_free:           {label: "CNC free",     x:  460, y: 520, resource_pool: cnc}
+  washer_free:        {label: "washer free",  x: 1000, y: 520, resource_pool: washer}
+
+# ---------------------------------------------------------------- #
+# Merge node (virtual OR-join)                                      #
+# ---------------------------------------------------------------- #
+merges:
+  cnc_done:
+    label: "CNC done"
+    x: 640
+    y: 250
+    inputs: [cnc_done_A, cnc_done_B]
 
 # ---------------------------------------------------------------- #
 # Transitions                                                      #
@@ -48,12 +67,12 @@ transitions:
     produce:
       - {place: holding_in, pack: [part, robot, cnc]}
 
-  # Load drops the part into the CNC; robot returns home; CNC stays held
-  # (inside the in_cnc composite) until unload.
+  # Load drops the part into the correct CNC based on the reserved cnc's
+  # resource_id; robot returns home.
   load:
     label: "load CNC"
     x: 360
-    y: 120
+    y: 240
     phases:
       - {name: approach, duration: 1}
       - {name: place,    duration: 1}
@@ -61,26 +80,40 @@ transitions:
     consume:
       - {place: holding_in, bind: held, unpack: [part, robot, cnc]}
     produce:
-      - {place: in_cnc,     pack: [part, cnc]}
+      - {place: in_cnc_A,   pack: [part, cnc], guard: CNC_A}
+      - {place: in_cnc_B,   pack: [part, cnc], guard: CNC_B}
       - {place: robot_free, ref: robot, is_return: true}
 
-  machine:
-    label: "machine"
+  machine_A:
+    label: "machine A"
     x: 540
     y: 120
     phases:
       - {name: rough,  duration: 2}
       - {name: finish, duration: 2}
     consume:
-      - {place: in_cnc, bind: held}
+      - {place: in_cnc_A, bind: held}
     produce:
-      - {place: cnc_done, ref: held}
+      - {place: cnc_done_A, ref: held}
 
-  # Unload re-acquires the robot, frees the CNC.
+  machine_B:
+    label: "machine B"
+    x: 540
+    y: 380
+    phases:
+      - {name: rough,  duration: 2}
+      - {name: finish, duration: 2}
+    consume:
+      - {place: in_cnc_B, bind: held}
+    produce:
+      - {place: cnc_done_B, ref: held}
+
+  # Unload consumes from the virtual cnc_done merge (which unions
+  # cnc_done_A and cnc_done_B), re-acquires the robot, acquires washer.
   unload:
-    label: "unload"
+    label: "unload CNC"
     x: 720
-    y: 180
+    y: 240
     phases:
       - {name: approach, duration: 1}
       - {name: grasp,    duration: 1}
@@ -99,6 +132,7 @@ transitions:
     x: 900
     y: 240
     phases:
+      - {name: approach, duration: 1}
       - {name: place, duration: 1}
     consume:
       - {place: holding_out, bind: held, unpack: [part, robot, washer]}
@@ -139,7 +173,6 @@ transitions:
     phases:
       - {name: approach, duration: 1}
       - {name: grasp,    duration: 1}
-      - {name: drop,     duration: 1}
       - {name: retreat,  duration: 1}
     consume:
       - {place: holding_washed, bind: held, unpack: [part, robot, washer]}

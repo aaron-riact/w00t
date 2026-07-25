@@ -62,6 +62,9 @@ def test_machine_tending_runs_to_completion() -> None:
     assert len(net.places["robot_free"].tokens) == 1
     assert len(net.places["cnc_free"].tokens) == 2
     assert len(net.places["washer_free"].tokens) == 1
+    # CNC lanes are drained — both A and B done places empty.
+    assert len(net.places["cnc_done_A"].tokens) == 0
+    assert len(net.places["cnc_done_B"].tokens) == 0
 
 
 def test_machine_tending_uses_two_cncs_in_parallel() -> None:
@@ -78,10 +81,13 @@ def test_machine_tending_uses_two_cncs_in_parallel() -> None:
             t, consumed = choice
             eng.fire(t.id, [tok.id for tok in consumed])
         cnc_in_use = (
-            len(net.places["in_cnc"].tokens)
-            + len(net.places["cnc_done"].tokens)
+            len(net.places["in_cnc_A"].tokens)
+            + len(net.places["in_cnc_B"].tokens)
+            + len(net.places["cnc_done_A"].tokens)
+            + len(net.places["cnc_done_B"].tokens)
             + sum(1 for i in eng.instances.values()
-                  if i.state.value == "running" and i.transition_id == "machine")
+                  if i.state.value == "running"
+                  and i.transition_id in ("machine_A", "machine_B"))
         )
         if cnc_in_use >= 2:
             seen_two_busy = True
