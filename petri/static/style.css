@@ -224,18 +224,25 @@ body {
   font-style: italic;
 }
 
-/* Group box — visual-only container, rendered behind everything. */
+/* Group box — visual-only container, drawn on top of everything so the
+   hit target can intercept drag/click on the border and empty area while
+   letting clicks on nodes inside pass through. */
 .group-box {
   fill: rgba(124, 92, 255, 0.04);
   stroke: var(--accent);
   stroke-width: 1.5;
   stroke-dasharray: 8 4;
   rx: 12; ry: 12;
-  pointer-events: fill;
-  cursor: grab;
-  transition: fill .2s;
+  pointer-events: none;
 }
-.group-box.selected { fill: rgba(124, 92, 255, 0.10); }
+.group-hit {
+  fill: transparent;
+  stroke: transparent;
+  stroke-width: 14;
+  rx: 12; ry: 12;
+  pointer-events: all;
+  cursor: grab;
+}
 .group-label {
   fill: var(--accent); font-size: 11px; font-weight: 600;
   pointer-events: none; user-select: none;

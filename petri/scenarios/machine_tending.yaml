@@ -188,6 +188,9 @@ groups:
   cnc_A_cell:
     label: "CNC A cell"
     children: [in_cnc_A, machine_A, cnc_done_A]
+  cnc_B_cell:
+    label: "CNC B cell"
+    children: [in_cnc_B, machine_B, cnc_done_B]
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #

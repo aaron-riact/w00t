@@ -557,14 +557,14 @@ function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScal
 function _buildGroups(s) {
   const groupsG = $("groups");
   for (const g of (s.net.groups || [])) {
-    const rect = el("rect", {
-      class: "group-box",
+    const vis = el("rect", { class: "group-box", "data-id": g.id });
+    groupsG.appendChild(vis);
+    const hit = el("rect", {
+      class: "group-hit node",
       "data-id": g.id, "data-kind": "group",
     });
-    rect.dataset.id = g.id; rect.dataset.kind = "group";
-    rect.classList.add("node");
-    groupsG.appendChild(rect);
-    const lbl = el("text", { class: "group-label" });
+    groupsG.appendChild(hit);
+    const lbl = el("text", { class: "group-label", "data-id": g.id });
     lbl.textContent = g.label || "";
     groupsG.appendChild(lbl);
   }
@@ -573,16 +573,20 @@ function _buildGroups(s) {
 function _updateGroups(s) {
   const groupsG = $("groups");
   for (const g of (s.net.groups || [])) {
-    const rect = groupsG.querySelector(`rect[data-id="${g.id}"]`);
-    if (!rect) continue;
+    const hit = groupsG.querySelector(`rect.group-hit[data-id="${g.id}"]`);
+    const vis = groupsG.querySelector(`rect.group-box[data-id="${g.id}"]`);
+    if (!hit) continue;
     const bounds = computeGroupBounds(g, s);
-    rect.setAttribute("x", bounds.x);
-    rect.setAttribute("y", bounds.y);
-    rect.setAttribute("width", bounds.w);
-    rect.setAttribute("height", bounds.h);
-    rect.classList.toggle("selected",
+    for (const rect of [vis, hit]) {
+      if (!rect) continue;
+      rect.setAttribute("x", bounds.x);
+      rect.setAttribute("y", bounds.y);
+      rect.setAttribute("width", bounds.w);
+      rect.setAttribute("height", bounds.h);
+    }
+    vis.classList.toggle("selected",
       state.selection?.kind === "group" && state.selection.id === g.id);
-    const lbl = groupsG.querySelector(`text.group-label`);
+    const lbl = groupsG.querySelector(`text.group-label[data-id="${g.id}"]`);
     if (lbl) {
       lbl.setAttribute("x", bounds.x + 10);
       lbl.setAttribute("y", bounds.y + 18);
