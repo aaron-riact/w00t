@@ -802,8 +802,8 @@ function _renderList(ul, items, getId, createItem, updateItem) {
   }
 }
 
-// Transition list — running instances first, then enabled transitions,
-// all in one `<ul>` so transitions never visually jump between lists.
+// Transition list — enabled and running in one `<ul>` in their natural
+// order so transitions never visually jump between lists.
 function renderTransitionList(s) {
   const ul = $("transitionList");
   const insts = (s.instances || []).filter(i => i.state === "running");
@@ -817,9 +817,10 @@ function renderTransitionList(s) {
     ul.appendChild(li);
     return;
   }
+  // Enabled first, then running — same order as the original two panels.
   const items = [
-    ...insts.map(i => ({ kind: "inst", id: i.id, data: i })),
     ...en.map(e => ({ kind: "en", id: e.transition_id, data: e })),
+    ...insts.map(i => ({ kind: "inst", id: i.id, data: i })),
   ];
   _renderList(ul, items,
     item => `${item.kind}:${item.id}`,
@@ -1363,16 +1364,13 @@ async function init() {
   });
 
   // Fire/Advance/Confirm buttons — event delegation on stable containers.
-  $("enabledList").addEventListener("click", (ev) => {
-    const btn = ev.target.closest("[data-action=fire]");
-    if (!btn) return;
-    fireTransition(btn.dataset.tid);
-  });
-  $("runningList").addEventListener("click", (ev) => {
-    const btn = ev.target.closest("[data-action=complete]");
-    if (!btn) return;
+  $("transitionList").addEventListener("click", (ev) => {
+    const fireBtn = ev.target.closest("[data-action=fire]");
+    if (fireBtn) { fireTransition(fireBtn.dataset.tid); return; }
+    const compBtn = ev.target.closest("[data-action=complete]");
+    if (!compBtn) return;
     if (!state._sseConnected) { flash("Not connected"); return; }
-    api.complete(btn.dataset.iid).catch(e => flash(e.message, "warn"));
+    api.complete(compBtn.dataset.iid).catch(e => flash(e.message, "warn"));
   });
   $("detailsBody").addEventListener("click", (ev) => {
     const btn = ev.target.closest("[data-action=complete]");
