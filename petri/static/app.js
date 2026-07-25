@@ -136,65 +136,35 @@ function viewState() {
 }
 
 // --------------------------------------------------------------------------- //
-// Arc-pulse detection                                                         //
-//                                                                             //
-// Two independent trackers:                                                   //
-//                                                                             //
-//   _prevPlaceTokens  — tracks which places lost tokens between snapshots,    //
-//                       used by pulseIncomingArcs to filter merge_in arcs.    //
-//                                                                             //
-//   _prevInstanceIds  — when a new running instance appears, pulse the        //
-//                       transition's incoming arcs (tokens consumed).         //
-//                                                                             //
-//   _prevInstanceState— when an instance transitions to "done", pulse the     //
-//                       transition's outgoing arcs to the places that         //
-//                       actually received tokens (respecting guards).         //
+// Arc-pulse animation — driven directly from snapshot events                  //
 // --------------------------------------------------------------------------- //
 
-let _prevPlaceTokens = {};
-let _prevInstanceIds = new Set();
-let _prevInstanceState = {}; // id -> state
-let _lastLostPlaces = []; // place IDs that lost tokens in the most recent _trackLostTokens call
+let _lastEventSeq = -1;
 
-function _trackLostTokens(s) {
-  _lastLostPlaces = [];
-  for (const p of s.net.places) {
-    const prev = _prevPlaceTokens[p.id] ?? -1;
-    if (prev < 0) { _prevPlaceTokens[p.id] = markingFor(s, p.id).length; continue; }
-    const cur = markingFor(s, p.id).length;
-    if (cur < prev) _lastLostPlaces.push(p.id);
-    _prevPlaceTokens[p.id] = cur;
-  }
-}
-
-function _detectNewInstances(s) {
-  const curIds = new Set((s.instances || []).map(i => i.id));
-  for (const id of curIds) {
-    if (!_prevInstanceIds.has(id)) {
-      const inst = s.instances.find(i => i.id === id);
-      if (inst) pulseIncomingArcs(inst.transition_id, s);
-    }
-  }
-  _prevInstanceIds = curIds;
-}
-
-function _detectCompleted(s) {
-  for (const inst of (s.instances || [])) {
-    const prev = _prevInstanceState[inst.id];
-    if (inst.state === "done" && prev !== "done") {
+function _pulseFromEvents(s) {
+  for (const ev of (s.events || [])) {
+    if (ev.seq <= _lastEventSeq) continue;
+    _lastEventSeq = ev.seq;
+    if (ev.type === "transition_fired") {
       for (const arc of s.net.arcs) {
-        if (arc.src === inst.transition_id && arc.kind === "out"
-            && (inst.produced_places || []).includes(arc.dst)) {
+        if (arc.dst === ev.payload.transition_id && arc.kind === "in") {
           pulseArc(arc);
+          if (s.net.merges?.some(m => m.id === arc.src)) {
+            for (const inner of s.net.arcs) {
+              if (inner.dst === arc.src && inner.kind === "merge_in")
+                pulseArc(inner);
+            }
+          }
         }
       }
+    } else if (ev.type === "transition_completed") {
+      const produced = new Set((ev.payload.produced || []).map(p => p.place));
+      for (const arc of s.net.arcs) {
+        if (arc.src === ev.payload.transition_id && arc.kind === "out"
+            && produced.has(arc.dst))
+          pulseArc(arc);
+      }
     }
-    _prevInstanceState[inst.id] = inst.state;
-  }
-  // Clean up stale entries.
-  const curIds = new Set((s.instances || []).map(i => i.id));
-  for (const id of Object.keys(_prevInstanceState)) {
-    if (!curIds.has(id)) delete _prevInstanceState[id];
   }
 }
 
@@ -202,13 +172,9 @@ function render() {
   const s = viewState();
   if (!s || !s.net) return;
   if (!s._scrubbed && state.live) {
-    _trackLostTokens(s);
-    _detectNewInstances(s);
-    _detectCompleted(s);
+    _pulseFromEvents(s);
   } else if (s._scrubbed) {
-    _prevPlaceTokens = {};
-    _prevInstanceIds.clear();
-    _prevInstanceState = {};
+    _lastEventSeq = -1;
   }
   if (!state._svgBuilt) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("groups"));
@@ -227,25 +193,6 @@ function render() {
   renderSidebar(s);
   renderMeta(s);
   _updateButtonStates();
-}
-
-function pulseIncomingArcs(transitionId, s) {
-  for (const arc of s.net.arcs) {
-    if (arc.dst === transitionId && arc.kind === "in") {
-      pulseArc(arc);
-      // If the arc's source is a merge node, only pulse the merge_in arcs
-      // from places that actually lost a token (i.e., the one that carried
-      // the consumed token), not every merge input.
-      if (s.net.merges?.some(m => m.id === arc.src)) {
-        for (const inner of s.net.arcs) {
-          if (inner.dst === arc.src && inner.kind === "merge_in"
-              && _lastLostPlaces.includes(inner.src)) {
-            pulseArc(inner);
-          }
-        }
-      }
-    }
-  }
 }
 
 function pulseArc(arc) {
