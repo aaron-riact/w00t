@@ -700,6 +700,41 @@ def test_merge_validation_rejects_duplicate_id() -> None:
         f.net.add_merge(MergeNode("m", inputs=("p",)))
 
 
+def test_merge_fifo_across_two_inputs() -> None:
+    """Tokens in the merge list appear in natural insertion order: all
+    of input[0]'s tokens (FIFO within each place) then input[1]'s."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("dst")
+    f.net.add_merge(MergeNode("m", inputs=("a", "b")))
+    f.transition(
+        "t",
+        consume=[consume("m", "x")],
+        produce=[emit("dst", "x")],
+    )
+    p_a = f.net.places["a"]
+    p_b = f.net.places["b"]
+    tok_a1 = Token(kind="a1")
+    tok_a2 = Token(kind="a2")
+    tok_b1 = Token(kind="b1")
+    p_a.add(tok_a1); p_a.add(tok_a2); p_b.add(tok_b1)
+
+    # Merge order: a1, a2, b1
+    assert [t.kind for t in f.net.merges["m"].tokens] == ["a1", "a2", "b1"]
+
+    eng = PetriEngine(f.build())
+    # Consume first token — should be a1 (front of list)
+    eng.fire("t", [tok_a1.id]); eng.tick()
+    assert len(p_a.tokens) == 1 and p_a.tokens[0].kind == "a2"
+    assert len(p_b.tokens) == 1 and p_b.tokens[0].kind == "b1"
+    # Consume next — should be a2 (still front of a's remaining tokens)
+    eng.fire("t", [tok_a2.id]); eng.tick()
+    assert len(p_a.tokens) == 0
+    # Consume last — should be b1
+    eng.fire("t", [tok_b1.id]); eng.tick()
+    assert len(p_b.tokens) == 0
+    assert len(f.net.places["dst"].tokens) == 3
+
+
 # --------------------------------------------------------------------------- #
 # Engine: token aging + per-arc min_age guard                                 #
 # --------------------------------------------------------------------------- #
