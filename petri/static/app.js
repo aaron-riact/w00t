@@ -135,9 +135,25 @@ function viewState() {
   };
 }
 
+// Track previous instance IDs to detect newly fired transitions for arc pulse.
+let _prevInstanceIds = new Set();
+
 function render() {
   const s = viewState();
   if (!s || !s.net) return;
+  // Detect newly fired transitions (live mode only).
+  if (!s._scrubbed && state.live) {
+    const curIds = new Set((s.instances || []).map(i => i.id));
+    for (const id of curIds) {
+      if (!_prevInstanceIds.has(id)) {
+        const inst = s.instances.find(i => i.id === id);
+        if (inst) animateFiredArcs(inst.transition_id);
+      }
+    }
+    _prevInstanceIds = curIds;
+  } else if (s._scrubbed) {
+    _prevInstanceIds.clear();
+  }
   if (!state._svgBuilt) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges"));
     _buildArcs(s);
@@ -153,6 +169,41 @@ function render() {
   renderSidebar(s);
   renderMeta(s);
   _updateButtonStates();
+}
+
+function animateFiredArcs(transitionId) {
+  if (!state.live) return;
+  for (const arc of state.live.net.arcs) {
+    if (arc.src === transitionId && arc.kind === "out") {
+      pulseArc(arc);
+    }
+  }
+}
+
+function pulseArc(arc) {
+  const src = nodeOf(state.live.net, arc.src);
+  const dst = nodeOf(state.live.net, arc.dst);
+  if (!src || !dst) return;
+  const [x1, y1] = arcEndpoints(src, dst, true);
+  const [x2, y2] = arcEndpoints(dst, src, false);
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < 1) return;
+  const line = document.createElementNS(SVG_NS, "line");
+  line.setAttribute("x1", x1); line.setAttribute("y1", y1);
+  line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+  line.setAttribute("stroke", "var(--pink)");
+  line.setAttribute("stroke-width", "3");
+  line.setAttribute("fill", "none");
+  line.style.strokeDasharray = len;
+  line.style.strokeDashoffset = len;
+  line.style.pointerEvents = "none";
+  $("arcs").appendChild(line);
+  requestAnimationFrame(() => {
+    line.style.transition = "stroke-dashoffset 0.4s ease-in, opacity 0.3s ease-in 0.25s";
+    line.style.strokeDashoffset = "0";
+    line.style.opacity = "0";
+  });
+  line.addEventListener("transitionend", () => line.remove());
 }
 
 function markingFor(s, placeId) {
