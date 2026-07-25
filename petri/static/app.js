@@ -31,6 +31,7 @@ const state = {
   editMode: false,
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
   _lastFireAt: 0,
+  _svgBuilt: false,   // true once the static SVG structure has been created
   scenarios: {},
 };
 
@@ -101,9 +102,16 @@ function viewState() {
 function render() {
   const s = viewState();
   if (!s || !s.net) return;
-  renderArcs(s);
-  renderPlaces(s);
-  renderTransitions(s);
+  if (!state._svgBuilt) {
+    clear($("arcs")); clear($("places")); clear($("transitions"));
+    _buildArcs(s);
+    _buildPlaces(s);
+    _buildTransitions(s);
+    state._svgBuilt = true;
+  }
+  _updateArcs(s);
+  _updatePlaces(s);
+  _updateTransitions(s);
   renderSidebar(s);
   renderMeta(s);
 }
@@ -114,8 +122,32 @@ function markingFor(s, placeId) {
   return p ? p.tokens : [];
 }
 
-function renderArcs(s) {
-  const arcsG = $("arcs"); clear(arcsG);
+function _buildArcs(s) {
+  const arcsG = $("arcs");
+  for (const a of s.net.arcs) {
+    const src = nodeOf(s.net, a.src);
+    const dst = nodeOf(s.net, a.dst);
+    if (!src || !dst) continue;
+    const [x1, y1, x2, y2] = arcEndpoints(src, dst);
+    const cls = a.is_return ? "arc return" : "arc";
+    arcsG.appendChild(el("line", {
+      "data-src": a.src, "data-dst": a.dst,
+      x1, y1, x2, y2, class: cls,
+      "marker-end": a.is_return ? "url(#arrow-return)" : "url(#arrow)",
+    }));
+    if (a.min_age) {
+      const lx = x1 + (x2 - x1) * 0.65;
+      const ly = y1 + (y2 - y1) * 0.65 - 6;
+      arcsG.appendChild(el("text", {
+        "data-label-for": `${a.src}→${a.dst}`,
+        class: "arc-label", x: lx, y: ly, text: `≥${a.min_age}`,
+      }));
+    }
+  }
+}
+
+function _updateArcs(s) {
+  const arcsG = $("arcs");
   arcsG.classList.toggle("hide-returns", !state.showReturns);
 
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
@@ -128,28 +160,43 @@ function renderArcs(s) {
     if (!src || !dst) continue;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
     const live = runningTr.has(a.dst) || runningTr.has(a.src) || enabledIds.has(a.dst);
-    const cls = ["arc"];
-    if (live) cls.push("live");
-    if (a.is_return) cls.push("return");
-    arcsG.appendChild(el("line", {
-      x1, y1, x2, y2, class: cls.join(" "),
-      "marker-end": a.is_return ? "url(#arrow-return)" : "url(#arrow)",
-    }));
-    // Per-arc dwell-time guard label ("≥N") — placed near the consuming end.
+    const line = arcsG.querySelector(`line[data-src="${a.src}"][data-dst="${a.dst}"]`);
+    if (!line) continue;
+    line.setAttribute("x1", x1); line.setAttribute("y1", y1);
+    line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+    line.classList.toggle("live", live);
+    // Age label position follows the arc.
     if (a.min_age) {
-      const lx = x1 + (x2 - x1) * 0.65;
-      const ly = y1 + (y2 - y1) * 0.65 - 6;
-      arcsG.appendChild(el("text", {
-        class: "arc-label", x: lx, y: ly, text: `≥${a.min_age}`,
-      }));
+      const lbl = arcsG.querySelector(`text[data-label-for="${a.src}→${a.dst}"]`);
+      if (lbl) {
+        lbl.setAttribute("x", x1 + (x2 - x1) * 0.65);
+        lbl.setAttribute("y", y1 + (y2 - y1) * 0.65 - 6);
+      }
     }
   }
 }
 
-function renderPlaces(s) {
-  const placesG = $("places"); clear(placesG);
-  // Per-place max min_age across outgoing arcs — used to scale the per-token
-  // age ring so a token visibly "fills" as it approaches eligibility.
+function _buildPlaces(s) {
+  const placesG = $("places");
+  for (const p of s.net.places) {
+    const g = el("g", {
+      transform: `translate(${p.layout.x},${p.layout.y})`,
+      "data-id": p.id, "data-kind": "place",
+    });
+    g.classList.add("node");
+    g.appendChild(el("circle", {
+      class: "place", r: PLACE_R, cx: 0, cy: 0,
+    }));
+    g.appendChild(el("text", {
+      class: "place-label", x: 0, y: PLACE_R + 14, text: p.label,
+    }));
+    g.appendChild(el("g", { class: "place-tokens" }));
+    placesG.appendChild(g);
+  }
+}
+
+function _updatePlaces(s) {
+  const placesG = $("places");
   const maxMinAge = new Map();
   for (const a of s.net.arcs) {
     if (a.kind === "in" && a.min_age) {
@@ -157,34 +204,51 @@ function renderPlaces(s) {
     }
   }
   for (const p of s.net.places) {
-    const x = p.layout.x, y = p.layout.y;
+    const g = placesG.querySelector(`[data-id="${p.id}"]`);
+    if (!g) continue;
+    g.setAttribute("transform", `translate(${p.layout.x},${p.layout.y})`);
     const toks = markingFor(s, p.id);
-    const g = el("g", {
-      transform: `translate(${x},${y})`,
-      "data-id": p.id, "data-kind": "place",
-    });
-    g.classList.add("node");
     const selected = state.selection?.kind === "place" && state.selection.id === p.id;
-    g.appendChild(el("circle", {
-      class: "place" + (toks.length ? " has-tokens" : "") + (selected ? " selected" : ""),
-      r: PLACE_R, cx: 0, cy: 0,
-    }));
-    g.appendChild(el("text", {
-      class: "place-label", x: 0, y: PLACE_R + 14, text: p.label,
-    }));
-    drawTokensInside(g, toks, /*radius*/ PLACE_R - 8,
-                     /*offsetY*/ 0, /*compact*/ false,
-                     /*ageScale*/ maxMinAge.get(p.id) || 0);
-
-    placesG.appendChild(g);
+    const circle = g.querySelector("circle");
+    const cls = ["place"];
+    if (toks.length) cls.push("has-tokens");
+    if (selected) cls.push("selected");
+    circle.setAttribute("class", cls.join(" "));
+    const tokenG = g.querySelector(".place-tokens");
+    clear(tokenG);
+    drawTokensInside(tokenG, toks, PLACE_R - 8, 0, false,
+                     maxMinAge.get(p.id) || 0);
   }
 }
 
-function renderTransitions(s) {
-  const trG = $("transitions"); clear(trG);
+function _buildTransitions(s) {
+  const trG = $("transitions");
+  for (const t of s.net.transitions) {
+    const g = el("g", {
+      transform: `translate(${t.layout.x},${t.layout.y})`,
+      "data-id": t.id, "data-kind": "transition",
+    });
+    g.classList.add("node");
+    g.appendChild(el("rect", {
+      class: "transition",
+      x: -TR_W / 2, y: -TR_H / 2, rx: 8, ry: 8,
+      width: TR_W, height: TR_H,
+    }));
+    g.appendChild(el("text", {
+      class: "transition-label", x: 0, y: -2,
+    }));
+    g.appendChild(el("text", {
+      class: "transition-phase", x: 0, y: 12,
+    }));
+    g.appendChild(el("g", { class: "transition-dynamic" }));
+    trG.appendChild(g);
+  }
+}
+
+function _updateTransitions(s) {
+  const trG = $("transitions");
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-  // A transition can have many concurrent firings — group instances by tid.
-  const runningByTr = new Map();   // tid -> [instance, …]
+  const runningByTr = new Map();
   const failedByTr  = new Set();
   for (const i of (s.instances || [])) {
     if (i.state === "running") {
@@ -195,9 +259,12 @@ function renderTransitions(s) {
   }
 
   for (const t of s.net.transitions) {
-    const x = t.layout.x, y = t.layout.y;
+    const g = trG.querySelector(`[data-id="${t.id}"]`);
+    if (!g) continue;
+    g.setAttribute("transform", `translate(${t.layout.x},${t.layout.y})`);
+
     const insts = runningByTr.get(t.id) || [];
-    const inst = insts[0];   // representative for label/phase text
+    const inst = insts[0];
     const enabled = enabledIds.has(t.id) && !inst;
     const failed  = failedByTr.has(t.id);
     const manualPending = inst && inst.phase_manual && inst.phase_remaining < 0;
@@ -209,31 +276,17 @@ function renderTransitions(s) {
     if (manualPending)  cls.push("manual-pending");
     if (state.selection?.kind === "transition" && state.selection.id === t.id)
       cls.push("selected");
+    g.querySelector("rect").setAttribute("class", cls.join(" "));
 
-    const g = el("g", {
-      transform: `translate(${x},${y})`,
-      "data-id": t.id, "data-kind": "transition",
-    });
-    g.classList.add("node");
-    g.appendChild(el("rect", {
-      class: cls.join(" "),
-      x: -TR_W / 2, y: -TR_H / 2, rx: 8, ry: 8,
-      width: TR_W, height: TR_H,
-    }));
-    g.appendChild(el("text", {
-      class: "transition-label", x: 0, y: -2, text: t.label,
-    }));
-    g.appendChild(el("text", {
-      class: "transition-phase", x: 0, y: 12,
-      text: inst
-        ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `${inst.phase_elapsed}/${inst.phase_duration}`}`
-              + (insts.length > 1 ? ` ×${insts.length}` : "")
-        : t.phases.map(p => p.name).join(" → "),
-    }));
+    g.querySelector(".transition-label").textContent = t.label;
+    g.querySelector(".transition-phase").textContent = inst
+      ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `${inst.phase_elapsed}/${inst.phase_duration}`}`
+            + (insts.length > 1 ? ` ×${insts.length}` : "")
+      : t.phases.map(p => p.name).join(" → ");
 
-    // Stack one tiny progress bar per concurrent firing along the bottom
-    // edge of the transition rect, so the operator can see at a glance
-    // how many parallel firings are alive and how far each has gone.
+    // Replace dynamic content (progress bars + held tokens).
+    const dyn = g.querySelector(".transition-dynamic");
+    clear(dyn);
     if (insts.length > 0) {
       const barH = 2.2, gap = 1.2;
       const barW = TR_W - 12;
@@ -243,39 +296,27 @@ function renderTransitions(s) {
         const isManual = i.phase_remaining < 0;
         const frac = progressFraction(i.total_elapsed, i.total_duration);
         const yOff = baseY + idx * (barH + gap);
-        g.appendChild(el("rect", {
+        dyn.appendChild(el("rect", {
           class: "tr-progress-bg",
           x: -barW / 2, y: yOff, width: barW, height: barH, rx: 1,
         }));
-        g.appendChild(el("rect", {
+        dyn.appendChild(el("rect", {
           class: "tr-progress-bar" + (isManual ? " manual" : ""),
           x: -barW / 2, y: yOff, width: barW * frac, height: barH, rx: 1,
         }));
       });
-    }
 
-    // Held tokens for each concurrent firing, drawn ABOVE the rectangle
-    // as small bubbles so they never cover the label and so multiple
-    // firings of the same transition can sit side-by-side. Each bubble
-    // is a single segmented disc whose slices are the *leaf* tokens the
-    // firing is currently holding (raw consumed tokens — and, if a
-    // consumed token is itself a composite, its parts) — so the user
-    // sees one shape per firing rather than N adjacent circles.
-    if (insts.length > 0) {
       const HELD_R = 9;
       const gapH   = 4;
       const stride = HELD_R * 2 + gapH;
       const totalW = insts.length * stride - gapH;
       const baseX  = -totalW / 2 + HELD_R;
-      const heldY  = -TR_H / 2 - HELD_R - 4;   // just above the rectangle
+      const heldY  = -TR_H / 2 - HELD_R - 4;
       insts.forEach((i, idx) => {
         const cx = baseX + idx * stride;
-        const heldComposite = synthHeldComposite(i);
-        drawSingleToken(g, heldComposite, cx, heldY, HELD_R);
+        drawSingleToken(dyn, synthHeldComposite(i), cx, heldY, HELD_R);
       });
     }
-
-    trG.appendChild(g);
   }
 }
 
@@ -837,6 +878,7 @@ async function init() {
     state.selection = null;
     state.scrubFrame = null;
     state._eventsCache = null;
+    state._svgBuilt = false;
     await api.reset(ev.target.value);
   });
 
@@ -845,6 +887,7 @@ async function init() {
   $("btnReset").addEventListener("click", async () => {
     state.scrubFrame = null; state.selection = null;
     state._eventsCache = null;
+    state._svgBuilt = false;
     await api.reset();
   });
   // Auto = scheduler-fires + tick at interval; Run = tick only at interval.
