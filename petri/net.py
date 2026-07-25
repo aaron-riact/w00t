@@ -89,6 +89,10 @@ class InputArc:
 class OutputArc:
     place: str
     expr: OutputExpr
+    # If set, this output arc only fires when a token bound in the
+    # transition has `resource_id == guard`. Same principle as CPN
+    # arc expressions — a simple conditional routing predicate.
+    guard: Optional[str] = None
     # Display hint: arc represents a resource returning home; the UI may
     # toggle these off to declutter.
     is_return: bool = False
@@ -98,7 +102,10 @@ class OutputArc:
             e: Dict[str, Any] = {"ref": self.expr.name}
         else:
             e = {"pack": list(self.expr.roles), "kind": self.expr.kind}
-        return {"place": self.place, "expr": e, "is_return": self.is_return}
+        d: Dict[str, Any] = {"place": self.place, "expr": e, "is_return": self.is_return}
+        if self.guard is not None:
+            d["guard"] = self.guard
+        return d
 
 
 # --------------------------------------------------------------------------- #
@@ -257,10 +264,13 @@ class PetriNet:
                     d["min_age"] = arc.min_age
                 out.append(d)
             for arc in t.produce:
-                out.append({
+                d: Dict[str, Any] = {
                     "src": t.id, "dst": arc.place, "kind": "out",
                     "is_return": arc.is_return,
-                })
+                }
+                if arc.guard is not None:
+                    d["guard"] = arc.guard
+                out.append(d)
         return out
 
     def with_layout(self, layouts: Mapping[str, Mapping[str, float]]) -> "PetriNet":

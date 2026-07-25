@@ -4,7 +4,8 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, PetriEngine, Phase, ResourcePool, ResourceToken, Token,
+    Flow, InputArc, OutputArc, PetriEngine, Phase, Ref, ResourcePool,
+    ResourceToken, Token, Transition,
     FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
 )
@@ -395,6 +396,106 @@ def test_at_age_zero_resets_age() -> None:
     assert fresh.id == aged.id
     # No-op when already zero (returns same instance, cheap fast-path).
     assert fresh.at_age_zero() is fresh
+
+
+# --------------------------------------------------------------------------- #
+# Arc guards (output-routing predicates)                                      #
+# --------------------------------------------------------------------------- #
+
+def test_guard_routes_output_to_matching_place() -> None:
+    """A transition with two guarded output arcs routes the token to the
+    place whose guard matches the resource_id in the binding."""
+    f = Flow()
+    f.place("src")
+    f.place("dest_a")
+    f.place("dest_b")
+    f.net.add_transition(Transition(
+        id="route",
+        consume=[InputArc(place="src", bind="x")],
+        produce=[
+            OutputArc(place="dest_a", expr=Ref("x"), guard="CNC_A"),
+            OutputArc(place="dest_b", expr=Ref("x"), guard="CNC_B"),
+        ],
+        phases=[Phase("run", 1)],
+    ))
+    tok = ResourceToken(resource_type="cnc", resource_id="CNC_A")
+    f.net.places["src"].add(tok)
+
+    eng = PetriEngine(f.build())
+    eng.fire("route")
+    eng.tick()
+
+    assert len(f.net.places["dest_a"].tokens) == 1
+    assert len(f.net.places["dest_b"].tokens) == 0
+    assert f.net.places["dest_a"].tokens[0].id == tok.id
+
+
+def test_guard_skips_non_matching_arc() -> None:
+    """When no token in the binding matches a guard, that arc does not fire."""
+    f = Flow()
+    f.place("src")
+    f.place("dest_a")
+    f.place("dest_b")
+    f.net.add_transition(Transition(
+        id="route",
+        consume=[InputArc(place="src", bind="x")],
+        produce=[
+            OutputArc(place="dest_a", expr=Ref("x"), guard="CNC_A"),
+            OutputArc(place="dest_b", expr=Ref("x"), guard="CNC_B"),
+        ],
+        phases=[Phase("run", 1)],
+    ))
+    f.net.places["src"].add(Token(kind="part"))
+
+    eng = PetriEngine(f.build())
+    eng.fire("route")
+    eng.tick()
+
+    assert len(f.net.places["dest_a"].tokens) == 0
+    assert len(f.net.places["dest_b"].tokens) == 0
+
+
+def test_guards_with_composite_binding_check_parts() -> None:
+    """A guarded output arc can match a ResourceToken buried inside a
+    composite that was consumed (and bound) without unpacking."""
+    f = Flow()
+    f.place("src")
+    f.place("dest_a")
+    f.place("dest_b")
+    f.transition(
+        "route",
+        consume=[consume("src", "held")],
+        produce=[
+            OutputArc(place="dest_a", expr=Ref("held"), guard="CNC_A"),
+            OutputArc(place="dest_b", expr=Ref("held"), guard="CNC_B"),
+        ],
+        phases=[Phase("run", 1)],
+    )
+    part = Token(kind="part")
+    cnc = ResourceToken(resource_type="cnc", resource_id="CNC_B")
+    composite = pack({"part": part, "cnc": cnc})
+    f.net.places["src"].add(composite)
+
+    eng = PetriEngine(f.build())
+    eng.fire("route")
+    eng.tick()
+
+    assert len(f.net.places["dest_a"].tokens) == 0
+    assert len(f.net.places["dest_b"].tokens) == 1
+    assert f.net.places["dest_b"].tokens[0].id == composite.id
+
+
+def test_guard_is_serialized_in_output_arc_to_dict() -> None:
+    arc = OutputArc(place="p", expr=Ref("x"), guard="CNC_A")
+    d = arc.to_dict()
+    assert d["guard"] == "CNC_A"
+
+
+def test_guard_is_optional_defaults_to_none() -> None:
+    arc = OutputArc(place="p", expr=Ref("x"))
+    assert arc.guard is None
+    d = arc.to_dict()
+    assert "guard" not in d
 
 
 # --------------------------------------------------------------------------- #

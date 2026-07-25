@@ -361,10 +361,36 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Output materialisation                                             #
     # ------------------------------------------------------------------ #
+    def _guard_matches(self, guard: str, binding: Mapping[str, Token]) -> bool:
+        """True if any token in *binding* has resource_id == *guard*.
+
+        This is the simplest possible guard model — a conditional CPN arc
+        expression that predicates on a single attribute.  We check every
+        bound token (including parts of composites) for a matching
+        resource_id.
+        """
+        for tok in binding.values():
+            if self._resource_id_matches(tok, guard):
+                return True
+        return False
+
+    @staticmethod
+    def _resource_id_matches(tok: Token, guard: str) -> bool:
+        if isinstance(tok, ResourceToken) and tok.resource_id == guard:
+            return True
+        if tok.is_composite:
+            return any(
+                PetriEngine._resource_id_matches(part, guard)
+                for part in tok.parts.values()
+            )
+        return False
+
     def _complete(self, inst: TransitionInstance) -> None:
         t = self.net.transitions[inst.transition_id]
         produced: List[Tuple[str, Token]] = []
         for arc in t.produce:
+            if arc.guard is not None and not self._guard_matches(arc.guard, inst.binding):
+                continue  # guard predicate not satisfied — skip this arc
             tok = self._materialise(arc, inst.binding).at_age_zero()
             self.net.places[arc.place].add(tok)
             produced.append((arc.place, tok))

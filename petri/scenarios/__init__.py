@@ -136,9 +136,13 @@ def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
         expr = Pack(tuple(spec["pack"]), kind=str(spec.get("kind", "composite")))
     else:
         raise ScenarioLoadError(f"output arc must specify ref or pack: {dict(spec)}")
+    guard = spec.get("guard")
+    if guard is not None and not isinstance(guard, str):
+        raise ScenarioLoadError(f"output arc guard must be a string, got {type(guard).__name__}")
     return OutputArc(
         place=str(spec["place"]),
         expr=expr,
+        guard=str(guard) if guard is not None else None,
         is_return=bool(spec.get("is_return", False)),
     )
 
