@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from petri import FirstAvailable, PetriEngine, ResourceToken, RoundRobin
-from petri.scenarios import list_scenarios, load_scenario
+from petri.scenarios import dump_scenario, list_scenarios, load_scenario
 
 
 SCENARIOS = list_scenarios()
@@ -156,3 +156,47 @@ def test_robot_paths_through_washer() -> None:
     assert len(net.places["output"].tokens) == 5
     assert len(net.places["robot_free"].tokens) == 1
     assert len(net.places["washer_free"].tokens) == 1
+
+
+def test_dump_scenario_round_trips_positions(tmp_path: Path) -> None:
+    src = SCENARIOS["machine_tending"]
+    net = load_scenario(src)
+
+    from dataclasses import replace
+    orig_x = net.transitions["pick"].layout.x
+    net.transitions["pick"].layout = replace(net.transitions["pick"].layout, x=999)
+
+    dst = tmp_path / "test.yaml"
+    dst.write_text(src.read_text())
+    dump_scenario(net, dst)
+
+    reloaded = load_scenario(dst)
+    assert reloaded.transitions["pick"].layout.x == 999
+    assert reloaded.transitions["pick"].layout.y == net.transitions["pick"].layout.y
+    for pid, p in net.places.items():
+        rp = reloaded.places[pid]
+        assert rp.layout.x == p.layout.x
+        assert rp.layout.y == p.layout.y
+    for tid, t in net.transitions.items():
+        rt = reloaded.transitions[tid]
+        assert rt.layout.x == t.layout.x
+        assert rt.layout.y == t.layout.y
+
+
+def test_dump_scenario_preserves_non_position_fields(tmp_path: Path) -> None:
+    src = SCENARIOS["machine_tending"]
+    net = load_scenario(src)
+    dst = tmp_path / "test.yaml"
+    dst.write_text(src.read_text())
+    dump_scenario(net, dst)
+    reloaded = load_scenario(dst)
+
+    assert reloaded.name == net.name
+    assert reloaded.description == net.description
+    assert set(reloaded.places) == set(net.places)
+    assert set(reloaded.transitions) == set(net.transitions)
+    for tid, t in net.transitions.items():
+        rt = reloaded.transitions[tid]
+        assert len(rt.consume) == len(t.consume)
+        assert len(rt.produce) == len(t.produce)
+        assert len(rt.phases) == len(t.phases)

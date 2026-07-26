@@ -183,3 +183,40 @@ def _build_token(spec: Mapping[str, Any]) -> Token:
 def _freeze(d: Mapping[str, Any]):
     from types import MappingProxyType
     return MappingProxyType(dict(d))
+
+
+# --------------------------------------------------------------------------- #
+# Serializer — write current layout back to YAML                              #
+# --------------------------------------------------------------------------- #
+
+def dump_scenario(net: PetriNet, path: Path) -> None:
+    """Write *net* out as a YAML file, using *path* as a template for structure.
+
+    The existing YAML is parsed, then place/transition/merge positions are
+    overwritten with the current values from *net*, and the result is written
+    back.  Comments are not preserved.
+    """
+    raw = yaml.safe_load(path.read_text())
+    if not isinstance(raw, dict):
+        raise ScenarioLoadError(f"{path}: top-level must be a mapping")
+
+    for pid, spec in (raw.get("places") or {}).items():
+        p = net.places.get(pid)
+        if p is not None:
+            spec["x"] = p.layout.x
+            spec["y"] = p.layout.y
+
+    for tid, spec in (raw.get("transitions") or {}).items():
+        t = net.transitions.get(tid)
+        if t is not None:
+            spec["x"] = t.layout.x
+            spec["y"] = t.layout.y
+
+    for mid, spec in (raw.get("merges") or {}).items():
+        m = net.merges.get(mid)
+        if m is not None:
+            spec["x"] = m.layout.x
+            spec["y"] = m.layout.y
+
+    with open(path, "w") as f:
+        yaml.dump(raw, f, sort_keys=False, default_flow_style=None, allow_unicode=True)
