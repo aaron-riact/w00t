@@ -338,9 +338,20 @@ def test_yael_optional_parsing_from_yaml_dict() -> None:
     arc = _build_input_arc({"place": "p", "bind": "x", "unpack": {"a": "x", "?b": "y"}})
     assert arc.unpack == {"a": "x", "b": "y"}
     assert arc.optional_roles == {"b"}
-# --------------------------------------------------------------------------- #
 
-def test_robot_is_unavailable_while_holding_a_part() -> None:
+
+def test_yael_optional_inline_flow_sequence() -> None:
+    """YAML `unpack: [vise, ?part, ts]` — ?part becomes {part: None} dict."""
+    from petri.scenarios import _build_input_arc
+    import yaml
+    raw = yaml.safe_load("unpack: [vise, ?part, ts]")
+    arc = _build_input_arc({"place": "p", "bind": "x", "unpack": raw["unpack"]})
+    assert arc.unpack == {"vise": "vise", "part": "part", "ts": "ts"}
+    assert arc.optional_roles == {"part"}
+
+
+# --------------------------------------------------------------------------- #
+# Resource semantics                                                          #
     """Two parts; one robot. After pick, the robot is INSIDE the held composite,
     so it's not in the free pool — second pick can't fire."""
     f = Flow()

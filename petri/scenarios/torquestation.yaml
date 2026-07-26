@@ -35,7 +35,7 @@ transitions:
     phases: [{name: grasp, duration: 1}]
     consume:
       - {place: tsEmpty,    bind: ts}
-      - {place: v1done,     bind: held, unpack: [vise, part]}
+      - {place: v1done,     bind: held, unpack: [vise, ?part]}
       - {place: robot_free, bind: robot}
     produce:
       - {place: tsV1done,   pack: [vise, part, ts]}

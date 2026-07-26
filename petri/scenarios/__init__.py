@@ -145,11 +145,16 @@ def _build_input_arc(spec: Mapping[str, Any]) -> InputArc:
     if isinstance(raw_unpack, list):
         unpack = {}
         for r in raw_unpack:
-            if isinstance(r, str) and r.startswith("?"):
+            if isinstance(r, dict):
+                # YAML parses ?part in a flow sequence as {part: None}
+                # because ? is the complex-key marker.  Extract the key.
+                role = next(iter(r))
+                optional.add(role)
+            elif isinstance(r, str) and r.startswith("?"):
                 role = r[1:]
                 optional.add(role)
             else:
-                role = r
+                role = str(r)
             unpack[role] = role
     elif isinstance(raw_unpack, dict):
         unpack = {}
