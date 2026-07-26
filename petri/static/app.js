@@ -493,6 +493,11 @@ function _buildTransitions(s) {
     });
     g.classList.add("node");
     g.appendChild(el("rect", {
+      class: "transition-bg",
+      x: -TR_W / 2, y: -TR_H / 2, rx: 8, ry: 8,
+      width: TR_W, height: TR_H,
+    }));
+    g.appendChild(el("rect", {
       class: "transition",
       x: -TR_W / 2, y: -TR_H / 2, rx: 8, ry: 8,
       width: TR_W, height: TR_H,
@@ -539,7 +544,9 @@ function _updateTransitions(s) {
     if (manualPending)  cls.push("manual-pending");
     if (state.selection?.kind === "transition" && state.selection.id === t.id)
       cls.push("selected");
-    g.querySelector("rect").setAttribute("class", cls.join(" "));
+    const rects = g.querySelectorAll("rect");
+    rects[0].setAttribute("class", "transition-bg " + cls.join(" "));
+    rects[1].setAttribute("class", "transition-tint " + cls.join(" "));
 
     g.querySelector(".transition-label").textContent = t.label;
     g.querySelector(".transition-phase").textContent = inst

@@ -106,7 +106,8 @@ body {
 #graph { width: 100%; height: 100%; }
 #graph.editing { cursor: grab; }
 #graph.editing .place,
-#graph.editing .transition { cursor: grab; }
+#graph.editing .transition-bg,
+#graph.editing .transition-tint { cursor: grab; }
 #graph.editing .dragging { cursor: grabbing; }
 
 .side {
@@ -279,18 +280,24 @@ body {
   pointer-events: none; user-select: none; font-weight: 700;
 }
 
-.transition {
+.transition-bg {
   fill: var(--bg-card); stroke: var(--muted); stroke-width: 2;
-  cursor: pointer; transition: all .15s;
+  cursor: pointer; transition: stroke .15s;
 }
-.transition.enabled { stroke: var(--ok); fill: rgba(52,211,153,0.12); }
-.transition.running { stroke: var(--info); fill: rgba(56,189,248,0.18); }
-.transition.failed  { stroke: var(--danger); fill: rgba(248,113,113,0.18); }
-.transition.manual-pending { stroke: var(--warn); fill: rgba(251,191,36,0.18); }
-/* Selection is a halo so an active-and-selected transition still shows
-   its state-driven stroke colour clearly underneath. */
-.transition.selected { filter: drop-shadow(0 0 6px var(--pink)); }
-.transition.enabled:hover {
+.transition-bg.enabled { stroke: var(--ok); }
+.transition-bg.running { stroke: var(--info); }
+.transition-bg.failed  { stroke: var(--danger); }
+.transition-bg.manual-pending { stroke: var(--warn); }
+.transition-bg.selected { filter: drop-shadow(0 0 6px var(--pink)); }
+.transition-tint {
+  fill: none; cursor: pointer; pointer-events: none;
+  transition: fill .15s;
+}
+.transition-tint.enabled { fill: rgba(52,211,153,0.12); }
+.transition-tint.running { fill: rgba(56,189,248,0.18); }
+.transition-tint.failed  { fill: rgba(248,113,113,0.18); }
+.transition-tint.manual-pending { fill: rgba(251,191,36,0.18); }
+.transition-bg.enabled:hover {
   filter: drop-shadow(0 0 10px rgba(52,211,153,0.5));
 }
 .transition-label {
@@ -333,7 +340,7 @@ body {
   0%,100% { opacity: 1; }
   50%     { opacity: 0.78; }
 }
-.transition.running:hover { animation: pulse-soft 3s ease-in-out infinite; }
+.transition-bg.running:hover { animation: pulse-soft 3s ease-in-out infinite; }
 
 /* Flash toast in top-right corner */
 #toast {
