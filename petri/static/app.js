@@ -147,6 +147,11 @@ let _accumulatedEvents = [];        // full event log, grown from SSE deltas
 let _accumulatedMaxSeq = -1;        // highest seq we've appended
 let _bootstrapping = false;         // guard for the one-time /api/events fetch
 
+function _isArcHidden(arc) {
+  return (state.resState >= 1 && arc.is_return)
+      || (state.resState >= 2 && arc.is_resource);
+}
+
 function _pulseFromEvents(s) {
   if (s.event_count === 0 || _lastEventSeq >= s.event_count) _lastEventSeq = -1;
   for (const ev of (s.events || [])) {
@@ -178,7 +183,7 @@ function _pulseFromEvents(s) {
         if (animateTokenAlongArc(arc, tok, s, cb)) arcCount++;
       };
       for (const arc of s.net.arcs) {
-        if (arc.dst === ev.payload.transition_id && arc.kind === "in") {
+        if (arc.dst === ev.payload.transition_id && arc.kind === "in" && !_isArcHidden(arc)) {
           pulseArc(arc);
           animate(arc, animTok, done);
           if (s.net.merges?.some(m => m.id === arc.src)) {
@@ -206,7 +211,7 @@ function _pulseFromEvents(s) {
       };
       for (const arc of s.net.arcs) {
         if (arc.src === ev.payload.transition_id && arc.kind === "out"
-            && producedPlaces.has(arc.dst)) {
+            && producedPlaces.has(arc.dst) && !_isArcHidden(arc)) {
           pulseArc(arc);
           const prod = produced.find(p => p.place === arc.dst);
           if (prod) {
