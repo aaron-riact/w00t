@@ -200,3 +200,34 @@ def test_dump_scenario_preserves_non_position_fields(tmp_path: Path) -> None:
         assert len(rt.consume) == len(t.consume)
         assert len(rt.produce) == len(t.produce)
         assert len(rt.phases) == len(t.phases)
+
+
+def test_marking_composite_token(tmp_path: Path) -> None:
+    src = SCENARIOS["machine_tending"]
+    raw = src.read_text()
+    composite_marking = """
+  tsEmpty:
+    - parts:
+        vice: {resource: vice, id: V1}
+        part: {label: P0}
+"""
+    # Append composite marking to a copy — place tsEmpty doesn't exist in
+    # machine_tending, so we add it.
+    import yaml
+    data = yaml.safe_load(raw)
+    data.setdefault("places", {})["tsEmpty"] = {"label": "test", "x": 0, "y": 0}
+    data["marking"]["tsEmpty"] = yaml.safe_load(composite_marking)["tsEmpty"]
+
+    dst = tmp_path / "composite.yaml"
+    with open(dst, "w") as f:
+        yaml.dump(data, f, sort_keys=False)
+
+    net = load_scenario(dst)
+    toks = list(net.places["tsEmpty"].tokens)
+    assert len(toks) == 1
+    t = toks[0]
+    assert t.is_composite
+    assert set(t.parts) == {"vice", "part"}
+    assert t.parts["vice"].resource_type == "vice"
+    assert t.parts["vice"].resource_id == "V1"
+    assert t.parts["part"].data["label"] == "P0"

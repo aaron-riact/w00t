@@ -30,6 +30,7 @@ intentionally minimal — every field maps 1:1 to a dataclass in `petri.net`:
 from __future__ import annotations
 
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 
 import yaml
@@ -166,13 +167,22 @@ def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
 
 
 def _build_token(spec: Mapping[str, Any]) -> Token:
-    """Initial-marking token spec — `resource:` makes it a ResourceToken."""
+    """Initial-marking token spec — `resource:` makes a ResourceToken,
+    `parts:` makes a composite token whose sub-tokens are built recursively."""
     if "resource" in spec:
         return ResourceToken(
             resource_type=str(spec["resource"]),
             resource_id=str(spec.get("id", "")),
             data=_freeze({k: v for k, v in spec.items()
-                          if k not in {"resource", "id"}}),
+                          if k not in {"resource", "id", "parts"}}),
+        )
+    if "parts" in spec:
+        sub = {k: _build_token(v) for k, v in spec["parts"].items()}
+        return Token(
+            kind=str(spec.get("kind", "composite")),
+            data=_freeze({k: v for k, v in spec.items()
+                          if k not in {"kind", "parts"}}),
+            parts=MappingProxyType(sub),
         )
     return Token(
         kind=str(spec.get("kind", "part")),
@@ -181,7 +191,6 @@ def _build_token(spec: Mapping[str, Any]) -> Token:
 
 
 def _freeze(d: Mapping[str, Any]):
-    from types import MappingProxyType
     return MappingProxyType(dict(d))
 
 
