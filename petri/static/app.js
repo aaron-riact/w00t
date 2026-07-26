@@ -28,7 +28,7 @@ const state = {
   live: null,        // last snapshot from SSE
   scrubFrame: null,  // null | int  (0 = initial, N = after event #(N-1))
   selection: null,   // {kind:"place"|"transition"|"resource", id} | null
-  showReturns: false,
+  resState: 1,      // 0=all, 1=resources no returns, 2=part flow only
   editMode: false,
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
   _svgBuilt: false,   // true once the static SVG structure has been created
@@ -354,7 +354,10 @@ function _buildArcs(s) {
 
 function _updateArcs(s) {
   const arcsG = $("arcs");
-  arcsG.classList.toggle("hide-returns", !state.showReturns);
+  const placesG = $("places");
+  arcsG.classList.toggle("hide-returns", state.resState >= 1);
+  arcsG.classList.toggle("hide-resources", state.resState >= 2);
+  placesG.classList.toggle("hide-resources", state.resState >= 2);
 
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
   const runningTr  = new Set((s.instances || [])
@@ -396,6 +399,7 @@ function _buildPlaces(s) {
       transform: `translate(${p.layout.x},${p.layout.y})`,
       "data-id": p.id, "data-kind": "place",
     });
+    if (p.resource_pool) g.dataset.resource = "";
     g.classList.add("node");
     g.appendChild(el("circle", {
       class: "place", r: PLACE_R, cx: 0, cy: 0,
@@ -1431,8 +1435,19 @@ async function init() {
   });
   $("scrub").addEventListener("input", (e) => scrubTo(parseInt(e.target.value, 10)));
 
-  $("toggleReturns").addEventListener("change", (e) => {
-    state.showReturns = e.target.checked;
+  const RES_LABELS = [["all", "Show all arcs"], ["res", "Show resources, hide returns"], ["part", "Show part flow only"]];
+  {
+    const [label, title] = RES_LABELS[state.resState];
+    const btn = $("toggleResources");
+    btn.textContent = label;
+    btn.title = title;
+  }
+  $("toggleResources").addEventListener("click", () => {
+    state.resState = (state.resState + 1) % 3;
+    const [label, title] = RES_LABELS[state.resState];
+    const btn = $("toggleResources");
+    btn.textContent = label;
+    btn.title = title;
     render();
   });
 

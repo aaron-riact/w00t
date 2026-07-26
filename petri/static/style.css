@@ -335,6 +335,8 @@ body {
 }
 .age-ring.ready { stroke: var(--ok); stroke-width: 2; }
 #arcs.hide-returns .arc.return { display: none; }
+#arcs.hide-resources .arc.resource { display: none; }
+#places.hide-resources [data-resource] { display: none; }
 
 /* slow, less-anxious pulse — only on hover, so the eye can rest. */
 @keyframes pulse-soft {
