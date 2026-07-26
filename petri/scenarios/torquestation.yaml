@@ -67,8 +67,9 @@ transitions:
       - {place: gripper_free, bind: gripper}
       - {place: tsV1empty,    bind: ts}
     produce:
-      - {place: tsV1raw,         pack: [rawpart, ts]}
-      - {place: robot_free,      ref: robot,   is_return: true}
+      - {place: tsV1raw,      pack: [rawpart, ts]}
+      - {place: robot_free,   ref: robot,   is_return: true}
+      - {place: gripper_free, ref: gripper, is_return: true}
 
 
   loadV1:
