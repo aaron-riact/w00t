@@ -16,6 +16,7 @@ places:
   gripperP1:     {label: "Gripper part 1",     x:  369, y: 258}
   tsEmpty:       {label: "TS empty",           x:  979, y:  18}
   tsV2done:      {label: "TS vise 2 done",     x:  756, y: 341}
+  tsV2empty:     {label: "TS vise 2 empty",    x:  756, y: 361}
   tsV2raw:       {label: "TS vise 2 raw",      x:  774, y: 472}
   output:        {label: "output bin",         x:  337, y: 410}
 
@@ -29,7 +30,7 @@ places:
 transitions:
 
   unloadCNCV1:
-    label: "unload v1"
+    label: "unload CNC v1"
     x: 509
     y:  16
     phases: [{name: grasp, duration: 1}]
@@ -92,12 +93,12 @@ transitions:
     y: 310
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: v2done,     bind: held, unpack: {vise: vise, part: donepart}}
+      - {place: v2done,     bind: held, unpack: {vise: vise, "?part": donepart}}
       - {place: robot_free, bind: robot}
       - {place: tsEmpty,    bind: ts}
     produce:
       - {place: tsV2done,   pack: [vise, donepart, ts], guard: "?donepart"}
-      - {place: tsEmpty,    pack: [vise, ts],           guard: "?!donepart"}
+      - {place: tsV2empty,  pack: [vise, ts], guard: "?!donepart"}
       - {place: robot_free, ref: robot, is_return: true}
 
   unloadTSV2:
@@ -106,16 +107,28 @@ transitions:
     y: 426
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: gripper_free,  bind: other_gripper}
+      - {place: gripper_free,  bind: gripper}
+      - {place: tsV2done,      bind: held2, unpack: [vise, donepart, ts]}
+      - {place: robot_free,    bind: robot}
+    produce:
+      - {place: tsV2empty,    pack: [vise, ts]}
+      - {place: robot_free,   ref: robot, is_return: true}
+      - {place: output,       ref: donepart}
+      - {place: gripper_free, ref: gripper, is_return: true}
+
+  loadTSV2:
+    label: "load TS v2"
+    x: 498
+    y: 446
+    phases: [{name: place, duration: 1}]
+    consume:
       - {place: gripperP1,  bind: held, unpack: [part, gripper]}
-      - {place: tsV2done,   bind: held2, unpack: [vise, donepart, ts]}
+      - {place: tsV2empty,  bind: held2, unpack: [vise, ts]}
       - {place: robot_free, bind: robot}
     produce:
       - {place: tsV2raw,      pack: [vise, part, ts]}
       - {place: robot_free,   ref: robot, is_return: true}
-      - {place: output,       ref: donepart}
       - {place: gripper_free, ref: gripper, is_return: true}
-      - {place: gripper_free, ref: other_gripper, is_return: true}
 
   loadCNCV2:
     label: "load CNC v2"
@@ -151,7 +164,7 @@ marking:
   v1done:
     - parts:
         vise: {resource: vise, id: V1}
-  v2done:
+  v2raw:
     - parts:
         vise: {resource: vise, id: V2}
   source:
