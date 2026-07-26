@@ -1432,18 +1432,19 @@ async function init() {
     if (!state.editMode) await flushLayout();
   });
 
-  $("layoutActions").addEventListener("change", async (e) => {
-    const action = e.target.value;
-    e.target.value = "";
-    if (!action) return;
+  $("btnSaveYaml").addEventListener("click", async () => {
     try {
-      if (action === "save-yaml") {
-        await _post("/api/layout/save-to-yaml");
-        flash("Layout saved to YAML");
-      } else if (action === "compress") {
-        await _post("/api/layout/compress");
-        flash("Layout history compressed");
-      }
+      await _post("/api/layout/save-to-yaml");
+      flash("Layout saved to YAML");
+    } catch (err) {
+      flash(err.message, "warn");
+    }
+  });
+
+  $("btnCompress").addEventListener("click", async () => {
+    try {
+      await _post("/api/layout/compress");
+      flash("Layout history compressed");
     } catch (err) {
       flash(err.message, "warn");
     }

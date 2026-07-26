@@ -40,13 +40,8 @@
         <input id="toggleEdit" type="checkbox" />
         <span>edit</span>
       </label>
-      <label class="layout-actions" title="Layout actions">
-        <select id="layoutActions">
-          <option value="">Layout…</option>
-          <option value="save-yaml">Save to YAML</option>
-          <option value="compress">Compress history</option>
-        </select>
-      </label>
+      <button id="btnSaveYaml" class="btn small" title="Save current node positions to the YAML file">Save YAML</button>
+      <button id="btnCompress" class="btn small" title="Compress layout history (keep only latest position per node)">Compress</button>
     </div>
     <div class="meta">
       tick <strong id="tick">0</strong>
