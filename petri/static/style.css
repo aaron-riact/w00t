@@ -318,7 +318,8 @@ body {
   transition: stroke .15s, color .15s;
 }
 .arc.live { stroke: var(--accent); color: var(--accent); }
-.arc.return { stroke-dasharray: 4 3; opacity: 0.35; stroke-width: 1; }
+.arc.resource { opacity: 0.5; stroke-width: 1; }
+.arc.return { stroke-dasharray: 4 3; }
 .arc.merge-in { stroke-dasharray: 6 3; stroke: var(--accent); opacity: 0.6; }
 .arc-label {
   fill: var(--warn); font-size: 9px; text-anchor: middle;

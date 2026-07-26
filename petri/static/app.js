@@ -323,7 +323,10 @@ function _buildArcs(s) {
     if (!src || !dst) continue;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
     const isMergeIn = a.kind === "merge_in";
-    const cls = isMergeIn ? "arc merge-in" : a.is_return ? "arc return" : "arc";
+    const cls = isMergeIn ? "arc merge-in"
+      : a.is_return ? "arc resource return"
+      : a.is_resource ? "arc resource"
+      : "arc";
     const marker = isMergeIn ? "url(#arrow)" : a.is_return ? "url(#arrow-return)" : "url(#arrow)";
     arcsG.appendChild(el("line", {
       "data-src": a.src, "data-dst": a.dst,

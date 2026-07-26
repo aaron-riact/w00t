@@ -377,17 +377,21 @@ class PetriNet:
         out: List[Dict[str, Any]] = []
         for t in self.transitions.values():
             for arc in t.consume:
+                src_place = self.places.get(arc.place)
                 d: Dict[str, Any] = {
                     "src": arc.place, "dst": t.id, "kind": "in",
                     "bind": arc.bind, "is_return": False,
+                    "is_resource": bool(src_place and src_place.resource_pool),
                 }
                 if arc.min_age:
                     d["min_age"] = arc.min_age
                 out.append(d)
             for arc in t.produce:
+                dst_place = self.places.get(arc.place)
                 d: Dict[str, Any] = {
                     "src": t.id, "dst": arc.place, "kind": "out",
                     "is_return": arc.is_return,
+                    "is_resource": bool(dst_place and dst_place.resource_pool),
                 }
                 if arc.guard is not None:
                     d["guard"] = arc.guard
