@@ -246,19 +246,39 @@ class PetriEngine:
     @staticmethod
     def _eval_condition_term(term: str, binding: Mapping[str, Token], net: PetriNet) -> bool:
         t = term.strip()
+        if t.startswith("?!"):
+            name = t[2:]
+            if "." in name:
+                place, role = name.split(".", 1)
+                if place in net.places:
+                    return not any(role in tok.parts for tok in net.places[place].tokens)
+            return name not in binding
         if t.startswith("?"):
-            return t[1:] in binding
+            name = t[1:]
+            if "." in name:
+                place, role = name.split(".", 1)
+                if place in net.places:
+                    return any(role in tok.parts for tok in net.places[place].tokens)
+            return name in binding
         if t.startswith("!"):
             pid = t[1:]
             return len(net.places[pid].tokens) == 0
+        if t.startswith("$"):
+            parts = t[1:].split(maxsplit=1)
+            if len(parts) == 2:
+                var_name, resource_id = parts[0].strip(), parts[1].strip()
+                tok = binding.get(var_name)
+                if tok is not None:
+                    return PetriEngine._resource_id_matches(tok, resource_id)
+            return False
         return bool(net.places[t].tokens)
 
     def _check_condition(self, t: Transition, binding: Mapping[str, Token]) -> bool:
         if not t.condition:
             return True
         return any(
-            self._eval_condition_term(term, binding, self.net)
-            for term in t.condition.split("|")
+            all(self._eval_condition_term(term, binding, self.net) for term in or_term.split(","))
+            for or_term in t.condition.split("|")
         )
 
     def enabled_transitions(
