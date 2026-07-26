@@ -20,7 +20,7 @@ places:
 
   robot_free:    {label: "robot free",   x:  510, y: -73, resource_pool: robot}
   gripper_free:  {label: "gripper free", x:  324, y: 163, resource_pool: gripper}
-  ts_free:       {label: "ts free",      x:  739, y: 233, resource_pool: torquestation}
+  #ts_free:       {label: "ts free",      x:  739, y: 233, resource_pool: torquestation}
 
 # ---------------------------------------------------------------- #
 # Transitions (same shape as machine_tending — different rates)    #
@@ -35,9 +35,9 @@ transitions:
       - {place: source,       bind: part}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1done,     bind: held, unpack: [v1_done_part, ts]}
+      - {place: tsV1done,     bind: held, unpack: [v1, ts]}
     produce:
-      - {place: gripperP1, pack: [v1_done_part]}
+      - {place: gripperP1, pack: [v1]}
       - {place: tsV1raw,   pack: [part, ts]}
       - {place: robot_free, ref: robot, is_return: true}
 
@@ -47,10 +47,10 @@ transitions:
     y: 189
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV1raw,    bind: held, unpack: [v1_raw, ts]}
+      - {place: tsV1raw,    bind: held, unpack: [part, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: v1raw,      pack: [v1_raw]}
+      - {place: v1raw,      pack: [part]}
       - {place: tsEmpty,    ref: ts,    is_return: true}
       - {place: robot_free, ref: robot, is_return: true}
 
@@ -89,7 +89,7 @@ transitions:
       - {place: tsV2raw,    bind: held, unpack: [p2_raw, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: ts_free,    ref: ts, is_return: true}
+      - {place: tsEmpty,    ref: ts, is_return: true}
       - {place: v2raw,     ref: p2_raw}
       - {place: robot_free, ref: robot, is_return: true}
 
@@ -123,6 +123,8 @@ transitions:
 # Initial marking
 # ---------------------------------------------------------------- #
 marking:
+  tsEmpty:
+    - {label: TS}
   v1done:
     - {label: P1}
   v2done:
