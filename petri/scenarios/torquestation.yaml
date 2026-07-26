@@ -1,4 +1,4 @@
-name: torque_station
+name: torquestation
 description: |
   You know the drill
 # ---------------------------------------------------------------- #
@@ -29,7 +29,7 @@ places:
 transitions:
 
   unloadCNCV1:
-    label: "unload"
+    label: "unload v1"
     x: 509
     y:  16
     phases: [{name: grasp, duration: 1}]
@@ -38,7 +38,8 @@ transitions:
       - {place: v1done,     bind: held, unpack: [vise, ?part]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: tsV1done,   pack: [vise, part, ts]}
+      - {place: tsV1done,   pack: [vise, part, ts], guard: "?part"}
+      - {place: tsV1empty,  pack: [vise, ts],       guard: "?!part"}
       - {place: robot_free, ref: robot, is_return: true}
 
 
@@ -95,7 +96,8 @@ transitions:
       - {place: robot_free, bind: robot}
       - {place: tsEmpty,    bind: ts}
     produce:
-      - {place: tsV2done,   pack: [vise, donepart, ts]}
+      - {place: tsV2done,   pack: [vise, donepart, ts], guard: "?donepart"}
+      - {place: tsEmpty,    pack: [vise, ts],           guard: "?!donepart"}
       - {place: robot_free, ref: robot, is_return: true}
 
   unloadTSV2:
@@ -149,11 +151,9 @@ marking:
   v1done:
     - parts:
         vise: {resource: vise, id: V1}
-        part: {label: P2}
   v2done:
     - parts:
         vise: {resource: vise, id: V2}
-        part: {label: P1}
   source:
     - {label: P3}
     - {label: P4}

@@ -1242,3 +1242,67 @@ def test_group_in_net_to_dict() -> None:
     assert len(groups) == 2
     assert groups[0] == {"id": "g1", "label": "Group 1", "children": ["p1", "t1"]}
     assert groups[1] == {"id": "g2", "label": "", "children": ["g1"]}
+
+
+# --------------------------------------------------------------------------- #
+# Guarded output arcs — ?var / ?!var variable-presence syntax                 #
+# --------------------------------------------------------------------------- #
+
+def test_guard_question_produces_when_var_bound() -> None:
+    """guard: ?part fires the arc only when part is in the binding."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("c")
+    f.net.places["a"].add(pack({"part": Token(kind="thing", data={"val": 1})}))
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"part": "part"})],
+        produce=[
+            OutputArc(place="b", expr=Ref("x"), guard="?part"),
+            OutputArc(place="c", expr=Ref("x"), guard="?!part"),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    assert len(f.net.places["b"].tokens) == 1  # ?part matched → arc fired
+    assert len(f.net.places["c"].tokens) == 0
+
+
+def test_guard_qnot_produces_when_var_unbound() -> None:
+    """guard: ?!part fires the arc only when part is NOT in the binding."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("c")
+    f.net.places["a"].add(Token(kind="plain"))
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"part": "part"}, optional_roles={"part"})],
+        produce=[
+            OutputArc(place="b", expr=Ref("x"), guard="?part"),
+            OutputArc(place="c", expr=Ref("x"), guard="?!part"),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    assert len(f.net.places["b"].tokens) == 0  # part unbound
+    assert len(f.net.places["c"].tokens) == 1  # ?!part matched
+
+
+def test_guard_legacy_resource_id_still_works() -> None:
+    """Plain guard: CNC_A still routes by resource ID."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("c")
+    f.net.places["a"].add(pack({
+        "part": Token(kind="part"),
+        "cnc": ResourceToken(resource_type="CNC", resource_id="CNC_A"),
+    }))
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"part": "part", "cnc": "cnc"})],
+        produce=[
+            OutputArc(place="b", expr=Pack(roles={"part": "part", "cnc": "cnc"}), guard="CNC_A"),
+            OutputArc(place="c", expr=Pack(roles={"part": "part", "cnc": "cnc"}), guard="CNC_B"),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    assert len(f.net.places["b"].tokens) == 1
+    assert len(f.net.places["c"].tokens) == 0

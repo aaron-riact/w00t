@@ -396,13 +396,16 @@ class PetriEngine:
     # Output materialisation                                             #
     # ------------------------------------------------------------------ #
     def _guard_matches(self, guard: str, binding: Mapping[str, Token]) -> bool:
-        """True if any token in *binding* has resource_id == *guard*.
+        """True if the guard condition is satisfied.
 
-        This is the simplest possible guard model — a conditional CPN arc
-        expression that predicates on a single attribute.  We check every
-        bound token (including parts of composites) for a matching
-        resource_id.
+        ``?name``  → true iff variable *name* is bound (present in binding).
+        ``?!name`` → true iff variable *name* is *not* bound.
+        Otherwise → true if any token in *binding* has resource_id == *guard*
+        (legacy resource-ID routing).
         """
+        if guard.startswith("?"):
+            var = guard.removeprefix("?!") if "!" in guard else guard[1:]
+            return (var in binding) if "!" not in guard else (var not in binding)
         for tok in binding.values():
             if self._resource_id_matches(tok, guard):
                 return True
