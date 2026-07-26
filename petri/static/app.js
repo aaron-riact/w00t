@@ -1432,6 +1432,23 @@ async function init() {
     if (!state.editMode) await flushLayout();
   });
 
+  $("layoutActions").addEventListener("change", async (e) => {
+    const action = e.target.value;
+    e.target.value = "";
+    if (!action) return;
+    try {
+      if (action === "save-yaml") {
+        await _post("/api/layout/save-to-yaml");
+        flash("Layout saved to YAML");
+      } else if (action === "compress") {
+        await _post("/api/layout/compress");
+        flash("Layout history compressed");
+      }
+    } catch (err) {
+      flash(err.message, "warn");
+    }
+  });
+
   // Click delegation on the stable SVG root — survives re-renders.
   $("graph").addEventListener("click", (ev) => {
     if (state.editMode) return;
