@@ -119,8 +119,13 @@ class Ref:
 
 @dataclass(frozen=True)
 class Pack:
-    """Emit a composite token whose roles are bound variable names."""
-    roles: Tuple[str, ...]
+    """Emit a composite token whose roles map to bound variable names.
+
+    `roles` is a dict mapping role name → variable name.
+    When the role and variable names are identical, serialise as a
+    list for readability (backward-compatible YAML).
+    """
+    roles: Dict[str, str] = field(default_factory=dict)
     kind: str = "composite"
 
 
@@ -135,7 +140,7 @@ OutputExpr = Union[Ref, Pack]
 class InputArc:
     place: str
     bind: str
-    unpack: Tuple[str, ...] = ()
+    unpack: Dict[str, str] = field(default_factory=dict)  # role → var
     # Tokens younger than `min_age` (in ticks since they entered the place)
     # are not eligible to satisfy this arc. 0 = no dwell-time guard.
     min_age: int = 0
@@ -143,7 +148,10 @@ class InputArc:
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {"place": self.place, "bind": self.bind}
         if self.unpack:
-            d["unpack"] = list(self.unpack)
+            if all(k == v for k, v in self.unpack.items()):
+                d["unpack"] = list(self.unpack.keys())
+            else:
+                d["unpack"] = dict(self.unpack)
         if self.min_age:
             d["min_age"] = self.min_age
         return d
@@ -165,7 +173,11 @@ class OutputArc:
         if isinstance(self.expr, Ref):
             e: Dict[str, Any] = {"ref": self.expr.name}
         else:
-            e = {"pack": list(self.expr.roles), "kind": self.expr.kind}
+            roles = self.expr.roles
+            if all(k == v for k, v in roles.items()):
+                e = {"pack": list(roles.keys()), "kind": self.expr.kind}
+            else:
+                e = {"pack": dict(roles), "kind": self.expr.kind}
         d: Dict[str, Any] = {"place": self.place, "expr": e, "is_return": self.is_return}
         if self.guard is not None:
             d["guard"] = self.guard
@@ -260,12 +272,13 @@ class Transition:
                     f"transition {self.id!r}: variable {a.bind!r} bound twice"
                 )
             bound.add(a.bind)
-            for u in a.unpack:
-                if u in bound:
+            for var in a.unpack.values():
+                if var in bound:
                     raise ValueError(
-                        f"transition {self.id!r}: unpack role {u!r} shadows existing var"
+                        f"transition {self.id!r}: unpack variable {var!r} "
+                        f"shadows existing var"
                     )
-                bound.add(u)
+                bound.add(var)
         for a in self.produce:
             if isinstance(a.expr, Ref):
                 if a.expr.name not in bound:
@@ -274,11 +287,11 @@ class Transition:
                         f"is not bound by any input arc"
                     )
             else:
-                missing = [r for r in a.expr.roles if r not in bound]
+                missing = [var for var in a.expr.roles.values() if var not in bound]
                 if missing:
                     raise ValueError(
-                        f"transition {self.id!r}: pack roles {missing} "
-                        f"are not bound by any input arc"
+                        f"transition {self.id!r}: pack roles reference "
+                        f"unbound variables {missing}"
                     )
 
     def total_duration(self) -> int:

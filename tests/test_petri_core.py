@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, Group, InputArc, MergeNode, NodeLayout, OutputArc, PetriEngine, Phase,
+    Flow, Group, InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriEngine, Phase,
     Ref, ResourcePool, ResourceToken, Token, Transition,
     FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
@@ -102,6 +102,142 @@ def test_unpack_requires_matching_composite() -> None:
     f.net.places["p"].add(Token(kind="not-composite"))
     eng = PetriEngine(f.build())
     assert eng.enabled_transitions() == []
+
+
+# --------------------------------------------------------------------------- #
+# Renamed unpack/pack                                                         #
+# --------------------------------------------------------------------------- #
+
+def test_unpack_with_rename_dict_syntax() -> None:
+    """unpack: {role: var} binds sub-tokens under custom variable names."""
+    f = Flow()
+    f.place("p"); f.place("q")
+    composite = pack({"part": Token(kind="part", data={"label": "P1"})}, kind="comp")
+    f.net.places["p"].add(composite)
+    # Dict-style unpack: role "part" → var "myPart"
+    arc = InputArc(place="p", bind="x", unpack={"part": "myPart"})
+    f.transition("t", consume=[arc], produce=[emit("q", "myPart")])
+    eng = PetriEngine(f.build())
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["t"]
+    eng.fire("t"); eng.tick()
+    assert f.net.places["q"].tokens[0].data["label"] == "P1"
+
+
+def test_pack_with_rename_dict_syntax() -> None:
+    """pack: {role: var} uses custom role names in the output composite."""
+    f = Flow()
+    f.place("p"); f.place("q"); f.place("free")
+    f.net.places["p"].add(Token(kind="part"))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "t",
+        consume=[consume("p", "part"), consume("free", "robot")],
+        produce=[OutputArc(place="q", expr=Pack(roles={"payload": "part", "holder": "robot"}))],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    tok = f.net.places["q"].tokens[0]
+    assert tok.is_composite
+    assert "payload" in tok.parts
+    assert "holder" in tok.parts
+    assert tok.parts["payload"].kind == "part"
+    assert tok.parts["holder"].resource_id == "R1"
+
+
+def test_renamed_unpack_then_renamed_pack_cycle() -> None:
+    """Full cycle: unpack with rename, repack with different role names."""
+    f = Flow()
+    f.place("in"); f.place("out"); f.place("free")
+    comp = pack({"part": Token(kind="part"), "tool": Token(kind="tool")}, kind="assembly")
+    f.net.places["in"].add(comp)
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    # Unpack with rename, repack with different role names
+    f.transition(
+        "process",
+        consume=[
+            InputArc(place="in", bind="x", unpack={"part": "myPart", "tool": "myTool"}),
+            consume("free", "robot"),
+        ],
+        produce=[
+            OutputArc(place="out", expr=Pack(roles={"finished": "myPart", "used": "myTool"})),
+            emit("free", "robot", is_return=True),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("process"); eng.tick()
+    tok = f.net.places["out"].tokens[0]
+    assert tok.is_composite
+    assert set(tok.parts) == {"finished", "used"}
+
+
+def test_unpack_rename_avoids_conflict() -> None:
+    """Two arcs with same role name can use rename to avoid a variable clash."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("out"); f.place("free")
+    f.net.places["a"].add(pack({"part": Token(kind="part", data={"label": "A"})}))
+    f.net.places["b"].add(pack({"part": Token(kind="part", data={"label": "B"})}))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "merge",
+        consume=[
+            InputArc(place="a", bind="x", unpack={"part": "partA"}),
+            InputArc(place="b", bind="y", unpack={"part": "partB"}),
+            consume("free", "robot"),
+        ],
+        produce=[
+            OutputArc(place="out", expr=Pack(roles={"first": "partA", "second": "partB"})),
+            emit("free", "robot", is_return=True),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("merge"); eng.tick()
+    tok = f.net.places["out"].tokens[0]
+    assert tok.parts["first"].data["label"] == "A"
+    assert tok.parts["second"].data["label"] == "B"
+
+
+def test_unpack_list_syntax_still_works() -> None:
+    """List-style unpack [a, b] is still accepted (identity mapping)."""
+    f = Flow()
+    f.place("p"); f.place("q"); f.place("free")
+    composite = pack({"part": Token(kind="part"), "tool": Token(kind="tool")})
+    f.net.places["p"].add(composite)
+    f.transition(
+        "t",
+        consume=[consume("p", "x", unpack=("part", "tool"))],
+        produce=[emit("q", "part"), emit("free", "tool")],
+    )
+    eng = PetriEngine(f.build())
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["t"]
+
+
+def test_pack_list_syntax_still_works() -> None:
+    """List-style pack [a, b] is still accepted (identity mapping)."""
+    f = Flow()
+    f.place("p"); f.place("q"); f.place("free")
+    f.net.places["p"].add(Token(kind="part"))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "t",
+        consume=[consume("p", "part"), consume("free", "robot")],
+        produce=[emit_pack("q", ["part", "robot"])],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    tok = f.net.places["q"].tokens[0]
+    assert set(tok.parts) == {"part", "robot"}
+
+
+def test_validation_rejects_unbound_variable_in_renamed_pack() -> None:
+    """A Pack referencing an unbound variable (even with renamed roles) fails."""
+    f = Flow()
+    f.place("p"); f.place("q")
+    with pytest.raises(ValueError, match="unbound"):
+        f.transition(
+            "t",
+            consume=[consume("p", "x")],
+            produce=[OutputArc(place="q", expr=Pack(roles={"out": "nonexistent"}))],
+        )
 
 
 # --------------------------------------------------------------------------- #

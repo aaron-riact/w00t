@@ -140,10 +140,17 @@ def _build_phase(spec: Mapping[str, Any]) -> Phase:
 
 
 def _build_input_arc(spec: Mapping[str, Any]) -> InputArc:
+    raw_unpack = spec.get("unpack") or ()
+    if isinstance(raw_unpack, list):
+        unpack = {r: r for r in raw_unpack}
+    elif isinstance(raw_unpack, dict):
+        unpack = {str(k): str(v) for k, v in raw_unpack.items()}
+    else:
+        unpack = {}
     return InputArc(
         place=str(spec["place"]),
         bind=str(spec["bind"]),
-        unpack=tuple(spec.get("unpack") or ()),
+        unpack=unpack,
         min_age=int(spec.get("min_age", 0)),
     )
 
@@ -152,7 +159,16 @@ def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
     if "ref" in spec:
         expr = Ref(str(spec["ref"]))
     elif "pack" in spec:
-        expr = Pack(tuple(spec["pack"]), kind=str(spec.get("kind", "composite")))
+        raw = spec["pack"]
+        if isinstance(raw, list):
+            roles = {r: r for r in raw}
+        elif isinstance(raw, dict):
+            roles = {str(k): str(v) for k, v in raw.items()}
+        else:
+            raise ScenarioLoadError(
+                f"pack must be a list or dict, got {type(raw).__name__}: {raw}"
+            )
+        expr = Pack(roles=roles, kind=str(spec.get("kind", "composite")))
     else:
         raise ScenarioLoadError(f"output arc must specify ref or pack: {dict(spec)}")
     guard = spec.get("guard")

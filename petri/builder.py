@@ -70,7 +70,7 @@ class Flow:
 # --------------------------------------------------------------------------- #
 
 def consume(place: str, bind: str, *, unpack: Iterable[str] = ()) -> InputArc:
-    return InputArc(place=place, bind=bind, unpack=tuple(unpack))
+    return InputArc(place=place, bind=bind, unpack={r: r for r in unpack})
 
 
 def emit(place: str, ref: str, *, is_return: bool = False) -> OutputArc:
@@ -82,7 +82,8 @@ def emit_pack(
     kind: str = "composite", is_return: bool = False,
 ) -> OutputArc:
     return OutputArc(
-        place=place, expr=Pack(tuple(roles), kind=kind), is_return=is_return,
+        place=place, expr=Pack(roles={r: r for r in roles}, kind=kind),
+        is_return=is_return,
     )
 
 

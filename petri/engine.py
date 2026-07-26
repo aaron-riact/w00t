@@ -209,8 +209,8 @@ class PetriEngine:
                 if arc.unpack:
                     if not all(role in tok.parts for role in arc.unpack):
                         continue
-                    for role in arc.unpack:
-                        local[role] = tok.parts[role]
+                    for role, var in arc.unpack.items():
+                        local[var] = tok.parts[role]
                 options.append((tok, local))
             if not options:
                 return []
@@ -446,7 +446,7 @@ class PetriEngine:
             return binding[arc.expr.name]
         # Pack: build a fresh composite token.
         return pack_tokens(
-            {role: binding[role] for role in arc.expr.roles},
+            {role: binding[var] for role, var in arc.expr.roles.items()},
             kind=arc.expr.kind,
         )
 

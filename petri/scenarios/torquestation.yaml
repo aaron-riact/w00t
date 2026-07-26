@@ -35,10 +35,10 @@ transitions:
     phases: [{name: grasp, duration: 1}]
     consume:
       - {place: tsEmpty,    bind: ts}
-      - {place: v1done,     bind: ipart}
+      - {place: v1done,     bind: held, unpack: [vice, part]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: tsV1done,   pack: [ipart, ts]}
+      - {place: tsV1done,   pack: [vice, part, ts]}
       - {place: robot_free, ref: robot, is_return: true}
 
 
@@ -50,10 +50,10 @@ transitions:
     consume:
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1done,     bind: held, unpack: [ipart, ts]}
+      - {place: tsV1done,     bind: held, unpack: [vice, part, ts]}
     produce:
-      - {place: gripperP1,       pack: [ipart, gripper]}
-      - {place: tsV1empty,       ref: ts}
+      - {place: gripperP1,       pack: [part, gripper]}
+      - {place: tsV1empty,       pack: [vice, ts]}
       - {place: robot_free,      ref: robot,   is_return: true}
 
   pick_raw:
@@ -105,11 +105,11 @@ transitions:
     phases: [{name: place, duration: 1}]
     consume:
       - {place: gripper_free,  bind: other_gripper}
-      - {place: gripperP1,  bind: held, unpack: [ipart, gripper]}
+      - {place: gripperP1,  bind: held, unpack: [part, gripper]}
       - {place: tsV2done,   bind: held2, unpack: [donepart, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: tsV2raw,      pack: [ipart, ts]}
+      - {place: tsV2raw,      pack: [part, ts]}
       - {place: robot_free,   ref: robot, is_return: true}
       - {place: output,       ref: donepart}
       - {place: gripper_free, ref: gripper, is_return: true}
@@ -121,11 +121,11 @@ transitions:
     y: 516
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV2raw,    bind: held, unpack: [ipart, ts]}
+      - {place: tsV2raw,    bind: held, unpack: [part, ts]}
       - {place: robot_free, bind: robot}
     produce:
       - {place: tsEmpty,    ref: ts, is_return: true}
-      - {place: v2raw,     ref: ipart}
+      - {place: v2raw,     ref: part}
       - {place: robot_free, ref: robot, is_return: true}
 
   machine:
@@ -145,13 +145,15 @@ transitions:
 # ---------------------------------------------------------------- #
 marking:
   tsEmpty:
+    - {label: TS}
+  v1done:
     - parts:
         vice: {resource: vice, id: V1}
-        part: {label: P0}
-  v1done:
-    - {label: P2}
+        part: {label: P2}
   v2done:
-    - {label: P1}
+    - parts:
+        vice: {resource: vice, id: V2}
+        part: {label: P1}
   source:
     - {label: P3}
     - {label: P4}
