@@ -6,17 +6,17 @@ description: |
 # ---------------------------------------------------------------- #
 places:
   source:        {label: "raw stock",          x:  332, y:  88}
-  v1done:        {label: "vice 1 done",        x:  166, y:  90}
-  v1raw:         {label: "vice 1 raw",         x:  172, y: 200}
-  v2done:        {label: "vice 2 done",        x:  163, y: 351}
-  v2raw:         {label: "vice 2 raw",         x:  169, y: 472}
-  tsV1done:      {label: "TS vice 1 done",     x:  672, y:  59}
-  tsV1empty:     {label: "TS vice 1 empty",    x:  672, y:  79}
-  tsV1raw:       {label: "TS vice 1 raw",      x:  674, y: 141}
+  v1done:        {label: "vise 1 done",        x:  166, y:  90}
+  v1raw:         {label: "vise 1 raw",         x:  172, y: 200}
+  v2done:        {label: "vise 2 done",        x:  163, y: 351}
+  v2raw:         {label: "vise 2 raw",         x:  169, y: 472}
+  tsV1done:      {label: "TS vise 1 done",     x:  672, y:  59}
+  tsV1empty:     {label: "TS vise 1 empty",    x:  672, y:  79}
+  tsV1raw:       {label: "TS vise 1 raw",      x:  674, y: 141}
   gripperP1:     {label: "Gripper part 1",     x:  369, y: 258}
   tsEmpty:       {label: "TS empty",           x:  979, y:  18}
-  tsV2done:      {label: "TS vice 2 done",     x:  756, y: 341}
-  tsV2raw:       {label: "TS vice 2 raw",      x:  774, y: 472}
+  tsV2done:      {label: "TS vise 2 done",     x:  756, y: 341}
+  tsV2raw:       {label: "TS vise 2 raw",      x:  774, y: 472}
   output:        {label: "output bin",         x:  337, y: 410}
 
   robot_free:    {label: "robot free",   x:  510, y: -73, resource_pool: robot}
@@ -35,10 +35,10 @@ transitions:
     phases: [{name: grasp, duration: 1}]
     consume:
       - {place: tsEmpty,    bind: ts}
-      - {place: v1done,     bind: held, unpack: [vice, part]}
+      - {place: v1done,     bind: held, unpack: [vise, part]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: tsV1done,   pack: [vice, part, ts]}
+      - {place: tsV1done,   pack: [vise, part, ts]}
       - {place: robot_free, ref: robot, is_return: true}
 
 
@@ -50,10 +50,10 @@ transitions:
     consume:
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1done,     bind: held, unpack: [vice, part, ts]}
+      - {place: tsV1done,     bind: held, unpack: [vise, part, ts]}
     produce:
       - {place: gripperP1,       pack: [part, gripper]}
-      - {place: tsV1empty,       pack: [vice, ts]}
+      - {place: tsV1empty,       pack: [vise, ts]}
       - {place: robot_free,      ref: robot,   is_return: true}
 
   pick_raw:
@@ -65,9 +65,9 @@ transitions:
       - {place: source,       bind: rawpart}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1empty,    bind: ts}
+      - {place: tsV1empty,    bind: held, unpack: [vise, ts]}
     produce:
-      - {place: tsV1raw,      pack: [rawpart, ts]}
+      - {place: tsV1raw,      pack: [vise, rawpart, ts]}
       - {place: robot_free,   ref: robot,   is_return: true}
       - {place: gripper_free, ref: gripper, is_return: true}
 
@@ -78,10 +78,10 @@ transitions:
     y: 189
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV1raw,    bind: held, unpack: [rawpart, ts]}
+      - {place: tsV1raw,    bind: held, unpack: [vise, rawpart, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: v1raw,      ref: rawpart}
+      - {place: v1raw,      pack: {vise: vise, part: rawpart}}
       - {place: tsEmpty,    ref: ts,    is_return: true}
       - {place: robot_free, ref: robot, is_return: true}
 
@@ -91,11 +91,11 @@ transitions:
     y: 310
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: v2done,     bind: donepart}
+      - {place: v2done,     bind: held, unpack: {vise: vise, part: donepart}}
       - {place: robot_free, bind: robot}
       - {place: tsEmpty,    bind: ts}
     produce:
-      - {place: tsV2done,   pack: [donepart, ts]}
+      - {place: tsV2done,   pack: [vise, donepart, ts]}
       - {place: robot_free, ref: robot, is_return: true}
 
   unloadTSV2:
@@ -106,10 +106,10 @@ transitions:
     consume:
       - {place: gripper_free,  bind: other_gripper}
       - {place: gripperP1,  bind: held, unpack: [part, gripper]}
-      - {place: tsV2done,   bind: held2, unpack: [donepart, ts]}
+      - {place: tsV2done,   bind: held2, unpack: [vise, donepart, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: tsV2raw,      pack: [part, ts]}
+      - {place: tsV2raw,      pack: [vise, part, ts]}
       - {place: robot_free,   ref: robot, is_return: true}
       - {place: output,       ref: donepart}
       - {place: gripper_free, ref: gripper, is_return: true}
@@ -121,11 +121,11 @@ transitions:
     y: 516
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV2raw,    bind: held, unpack: [part, ts]}
+      - {place: tsV2raw,    bind: held, unpack: [vise, part, ts]}
       - {place: robot_free, bind: robot}
     produce:
       - {place: tsEmpty,    ref: ts, is_return: true}
-      - {place: v2raw,     ref: part}
+      - {place: v2raw,      pack: [vise, part]}
       - {place: robot_free, ref: robot, is_return: true}
 
   machine:
@@ -148,11 +148,11 @@ marking:
     - {label: TS}
   v1done:
     - parts:
-        vice: {resource: vice, id: V1}
+        vise: {resource: vise, id: V1}
         part: {label: P2}
   v2done:
     - parts:
-        vice: {resource: vice, id: V2}
+        vise: {resource: vise, id: V2}
         part: {label: P1}
   source:
     - {label: P3}
