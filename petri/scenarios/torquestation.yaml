@@ -11,6 +11,7 @@ places:
   v2done:        {label: "vice 2 done",        x:  163, y: 351}
   v2raw:         {label: "vice 2 raw",         x:  169, y: 472}
   tsV1done:      {label: "TS vice 1 done",     x:  672, y:  59}
+  tsV1empty:     {label: "TS vice 1 empty",    x:  672, y:  79}
   tsV1raw:       {label: "TS vice 1 raw",      x:  674, y: 141}
   gripperP1:     {label: "Gripper part 1",     x:  369, y: 258}
   tsEmpty:       {label: "TS empty",           x:  979, y:  18}
@@ -41,8 +42,22 @@ transitions:
       - {place: robot_free, ref: robot, is_return: true}
 
 
-  pick:
-    label: "pick"
+  pick_intermediate:
+    label: "pick_intermediate"
+    x: 505
+    y: 100
+    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    consume:
+      - {place: robot_free,   bind: robot}
+      - {place: gripper_free, bind: gripper}
+      - {place: tsV1done,     bind: held, unpack: [ipart, ts]}
+    produce:
+      - {place: gripperP1,       pack: [ipart, gripper]}
+      - {place: tsV1empty,       ref: ts}
+      - {place: robot_free,      ref: robot,   is_return: true}
+
+  pick_raw:
+    label: "pick_raw"
     x: 505
     y: 100
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
@@ -50,11 +65,11 @@ transitions:
       - {place: source,       bind: rawpart}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1done,     bind: held, unpack: [ipart, ts]}
+      - {place: tsV1empty,    bind: ts}
     produce:
-      - {place: gripperP1,       pack: [ipart, gripper]}
       - {place: tsV1raw,         pack: [rawpart, ts]}
       - {place: robot_free,      ref: robot,   is_return: true}
+
 
   loadV1:
     label: "load CNC v1"
