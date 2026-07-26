@@ -26,19 +26,34 @@ places:
 # Transitions (same shape as machine_tending — different rates)    #
 # ---------------------------------------------------------------- #
 transitions:
+
+  unloadCNCV1:
+    label: "unload"
+    x: 509
+    y:  16
+    phases: [{name: grasp, duration: 1}]
+    consume:
+      - {place: tsEmpty,    bind: ts}
+      - {place: v1done,     bind: ipart}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: tsV1done,   pack: [ipart, ts]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+
   pick:
     label: "pick"
     x: 505
     y: 100
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
     consume:
-      - {place: source,       bind: part}
+      - {place: source,       bind: rawpart}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1done,     bind: held, unpack: [v1, ts]}
+      - {place: tsV1done,     bind: held, unpack: [ipart, ts]}
     produce:
-      - {place: gripperP1,       pack: [v1, gripper]}
-      - {place: tsV1raw,         pack: [part, ts]}
+      - {place: gripperP1,       pack: [ipart, gripper]}
+      - {place: tsV1raw,         pack: [rawpart, ts]}
       - {place: robot_free,      ref: robot,   is_return: true}
 
   loadV1:
@@ -47,10 +62,10 @@ transitions:
     y: 189
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV1raw,    bind: held, unpack: [part, ts]}
+      - {place: tsV1raw,    bind: held, unpack: [rawpart, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: v1raw,      ref: part}
+      - {place: v1raw,      ref: rawpart}
       - {place: tsEmpty,    ref: ts,    is_return: true}
       - {place: robot_free, ref: robot, is_return: true}
 
@@ -60,11 +75,11 @@ transitions:
     y: 310
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: v2done,     bind: v2_done}
+      - {place: v2done,     bind: donepart}
       - {place: robot_free, bind: robot}
       - {place: tsEmpty,    bind: ts}
     produce:
-      - {place: tsV2done,   pack: [v2_done, ts]}
+      - {place: tsV2done,   pack: [donepart, ts]}
       - {place: robot_free, ref: robot, is_return: true}
 
   unloadTSV2:
@@ -74,13 +89,13 @@ transitions:
     phases: [{name: place, duration: 1}]
     consume:
       - {place: gripper_free,  bind: other_gripper}
-      - {place: gripperP1,  bind: held, unpack: [v1, gripper]}
-      - {place: tsV2done,   bind: held2, unpack: [v2_done, ts]}
+      - {place: gripperP1,  bind: held, unpack: [ipart, gripper]}
+      - {place: tsV2done,   bind: held2, unpack: [donepart, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: tsV2raw,      pack: [v1, ts]}
+      - {place: tsV2raw,      pack: [ipart, ts]}
       - {place: robot_free,   ref: robot, is_return: true}
-      - {place: output,       ref: v2_done}
+      - {place: output,       ref: donepart}
       - {place: gripper_free, ref: gripper, is_return: true}
       - {place: gripper_free, ref: other_gripper, is_return: true}
 
@@ -90,11 +105,11 @@ transitions:
     y: 516
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV2raw,    bind: held, unpack: [v1, ts]}
+      - {place: tsV2raw,    bind: held, unpack: [ipart, ts]}
       - {place: robot_free, bind: robot}
     produce:
       - {place: tsEmpty,    ref: ts, is_return: true}
-      - {place: v2raw,     ref: v1}
+      - {place: v2raw,     ref: ipart}
       - {place: robot_free, ref: robot, is_return: true}
 
   machine:
@@ -108,19 +123,6 @@ transitions:
     produce:
       - {place: v1done, ref: v1held}
       - {place: v2done, ref: v2held}
-
-  unloadCNCV1:
-    label: "unload"
-    x: 509
-    y:  16
-    phases: [{name: grasp, duration: 1}]
-    consume:
-      - {place: tsEmpty,    bind: ts}
-      - {place: v1done,     bind: v1}
-      - {place: robot_free, bind: robot}
-    produce:
-      - {place: tsV1done,   pack: [v1, ts]}
-      - {place: robot_free, ref: robot, is_return: true}
 
 # ---------------------------------------------------------------- #
 # Initial marking
