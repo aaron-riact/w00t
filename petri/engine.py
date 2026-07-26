@@ -444,15 +444,29 @@ class PetriEngine:
         ))
 
     @staticmethod
+    def _resolve_var(name: str, binding: Mapping[str, Token]) -> Token:
+        """Look up *name* in *binding*, traversing `.`-separated part paths.
+
+        ``held.part`` → binding["held"].parts["part"]
+        ``held.a.b``  → binding["held"].parts["a"].parts["b"]
+        """
+        parts = name.split(".")
+        tok = binding[parts[0]]
+        for seg in parts[1:]:
+            tok = tok.parts[seg]
+        return tok
+
+    @staticmethod
     def _materialise(arc: OutputArc, binding: Mapping[str, Token]) -> Token:
         if isinstance(arc.expr, Ref):
-            return binding[arc.expr.name]
+            return PetriEngine._resolve_var(arc.expr.name, binding)
         # Pack: build a composite from bound variables.  Skip roles whose
         # variable is absent (e.g. an optional unpack role was missing).
         items: Dict[str, Token] = {}
         for role, var in arc.expr.roles.items():
-            if var in binding:
-                items[role] = binding[var]
+            base = var.split(".")[0]
+            if base in binding:
+                items[role] = PetriEngine._resolve_var(var, binding)
         return pack_tokens(items, kind=arc.expr.kind)
 
     # ------------------------------------------------------------------ #

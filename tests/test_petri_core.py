@@ -351,6 +351,73 @@ def test_yael_optional_inline_flow_sequence() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Dot notation — access sub-token parts without explicit unpack               #
+# --------------------------------------------------------------------------- #
+
+def test_dot_notation_ref_sub_token() -> None:
+    """ref: held.part resolves through the composite's parts."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("free")
+    f.net.places["a"].add(pack({"tool": Token(kind="tool"), "part": Token(kind="part", data={"label": "P1"})}))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "t",
+        consume=[consume("a", "held"), consume("free", "robot")],
+        produce=[emit("b", "held.part"), emit("free", "robot", is_return=True)],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    assert f.net.places["b"].tokens[0].data["label"] == "P1"
+    assert not f.net.places["b"].tokens[0].is_composite
+
+
+def test_dot_notation_pack_role() -> None:
+    """pack: {result: held.part} uses dotted access for the source variable."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("free")
+    f.net.places["a"].add(pack({"tool": Token(kind="tool"), "part": Token(kind="part")}))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "t",
+        consume=[consume("a", "held"), consume("free", "robot")],
+        produce=[
+            OutputArc(place="b", expr=Pack(roles={"result": "held.part"})),
+            emit("free", "robot", is_return=True),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    assert f.net.places["b"].tokens[0].parts["result"].kind == "part"
+
+
+def test_dot_notation_chained_parts() -> None:
+    """ref: outer.inner.val traverses nested composites."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    inner = pack({"val": Token(kind="leaf")})
+    outer = pack({"inner": inner})
+    f.net.places["a"].add(outer)
+    f.transition("t", consume=[consume("a", "x")], produce=[emit("b", "x.inner.val")])
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    assert f.net.places["b"].tokens[0].kind == "leaf"
+
+
+def test_validation_passes_dot_notation_ref() -> None:
+    """ref: held.part passes validation when held is bound."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition("t", consume=[consume("a", "held")], produce=[emit("b", "held.part")])
+    eng = PetriEngine(f.build())
+    # Validation passed at construction — no ValueError raised.
+
+
+def test_validation_rejects_dot_notation_with_unbound_base() -> None:
+    """ref: missing.part fails validation when missing is not bound."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    with pytest.raises(ValueError, match="not bound"):
+        f.transition("t", consume=[consume("a", "x")], produce=[emit("b", "missing.part")])# --------------------------------------------------------------------------- #
 # Resource semantics                                                          #
     """Two parts; one robot. After pick, the robot is INSIDE the held composite,
     so it's not in the free pool — second pick can't fire."""

@@ -290,13 +290,17 @@ class Transition:
                 bound.add(var)
         for a in self.produce:
             if isinstance(a.expr, Ref):
-                if a.expr.name not in bound:
+                base = a.expr.name.split(".")[0]
+                if base not in bound:
                     raise ValueError(
                         f"transition {self.id!r}: output ref {a.expr.name!r} "
                         f"is not bound by any input arc"
                     )
             else:
-                missing = [var for var in a.expr.roles.values() if var not in bound]
+                missing = [
+                    var for var in a.expr.roles.values()
+                    if var.split(".")[0] not in bound
+                ]
                 if missing:
                     raise ValueError(
                         f"transition {self.id!r}: pack roles reference "
