@@ -236,10 +236,30 @@ class PetriEngine:
                     break
             if not ok:
                 continue
+            if not self._check_condition(t, merged):
+                continue
             if not t.guard(MappingProxyType(merged)):
                 continue
             results.append((tokens, merged))
         return results
+
+    @staticmethod
+    def _eval_condition_term(term: str, binding: Mapping[str, Token], net: PetriNet) -> bool:
+        t = term.strip()
+        if t.startswith("?"):
+            return t[1:] in binding
+        if t.startswith("!"):
+            pid = t[1:]
+            return len(net.places[pid].tokens) == 0
+        return bool(net.places[t].tokens)
+
+    def _check_condition(self, t: Transition, binding: Mapping[str, Token]) -> bool:
+        if not t.condition:
+            return True
+        return any(
+            self._eval_condition_term(term, binding, self.net)
+            for term in t.condition.split("|")
+        )
 
     def enabled_transitions(
         self,

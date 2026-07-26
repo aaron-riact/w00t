@@ -1306,3 +1306,115 @@ def test_guard_legacy_resource_id_still_works() -> None:
     eng.fire("t"); eng.tick()
     assert len(f.net.places["b"].tokens) == 1
     assert len(f.net.places["c"].tokens) == 0
+
+
+# --------------------------------------------------------------------------- #
+# Transition conditions — ?var / !place disjunctive gates                     #
+# --------------------------------------------------------------------------- #
+
+def test_condition_empty_allows_always() -> None:
+    """Default empty condition means always enabled."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.net.places["a"].add(Token(kind="x"))
+    f.transition("t", consume=[consume("a", "x")], produce=[emit("b", "x")])
+    eng = PetriEngine(f.build())
+    assert eng.enabled_transitions()
+
+
+def test_condition_question_var_present() -> None:
+    """condition: ?part allows the binding when part is bound."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("c")
+    f.net.places["a"].add(pack({"part": Token(kind="x")}))
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"part": "part"})],
+        produce=[emit("b", "x")],
+        condition="?part",
+    )
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) > 0
+    eng.fire("t"); eng.tick()
+    assert len(f.net.places["b"].tokens) == 1
+
+
+def test_condition_question_var_absent_blocks() -> None:
+    """condition: ?part blocks the binding when part is NOT bound."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.net.places["a"].add(Token(kind="plain"))
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"part": "part"}, optional_roles={"part"})],
+        produce=[emit("b", "x")],
+        condition="?part",
+    )
+    eng = PetriEngine(f.build())
+    assert not eng.enabled_transitions()
+
+
+def test_condition_bang_place_empty_allows() -> None:
+    """condition: !source allows when place source is empty."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("source")
+    # source is empty
+    f.net.places["a"].add(Token(kind="x"))
+    f.transition(
+        "t",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        condition="!source",
+    )
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) > 0
+    eng.fire("t"); eng.tick()
+    assert len(f.net.places["b"].tokens) == 1
+
+
+def test_condition_bang_place_has_tokens_blocks() -> None:
+    """condition: !source blocks when place source has tokens."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("source")
+    f.net.places["a"].add(Token(kind="x"))
+    f.net.places["source"].add(Token(kind="y"))
+    f.transition(
+        "t",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        condition="!source",
+    )
+    eng = PetriEngine(f.build())
+    assert not eng.enabled_transitions()
+
+
+def test_condition_or_allows_when_any_term_true() -> None:
+    """condition: ?rawpart | !source allows when either term is true."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("src")
+    f.net.places["a"].add(pack({"rawpart": Token(kind="x")}))
+    f.net.places["src"].add(Token(kind="blocker"))  # !src is false
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"rawpart": "rawpart"})],
+        produce=[emit("b", "x")],
+        condition="?rawpart | !src",
+    )
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) > 0  # ?rawpart is true
+
+
+def test_condition_or_blocks_when_all_terms_false() -> None:
+    """condition: ?rawpart | !src blocks when both terms false."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("src")
+    f.net.places["a"].add(Token(kind="x"))
+    f.net.places["src"].add(Token(kind="y"))
+    f.transition(
+        "t",
+        consume=[InputArc(place="a", bind="x", unpack={"rawpart": "rawpart"}, optional_roles={"rawpart"})],
+        produce=[emit("b", "x")],
+        condition="?rawpart | !src",
+    )
+    eng = PetriEngine(f.build())
+    assert not eng.enabled_transitions()  # ?rawpart false, !src false

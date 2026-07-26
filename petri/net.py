@@ -262,6 +262,7 @@ class Transition:
     consume: List[InputArc] = field(default_factory=list)
     produce: List[OutputArc] = field(default_factory=list)
     guard: Guard = field(default=_truthy)
+    condition: str = ""  # "?var | !place" — checked after binding, before guard
     phases: List[Phase] = field(default_factory=list)
     layout: NodeLayout = field(default_factory=NodeLayout)
     metadata: Dict[str, Any] = field(default_factory=dict)

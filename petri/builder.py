@@ -44,6 +44,7 @@ class Flow:
         produce: Sequence[OutputArc] = (),
         phases: Optional[Sequence[Phase]] = None,
         guard=None,
+        condition: str = "",
         x: float = 0.0,
         y: float = 0.0,
         **metadata,
@@ -55,6 +56,7 @@ class Flow:
             produce=list(produce),
             phases=list(phases) if phases is not None else [],
             layout=NodeLayout(x, y),
+            condition=condition,
             metadata=dict(metadata),
         )
         if guard is not None:

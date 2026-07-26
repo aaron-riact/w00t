@@ -120,7 +120,7 @@ def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
     phases = [_build_phase(p) for p in spec.get("phases", [])] or [Phase("run", 1)]
     consume = [_build_input_arc(a) for a in spec.get("consume", [])]
     produce = [_build_output_arc(a) for a in spec.get("produce", [])]
-    return Transition(
+    kwargs = dict(
         id=tid,
         label=str(spec.get("label", tid)),
         consume=consume,
@@ -129,6 +129,10 @@ def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
         layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
         metadata=dict(spec.get("metadata", {})),
     )
+    cond = spec.get("condition")
+    if cond is not None:
+        kwargs["condition"] = str(cond)
+    return Transition(**kwargs)
 
 
 def _build_phase(spec: Mapping[str, Any]) -> Phase:
