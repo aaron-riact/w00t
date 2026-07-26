@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 
 import yaml
 from ruamel.yaml import YAML
@@ -250,9 +250,10 @@ def _freeze(d: Mapping[str, Any]):
 def dump_scenario(net: PetriNet, path: Path) -> None:
     """Write *net* out as a YAML file, using *path* as a template for structure.
 
-    The existing YAML is parsed with ruamel.yaml (preserving comments and
-    quoting), then place/transition/merge positions are overwritten with the
-    current values from *net*, and the result is written back.
+    Only the numeric values of ``x``/``y`` in places, transitions, and
+    merges are updated.  Everything else — comments, quoting, spacing,
+    ``?part`` syntax, alignment — is preserved verbatim via line-level
+    surgery on the original text.
     """
     ryaml = YAML()
     ryaml.preserve_quotes = True
@@ -260,23 +261,58 @@ def dump_scenario(net: PetriNet, path: Path) -> None:
     if not isinstance(raw, dict):
         raise ScenarioLoadError(f"{path}: top-level must be a mapping")
 
+    # Collect (line_number, value_start_column, new_value_string) edits
+    edits: Dict[int, List[Tuple[int, str]]] = {}
+
+    def _val_str(v: Any) -> str:
+        if isinstance(v, float) and v == int(v):
+            return str(int(v))
+        return str(v)
+
+    def _collect(key: str, spec: Any, new_val: Any) -> None:
+        if key not in spec or not hasattr(spec, "lc"):
+            return
+        if spec[key] == new_val:
+            return
+        lc = spec.lc.data[key]
+        line_num = lc[0]
+        value_start = lc[3]
+        edits.setdefault(line_num, []).append((value_start, _val_str(new_val)))
+
     for pid, spec in (raw.get("places") or {}).items():
         p = net.places.get(pid)
         if p is not None:
-            spec["x"] = p.layout.x
-            spec["y"] = p.layout.y
+            _collect("x", spec, p.layout.x)
+            _collect("y", spec, p.layout.y)
 
     for tid, spec in (raw.get("transitions") or {}).items():
         t = net.transitions.get(tid)
         if t is not None:
-            spec["x"] = t.layout.x
-            spec["y"] = t.layout.y
+            _collect("x", spec, t.layout.x)
+            _collect("y", spec, t.layout.y)
 
     for mid, spec in (raw.get("merges") or {}).items():
         m = net.merges.get(mid)
         if m is not None:
-            spec["x"] = m.layout.x
-            spec["y"] = m.layout.y
+            _collect("x", spec, m.layout.x)
+            _collect("y", spec, m.layout.y)
 
-    with open(path, "w") as f:
-        ryaml.dump(raw, f)
+    if not edits:
+        return
+
+    lines = path.read_text().split("\n")
+    for line_num, line_edits in edits.items():
+        line = lines[line_num]
+        # Apply right-to-left so earlier column offsets stay valid
+        line_edits.sort(key=lambda x: x[0], reverse=True)
+        for value_start, new_val in line_edits:
+            rest = line[value_start:]
+            i = 0
+            if i < len(rest) and rest[i] == "-":
+                i += 1
+            while i < len(rest) and (rest[i].isdigit() or rest[i] == "."):
+                i += 1
+            old_val = rest[:i]
+            line = line[:value_start] + new_val + line[value_start + len(old_val):]
+        lines[line_num] = line
+    path.write_text("\n".join(lines))
