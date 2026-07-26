@@ -265,9 +265,7 @@ def dump_scenario(net: PetriNet, path: Path) -> None:
     edits: Dict[int, List[Tuple[int, str]]] = {}
 
     def _val_str(v: Any) -> str:
-        if isinstance(v, float) and v == int(v):
-            return str(int(v))
-        return str(v)
+        return str(round(v))
 
     def _collect(key: str, spec: Any, new_val: Any) -> None:
         if key not in spec or not hasattr(spec, "lc"):
