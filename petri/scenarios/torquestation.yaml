@@ -86,7 +86,7 @@ transitions:
       - {place: tsV1ready,    bind: held, unpack: [vise, ?rawpart, ts]}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: v1raw,      pack: {vise: vise, part: rawpart}, guard: "?rawpart"}
+      - {place: v1raw,      pack: {vise: vise, part: rawpart}}
       - {place: tsEmpty,    ref: ts,    is_return: true}
       - {place: robot_free, ref: robot, is_return: true}
     condition: "?rawpart | !source"
