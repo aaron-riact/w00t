@@ -5,22 +5,22 @@ description: |
 # Places                                                           #
 # ---------------------------------------------------------------- #
 places:
-  source:        {label: "raw stock",          x:   80, y: 240}
-  v1done:        {label: "vice 1 done",        x:  280, y: 120}
-  v1raw:         {label: "vice 1 raw",         x:  460, y: 120}
-  v2done:        {label: "vice 2 done",        x:  640, y: 120}
-  v2raw:         {label: "vice 2 raw",         x:  820, y: 240}
-  tsV1done:      {label: "TS vice 1 done",     x: 1000, y: 240}
-  tsV1raw:       {label: "TS vice 1 raw",      x: 1160, y: 240}
-  gripperP1:     {label: "Gripper part 1",     x: 1180, y: 280}
-  tsEmpty:       {label: "TS empty",           x: 1080, y: 280}
-  tsV2done:      {label: "TS vice 2 done",     x: 1000, y: 200}
-  tsV2raw:       {label: "TS vice 2 raw",      x: 1160, y: 200}
-  output:        {label: "output bin",         x: 1320, y: 240}
+  source:        {label: "raw stock",          x:  332, y:  88}
+  v1done:        {label: "vice 1 done",        x:  166, y:  90}
+  v1raw:         {label: "vice 1 raw",         x:  172, y: 200}
+  v2done:        {label: "vice 2 done",        x:  163, y: 351}
+  v2raw:         {label: "vice 2 raw",         x:  169, y: 472}
+  tsV1done:      {label: "TS vice 1 done",     x:  672, y:  59}
+  tsV1raw:       {label: "TS vice 1 raw",      x:  674, y: 141}
+  gripperP1:     {label: "Gripper part 1",     x:  369, y: 258}
+  tsEmpty:       {label: "TS empty",           x:  979, y:  18}
+  tsV2done:      {label: "TS vice 2 done",     x:  756, y: 341}
+  tsV2raw:       {label: "TS vice 2 raw",      x:  774, y: 472}
+  output:        {label: "output bin",         x:  337, y: 410}
 
-  robot_free:    {label: "robot free",   x:  280, y: 420, resource_pool: robot}
-  gripper_free:  {label: "gripper free", x:  460, y: 420, resource_pool: gripper}
-  ts_free:       {label: "ts free",      x: 1000, y: 420, resource_pool: torquestation}
+  robot_free:    {label: "robot free",   x:  510, y: -73, resource_pool: robot}
+  gripper_free:  {label: "gripper free", x:  324, y: 163, resource_pool: gripper}
+  ts_free:       {label: "ts free",      x:  739, y: 233, resource_pool: torquestation}
 
 # ---------------------------------------------------------------- #
 # Transitions (same shape as machine_tending — different rates)    #
@@ -28,8 +28,8 @@ places:
 transitions:
   pick:
     label: "pick"
-    x: 180
-    y: 240
+    x: 505
+    y: 100
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
     consume:
       - {place: source,       bind: part}
@@ -43,8 +43,8 @@ transitions:
 
   loadV1:
     label: "load CNC v1"
-    x: 360
-    y: 120
+    x: 503
+    y: 189
     phases: [{name: place, duration: 1}]
     consume:
       - {place: tsV1raw,    bind: held, unpack: [v1_raw, ts]}
@@ -56,8 +56,8 @@ transitions:
 
   unloadCNCV2:
     label: "unload CNC v2"
-    x: 360
-    y: 120
+    x: 501
+    y: 310
     phases: [{name: place, duration: 1}]
     consume:
       - {place: v2done,     bind: v2_done}
@@ -69,8 +69,8 @@ transitions:
 
   unloadTSV2:
     label: "unload TS v2"
-    x: 360
-    y: 120
+    x: 498
+    y: 426
     phases: [{name: place, duration: 1}]
     consume:
       - {place: gripperP1,  bind: p1_done}
@@ -82,8 +82,8 @@ transitions:
 
   loadCNCV2:
     label: "load CNC v2"
-    x: 360
-    y: 120
+    x: 498
+    y: 516
     phases: [{name: place, duration: 1}]
     consume:
       - {place: tsV2raw,    bind: held, unpack: [p2_raw, ts]}
@@ -95,8 +95,8 @@ transitions:
 
   machine:
     label: "machine"
-    x: 540
-    y: 120
+    x:  66
+    y: 255
     phases: [{name: cut, duration: 2}]
     consume:
       - {place: v1raw, bind: v1held}
@@ -107,8 +107,8 @@ transitions:
 
   unloadCNCV1:
     label: "unload"
-    x: 720
-    y: 180
+    x: 509
+    y:  16
     phases: [{name: grasp, duration: 1}]
     consume:
       - {place: tsEmpty,    bind: ts}
