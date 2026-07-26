@@ -183,7 +183,13 @@ def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
     elif "pack" in spec:
         raw = spec["pack"]
         if isinstance(raw, list):
-            roles = {r: r for r in raw}
+            roles = {}
+            for r in raw:
+                if isinstance(r, dict):
+                    # YAML ? complex key: ?part → {part: None}
+                    roles[next(iter(r))] = next(iter(r))
+                else:
+                    roles[r] = r
         elif isinstance(raw, dict):
             roles = {str(k): str(v) for k, v in raw.items()}
         else:
