@@ -282,8 +282,8 @@ class Transition:
                     f"transition {self.id!r}: variable {a.bind!r} bound twice"
                 )
             bound.add(a.bind)
-            for var in a.unpack.values():
-                if var in bound:
+            for role, var in a.unpack.items():
+                if var in bound and role not in a.optional_roles:
                     raise ValueError(
                         f"transition {self.id!r}: unpack variable {var!r} "
                         f"shadows existing var"
