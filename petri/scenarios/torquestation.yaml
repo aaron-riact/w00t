@@ -1,0 +1,140 @@
+name: torque_station
+description: |
+  You know the drill
+# ---------------------------------------------------------------- #
+# Places                                                           #
+# ---------------------------------------------------------------- #
+places:
+  source:        {label: "raw stock",          x:   80, y: 240}
+  v1done:        {label: "vice 1 done",        x:  280, y: 120}
+  v1raw:         {label: "vice 1 raw",         x:  460, y: 120}
+  v2done:        {label: "vice 2 done",        x:  640, y: 120}
+  v2raw:         {label: "vice 2 raw",         x:  820, y: 240}
+  tsV1done:      {label: "TS vice 1 done",     x: 1000, y: 240}
+  tsV1raw:       {label: "TS vice 1 raw",      x: 1160, y: 240}
+  gripperP1:     {label: "Gripper part 1",     x: 1180, y: 280}
+  tsEmpty:       {label: "TS empty",           x: 1080, y: 280}
+  tsV2done:      {label: "TS vice 2 done",     x: 1000, y: 200}
+  tsV2raw:       {label: "TS vice 2 raw",      x: 1160, y: 200}
+  output:        {label: "output bin",         x: 1320, y: 240}
+
+  robot_free:    {label: "robot free",   x:  280, y: 420, resource_pool: robot}
+  gripper_free:  {label: "gripper free", x:  460, y: 420, resource_pool: gripper}
+  ts_free:       {label: "ts free",      x: 1000, y: 420, resource_pool: torquestation}
+
+# ---------------------------------------------------------------- #
+# Transitions (same shape as machine_tending — different rates)    #
+# ---------------------------------------------------------------- #
+transitions:
+  pick:
+    label: "pick"
+    x: 180
+    y: 240
+    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    consume:
+      - {place: source,       bind: part}
+      - {place: robot_free,   bind: robot}
+      - {place: gripper_free, bind: gripper}
+      - {place: tsV1done,     bind: held, unpack: [v1_done_part, ts]}
+    produce:
+      - {place: gripperP1, pack: [v1_done_part]}
+      - {place: tsV1raw,   pack: [part, ts]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  loadV1:
+    label: "load CNC v1"
+    x: 360
+    y: 120
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: tsV1raw,    bind: held, unpack: [v1_raw, ts]}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: v1raw,      pack: [v1_raw]}
+      - {place: tsEmpty,    ref: ts,    is_return: true}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  unloadCNCV2:
+    label: "unload CNC v2"
+    x: 360
+    y: 120
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: v2done,     bind: v2_done}
+      - {place: robot_free, bind: robot}
+      - {place: tsEmpty,    bind: ts}
+    produce:
+      - {place: tsV2done,   pack: [v2_done, ts]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  unloadTSV2:
+    label: "unload TS v2"
+    x: 360
+    y: 120
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: gripperP1,  bind: p1_done}
+      - {place: tsV2done,   bind: held, unpack: [v2_done, ts]}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: tsV2raw,    pack: [p1_done, ts]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  loadCNCV2:
+    label: "load CNC v2"
+    x: 360
+    y: 120
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: tsV2raw,    bind: held, unpack: [p2_raw, ts]}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: ts_free,    ref: ts, is_return: true}
+      - {place: v2raw,     ref: p2_raw}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  machine:
+    label: "machine"
+    x: 540
+    y: 120
+    phases: [{name: cut, duration: 2}]
+    consume:
+      - {place: v1raw, bind: v1held}
+      - {place: v2raw, bind: v2held}
+    produce:
+      - {place: v1done, ref: v1held}
+      - {place: v2done, ref: v2held}
+
+  unloadCNCV1:
+    label: "unload"
+    x: 720
+    y: 180
+    phases: [{name: grasp, duration: 1}]
+    consume:
+      - {place: tsEmpty,    bind: ts}
+      - {place: v1done,     bind: v1}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: tsV1done,   pack: [v1, ts]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+
+# ---------------------------------------------------------------- #
+# Initial marking
+# ---------------------------------------------------------------- #
+marking:
+  v1done:
+    - {label: P1}
+  v2done:
+    - {label: P2}
+  source:
+    - {label: P3}
+    - {label: P4}
+    - {label: P5}
+    - {label: P6}
+    - {label: P7}
+  robot_free:
+    - {resource: robot, id: R1}
+  gripper_free:
+    - {resource: gripper, id: G1}
+    - {resource: gripper, id: G2}
