@@ -34,6 +34,7 @@ from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
 
 import yaml
+from ruamel.yaml import YAML
 
 from ..net import (
     Group, InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place,
@@ -249,11 +250,13 @@ def _freeze(d: Mapping[str, Any]):
 def dump_scenario(net: PetriNet, path: Path) -> None:
     """Write *net* out as a YAML file, using *path* as a template for structure.
 
-    The existing YAML is parsed, then place/transition/merge positions are
-    overwritten with the current values from *net*, and the result is written
-    back.  Comments are not preserved.
+    The existing YAML is parsed with ruamel.yaml (preserving comments and
+    quoting), then place/transition/merge positions are overwritten with the
+    current values from *net*, and the result is written back.
     """
-    raw = yaml.safe_load(path.read_text())
+    ryaml = YAML()
+    ryaml.preserve_quotes = True
+    raw = ryaml.load(path.read_text())
     if not isinstance(raw, dict):
         raise ScenarioLoadError(f"{path}: top-level must be a mapping")
 
@@ -276,4 +279,4 @@ def dump_scenario(net: PetriNet, path: Path) -> None:
             spec["y"] = m.layout.y
 
     with open(path, "w") as f:
-        yaml.dump(raw, f, sort_keys=False, default_flow_style=None, allow_unicode=True)
+        ryaml.dump(raw, f)
