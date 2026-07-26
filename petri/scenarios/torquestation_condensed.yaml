@@ -1,0 +1,109 @@
+name: torquestation_condensed
+description: |
+  Condensed 5-primitive view of the torquestation workflow.
+  Vises V1/V2 are resource instances; raw vs done part is encoded in
+  the role name (part vs donepart) so load vs place don't conflict.
+# ---------------------------------------------------------------- #
+# Places                                                           #
+# ---------------------------------------------------------------- #
+places:
+  source:        {label: "raw stock",          x:  120, y: 200}
+  station:       {label: "station",             x:  340, y: 200}
+  machine_in:    {label: "machine in",          x:  560, y: 200}
+  machine_out:   {label: "machine out",         x:  780, y: 200}
+  output:        {label: "output bin",          x: 1020, y: 200}
+
+  robot_free:    {label: "robot free",   x:  340, y: 420, resource_pool: robot}
+  gripper_free:  {label: "gripper free", x:  560, y: 420, resource_pool: gripper}
+
+# ---------------------------------------------------------------- #
+# Transitions                                                      #
+# ---------------------------------------------------------------- #
+transitions:
+
+  pick:
+    label: "pick part"
+    x: 220
+    y: 200
+    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    consume:
+      - {place: source,       bind: part}
+      - {place: robot_free,   bind: robot}
+      - {place: gripper_free, bind: gripper}
+      - {place: station,      bind: base, unpack: [vise, ?part]}
+    produce:
+      - {place: station,      pack: [vise, part]}
+      - {place: robot_free,   ref: robot, is_return: true}
+      - {place: gripper_free, ref: gripper, is_return: true}
+
+  load:
+    label: "move vise to machine"
+    x: 440
+    y: 200
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: station,    bind: held, unpack: [vise, part]}
+      - {place: robot_free, bind: robot}
+    produce:
+      - {place: machine_in, pack: [vise, part]}
+      - {place: robot_free, ref: robot, is_return: true}
+
+  machine:
+    label: "machine"
+    x: 670
+    y: 200
+    phases: [{name: cut, duration: 2}]
+    consume:
+      - {place: machine_in, bind: v1, unpack: {vise: vise1, part: part1}}
+      - {place: machine_in, bind: v2, unpack: {vise: vise2, part: part2}}
+    produce:
+      - {place: machine_out, pack: {vise: vise1, donepart: part1}}
+      - {place: machine_out, pack: {vise: vise2, donepart: part2}}
+
+  unload:
+    label: "move vise to station"
+    x: 900
+    y: 200
+    phases: [{name: grasp, duration: 1}]
+    consume:
+      - {place: machine_out, bind: held, unpack: [vise, donepart]}
+      - {place: robot_free,  bind: robot}
+    produce:
+      - {place: station,     pack: [vise, donepart]}
+      - {place: robot_free,  ref: robot, is_return: true}
+
+  place:
+    label: "place part"
+    x: 560
+    y: 320
+    phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
+    consume:
+      - {place: station,      bind: held, unpack: [vise, donepart]}
+      - {place: robot_free,   bind: robot}
+      - {place: gripper_free, bind: gripper}
+    produce:
+      - {place: station,      pack: [vise]}
+      - {place: output,       ref: donepart}
+      - {place: robot_free,   ref: robot, is_return: true}
+      - {place: gripper_free, ref: gripper, is_return: true}
+
+# ---------------------------------------------------------------- #
+# Initial marking                                                  #
+# ---------------------------------------------------------------- #
+marking:
+  station:
+    - parts:
+        vise: {resource: vise, id: V1}
+    - parts:
+        vise: {resource: vise, id: V2}
+  source:
+    - {label: P3}
+    - {label: P4}
+    - {label: P5}
+    - {label: P6}
+    - {label: P7}
+  robot_free:
+    - {resource: robot, id: R1}
+  gripper_free:
+    - {resource: gripper, id: G1}
+    - {resource: gripper, id: G2}
