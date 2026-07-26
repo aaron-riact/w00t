@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from .engine import PetriEngine
-from .scenarios import list_scenarios, load_scenario
+from .scenarios import dump_scenario, list_scenarios, load_scenario
 from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
 
 
@@ -83,6 +83,32 @@ def save_layout(scenario_id: str, layouts: Dict[str, Dict[str, float]]) -> None:
     with open(p, "a") as f:
         for node_id, pos in layouts.items():
             f.write(json.dumps({"id": node_id, "x": pos["x"], "y": pos["y"]}) + "\n")
+
+
+def compress_layout(scenario_id: str) -> None:
+    """Rewrite the JSONL log keeping only the last entry per node.
+
+    After a long editing session the log may contain hundreds of
+    incremental drag positions.  Compressing discards every entry
+    except the final x/y for each node — no information is lost
+    because load_layout replays by last-write-wins.
+    """
+    p = _layout_path(scenario_id)
+    if not p.exists():
+        return
+    lines = p.read_text().splitlines()
+    last: Dict[str, str] = {}
+    for line in lines:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if "id" in entry:
+            last[entry["id"]] = line
+    p.write_text("\n".join(last.values()) + ("\n" if last else ""))
 
 
 # --------------------------------------------------------------------------- #
@@ -484,6 +510,23 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
             session.engine.net = session.engine.net.with_layout(req.layouts)
             session._publish()
         return {"scenario": sid, "saved": True}
+
+    @app.post("/api/layout/save-to-yaml")
+    async def save_layout_to_yaml(scenario: Optional[str] = None) -> Dict[str, Any]:
+        session: Session = app.state.session
+        sid = scenario or session.scenario_id
+        path = session.config.scenarios.get(sid)
+        if path is None:
+            raise HTTPException(404, f"unknown scenario: {sid}")
+        dump_scenario(session.engine.net, path)
+        return {"scenario": sid, "saved": True}
+
+    @app.post("/api/layout/compress")
+    async def compress_layout_endpoint(scenario: Optional[str] = None) -> Dict[str, Any]:
+        session: Session = app.state.session
+        sid = scenario or session.scenario_id
+        compress_layout(sid)
+        return {"scenario": sid, "compressed": True}
 
     # ------------------------------------------------------------------ #
     # Static / SPA                                                       #

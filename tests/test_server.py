@@ -267,3 +267,59 @@ def test_sse_stream_yields_initial_snapshot(app):
                    for line in text.splitlines() if line.startswith("data:"))
     assert payload["scenario"] == "machine_tending"
     assert any(p["id"] == "raw" for p in payload["net"]["places"])
+
+
+# --------------------------------------------------------------------------- #
+# Layout -> YAML                                                              #
+# --------------------------------------------------------------------------- #
+
+def test_save_layout_to_yaml(app, tmp_path, monkeypatch):
+    """Save layout to YAML endpoint persists position changes to the .yaml."""
+    from pathlib import Path
+    from petri.scenarios import dump_scenario, load_scenario, list_scenarios
+
+    real_scenarios = list_scenarios()
+    scenario_id = "machine_tending"
+    orig = real_scenarios[scenario_id]
+
+    # Copy the scenario file into tmp_path so we don't mutate the real one.
+    copy = tmp_path / f"{scenario_id}.yaml"
+    copy.write_text(orig.read_text())
+
+    fake_scenarios = {scenario_id: copy}
+    monkeypatch.setattr(app.state.session.config, "scenarios", fake_scenarios)
+
+    # Reset the engine with the fake path so the net references the copy.
+    app.state.session.reset(scenario_id)
+
+    with TestClient(app) as client:
+        # Drag a node.
+        client.post("/api/layout", json={"layouts": {"output": {"x": 999.0, "y": 888.0}}})
+        resp = client.post("/api/layout/save-to-yaml")
+        assert resp.status_code == 200
+
+    # Reload from the copy — should have the new position.
+    reloaded = load_scenario(copy)
+    assert reloaded.places["output"].layout.x == 999.0
+    assert reloaded.places["output"].layout.y == 888.0
+
+
+def test_compress_layout(client, tmp_path, monkeypatch):
+    """Compress layout history keeps only the last entry per node."""
+    # Write two entries for the same node and one for another.
+    layout_dir = tmp_path / "layouts"
+    layout_dir.mkdir()
+    log = layout_dir / "machine_tending.jsonl"
+    log.write_text(
+        '{"id": "raw", "x": 1.0, "y": 2.0}\n'
+        '{"id": "output", "x": 3.0, "y": 4.0}\n'
+        '{"id": "raw", "x": 5.0, "y": 6.0}\n'
+    )
+
+    monkeypatch.setattr("petri.server.LAYOUT_DIR", layout_dir)
+    resp = client.post("/api/layout/compress")
+    assert resp.status_code == 200
+
+    got = client.get("/api/layout").json()
+    assert got["layouts"]["raw"] == {"x": 5.0, "y": 6.0}
+    assert got["layouts"]["output"] == {"x": 3.0, "y": 4.0}
