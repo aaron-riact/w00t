@@ -11,8 +11,7 @@ places:
   v2done:        {label: "vise 2 done",        x:  163, y: 351}
   v2raw:         {label: "vise 2 raw",         x:  169, y: 472}
   tsV1done:      {label: "TS vise 1 done",     x:  672, y:  59}
-  tsV1empty:     {label: "TS vise 1 empty",    x:  672, y:  79}
-  tsV1raw:       {label: "TS vise 1 raw",      x:  674, y: 141}
+  tsV1ready:     {label: "TS vise 1 ready",    x:  672, y:  79}
   gripperP1:     {label: "Gripper part 1",     x:  369, y: 258}
   tsEmpty:       {label: "TS empty",           x:  979, y:  18}
   tsV2done:      {label: "TS vise 2 done",     x:  756, y: 341}
@@ -40,7 +39,7 @@ transitions:
       - {place: robot_free, bind: robot}
     produce:
       - {place: tsV1done,   pack: [vise, part, ts], guard: "?part"}
-      - {place: tsV1empty,  pack: [vise, ts],       guard: "?!part"}
+      - {place: tsV1ready,  pack: [vise, ts],       guard: "?!part"}
       - {place: robot_free, ref: robot, is_return: true}
 
 
@@ -55,7 +54,7 @@ transitions:
       - {place: tsV1done,     bind: held, unpack: [vise, part, ts]}
     produce:
       - {place: gripperP1,       pack: [part, gripper]}
-      - {place: tsV1empty,       pack: [vise, ts]}
+      - {place: tsV1ready,       pack: [vise, ts]}
       - {place: robot_free,      ref: robot,   is_return: true}
 
   pick_raw:
@@ -67,9 +66,9 @@ transitions:
       - {place: source,       bind: rawpart}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
-      - {place: tsV1empty,    bind: held, unpack: [vise, ts]}
+      - {place: tsV1ready,    bind: held, unpack: [vise, ts]}
     produce:
-      - {place: tsV1raw,      pack: [vise, rawpart, ts]}
+      - {place: tsV1ready,      pack: [vise, rawpart, ts]}
       - {place: robot_free,   ref: robot,   is_return: true}
       - {place: gripper_free, ref: gripper, is_return: true}
 
@@ -80,7 +79,7 @@ transitions:
     y: 189
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: tsV1raw,    bind: held, unpack: [vise, rawpart, ts]}
+      - {place: tsV1ready,    bind: held, unpack: [vise, ?rawpart, ts]}
       - {place: robot_free, bind: robot}
     produce:
       - {place: v1raw,      pack: {vise: vise, part: rawpart}}
