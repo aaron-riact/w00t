@@ -19,7 +19,7 @@ This shape is small, type-safe, and trivially serialisable to YAML.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, Optional, Set, Tuple, Union
 
 from .tokens import Token
 
@@ -141,6 +141,7 @@ class InputArc:
     place: str
     bind: str
     unpack: Dict[str, str] = field(default_factory=dict)  # role → var
+    optional_roles: Set[str] = field(default_factory=set)  # subset of unpack keys
     # Tokens younger than `min_age` (in ticks since they entered the place)
     # are not eligible to satisfy this arc. 0 = no dwell-time guard.
     min_age: int = 0
@@ -148,10 +149,18 @@ class InputArc:
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {"place": self.place, "bind": self.bind}
         if self.unpack:
-            if all(k == v for k, v in self.unpack.items()):
-                d["unpack"] = list(self.unpack.keys())
+            needs_dict = not all(k == v for k, v in self.unpack.items())
+            if needs_dict:
+                items = {}
+                for role, var in self.unpack.items():
+                    key = f"?{role}" if role in self.optional_roles else role
+                    items[key] = var
+                d["unpack"] = items
             else:
-                d["unpack"] = dict(self.unpack)
+                items = []
+                for role in self.unpack:
+                    items.append(f"?{role}" if role in self.optional_roles else role)
+                d["unpack"] = items
         if self.min_age:
             d["min_age"] = self.min_age
         return d

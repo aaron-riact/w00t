@@ -31,7 +31,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set
 
 import yaml
 
@@ -141,16 +141,33 @@ def _build_phase(spec: Mapping[str, Any]) -> Phase:
 
 def _build_input_arc(spec: Mapping[str, Any]) -> InputArc:
     raw_unpack = spec.get("unpack") or ()
+    optional: Set[str] = set()
     if isinstance(raw_unpack, list):
-        unpack = {r: r for r in raw_unpack}
+        unpack = {}
+        for r in raw_unpack:
+            if isinstance(r, str) and r.startswith("?"):
+                role = r[1:]
+                optional.add(role)
+            else:
+                role = r
+            unpack[role] = role
     elif isinstance(raw_unpack, dict):
-        unpack = {str(k): str(v) for k, v in raw_unpack.items()}
+        unpack = {}
+        for k, v in raw_unpack.items():
+            ks = str(k)
+            if ks.startswith("?"):
+                role = ks[1:]
+                optional.add(role)
+            else:
+                role = ks
+            unpack[role] = str(v)
     else:
         unpack = {}
     return InputArc(
         place=str(spec["place"]),
         bind=str(spec["bind"]),
         unpack=unpack,
+        optional_roles=optional,
         min_age=int(spec.get("min_age", 0)),
     )
 

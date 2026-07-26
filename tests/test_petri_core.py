@@ -241,7 +241,103 @@ def test_validation_rejects_unbound_variable_in_renamed_pack() -> None:
 
 
 # --------------------------------------------------------------------------- #
-# Resource semantics                                                          #
+# Optional unpack / pack                                                      #
+# --------------------------------------------------------------------------- #
+
+def test_optional_unpack_skips_missing_role() -> None:
+    """unpack: [?part] binds part when present, silently skips when absent."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("free")
+    # Composite WITHOUT the optional role.
+    f.net.places["a"].add(pack({"tool": Token(kind="tool")}))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "t",
+        consume=[
+            InputArc(place="a", bind="x", unpack={"tool": "tool", "part": "part"},
+                     optional_roles={"part"}),
+            consume("free", "robot"),
+        ],
+        produce=[
+            OutputArc(place="b", expr=Pack(roles={"tool": "tool", "part": "part"})),
+            emit("free", "robot", is_return=True),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    assert eng.enabled_transitions()
+    eng.fire("t"); eng.tick()
+    tok = f.net.places["b"].tokens[0]
+    assert tok.is_composite
+    assert "tool" in tok.parts
+    assert "part" not in tok.parts  # omitted because part was absent
+
+
+def test_optional_unpack_binds_when_role_present() -> None:
+    """Same optional unpack binds the variable when the role exists."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("free")
+    # Composite WITH the optional role.
+    f.net.places["a"].add(pack({"tool": Token(kind="tool"),
+                                "part": Token(kind="part")}))
+    ResourcePool(f.net.places["free"], "robot").create(["R1"])
+    f.transition(
+        "t",
+        consume=[
+            InputArc(place="a", bind="x", unpack={"tool": "tool", "part": "part"},
+                     optional_roles={"part"}),
+            consume("free", "robot"),
+        ],
+        produce=[
+            OutputArc(place="b", expr=Pack(roles={"tool": "tool", "part": "part"})),
+            emit("free", "robot", is_return=True),
+        ],
+    )
+    eng = PetriEngine(f.build())
+    eng.fire("t"); eng.tick()
+    tok = f.net.places["b"].tokens[0]
+    assert "part" in tok.parts
+
+
+def test_optional_unpack_does_not_block_enabled() -> None:
+    """A token missing an optional role is still a valid binding."""
+    f = Flow()
+    f.place("p"); f.place("q")
+    f.net.places["p"].add(pack({"a": Token(kind="a")}))
+    arc = InputArc(place="p", bind="x",
+                   unpack={"a": "a", "b": "b"},
+                   optional_roles={"b"})
+    f.transition("t", consume=[arc], produce=[emit("q", "a")])
+    eng = PetriEngine(f.build())
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["t"]
+
+
+def test_optional_unpack_only_skips_declared_optional() -> None:
+    """A non-optional missing role still blocks the binding."""
+    f = Flow()
+    f.place("p"); f.place("q")
+    f.net.places["p"].add(pack({"a": Token(kind="a")}))
+    arc = InputArc(place="p", bind="x",
+                   unpack={"a": "a", "b": "b"},
+                   optional_roles=set())  # b is NOT optional
+    f.transition("t", consume=[arc], produce=[emit("q", "a")])
+    eng = PetriEngine(f.build())
+    assert eng.enabled_transitions() == []
+
+
+def test_yael_optional_parsing_from_yaml_list() -> None:
+    """YAML `unpack: [a, ?b]` creates the right InputArc."""
+    from petri.scenarios import _build_input_arc
+    arc = _build_input_arc({"place": "p", "bind": "x", "unpack": ["a", "?b"]})
+    assert arc.unpack == {"a": "a", "b": "b"}
+    assert arc.optional_roles == {"b"}
+
+
+def test_yael_optional_parsing_from_yaml_dict() -> None:
+    """YAML `unpack: {a: x, ?b: y}` creates the right InputArc."""
+    from petri.scenarios import _build_input_arc
+    arc = _build_input_arc({"place": "p", "bind": "x", "unpack": {"a": "x", "?b": "y"}})
+    assert arc.unpack == {"a": "x", "b": "y"}
+    assert arc.optional_roles == {"b"}
 # --------------------------------------------------------------------------- #
 
 def test_robot_is_unavailable_while_holding_a_part() -> None:

@@ -207,10 +207,13 @@ class PetriEngine:
                     continue  # dwell-time guard not yet satisfied
                 local: Dict[str, Token] = {arc.bind: tok}
                 if arc.unpack:
-                    if not all(role in tok.parts for role in arc.unpack):
+                    if not all(role in tok.parts
+                               for role in arc.unpack
+                               if role not in arc.optional_roles):
                         continue
                     for role, var in arc.unpack.items():
-                        local[var] = tok.parts[role]
+                        if role in tok.parts:
+                            local[var] = tok.parts[role]
                 options.append((tok, local))
             if not options:
                 return []
@@ -444,11 +447,13 @@ class PetriEngine:
     def _materialise(arc: OutputArc, binding: Mapping[str, Token]) -> Token:
         if isinstance(arc.expr, Ref):
             return binding[arc.expr.name]
-        # Pack: build a fresh composite token.
-        return pack_tokens(
-            {role: binding[var] for role, var in arc.expr.roles.items()},
-            kind=arc.expr.kind,
-        )
+        # Pack: build a composite from bound variables.  Skip roles whose
+        # variable is absent (e.g. an optional unpack role was missing).
+        items: Dict[str, Token] = {}
+        for role, var in arc.expr.roles.items():
+            if var in binding:
+                items[role] = binding[var]
+        return pack_tokens(items, kind=arc.expr.kind)
 
     # ------------------------------------------------------------------ #
     # Snapshot for UI                                                    #
