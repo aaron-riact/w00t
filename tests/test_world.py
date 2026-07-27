@@ -1,0 +1,304 @@
+from world import (
+    World, CNC, Vise, Part, PartState, ArmPos,
+    step, MoveTo, PickPart, PlacePart, PickSource, PlaceOutput,
+    PickVise, PlaceVise, Process,
+)
+import pytest
+
+
+def test_move_to_cnc():
+    w = World(cnc=CNC())
+    step(w, MoveTo(ArmPos.CNC))
+    assert w.arm.position == ArmPos.CNC
+
+
+def test_move_to_same_position_raises():
+    w = World(cnc=CNC())
+    with pytest.raises(AssertionError):
+        step(w, MoveTo(ArmPos.STATION))
+
+
+def test_pick_source():
+    raw = Part("raw1")
+    w = World(cnc=CNC(), source=[raw])
+    step(w, MoveTo(ArmPos.SOURCE))
+    step(w, PickSource(1))
+    assert w.arm.gripper1 is raw
+    assert len(w.source) == 0
+
+
+def test_pick_source_empty_raises():
+    w = World(cnc=CNC(), source=[])
+    step(w, MoveTo(ArmPos.SOURCE))
+    with pytest.raises(AssertionError):
+        step(w, PickSource(1))
+
+
+def test_pick_vise_from_station():
+    v = Vise("v1")
+    w = World(cnc=CNC(), station=v)
+    step(w, PickVise())
+    assert w.arm.fork is v
+    assert w.station is None
+
+
+def test_pick_vise_from_cnc():
+    v = Vise("v1")
+    w = World(cnc=CNC(bay1=v))
+    step(w, MoveTo(ArmPos.CNC))
+    step(w, PickVise())
+    assert w.arm.fork is v
+    assert w.cnc.bay1 is None
+
+
+def test_pick_vise_prefers_bay1():
+    vA = Vise("vA")
+    vB = Vise("vB")
+    w = World(cnc=CNC(bay1=vA, bay2=vB))
+    step(w, MoveTo(ArmPos.CNC))
+    step(w, PickVise())
+    assert w.arm.fork is vA
+    assert w.cnc.bay1 is None
+    assert w.cnc.bay2 is vB
+
+
+def test_place_vise_at_station():
+    v = Vise("v1")
+    w = World(cnc=CNC())
+    w.arm.fork = v
+    w.arm.position = ArmPos.STATION
+    step(w, PlaceVise())
+    assert w.station is v
+    assert w.arm.fork is None
+
+
+def test_place_vise_at_cnc():
+    v = Vise("v1")
+    w = World(cnc=CNC())
+    w.arm.fork = v
+    w.arm.position = ArmPos.CNC
+    step(w, PlaceVise())
+    assert w.cnc.bay1 is v
+    assert w.arm.fork is None
+
+
+def test_place_vise_at_cnc_prefers_empty_bay1():
+    v = Vise("vA")
+    w = World(cnc=CNC(bay2=Vise("existing")))
+    w.arm.fork = v
+    w.arm.position = ArmPos.CNC
+    step(w, PlaceVise())
+    assert w.cnc.bay1 is v
+    assert w.cnc.bay2 is not None
+
+
+def test_place_vise_on_occupied_station_raises():
+    v = Vise("v1")
+    w = World(cnc=CNC(), station=Vise("existing"))
+    w.arm.fork = v
+    with pytest.raises(AssertionError):
+        step(w, PlaceVise())
+
+
+def test_pick_vise_with_fork_full_raises():
+    w = World(cnc=CNC(), station=Vise("v1"))
+    w.arm.fork = Vise("other")
+    with pytest.raises(AssertionError):
+        step(w, PickVise())
+
+
+def test_pick_vise_at_source_raises():
+    w = World(cnc=CNC(), station=Vise("v1"))
+    w.arm.position = ArmPos.SOURCE
+    with pytest.raises(AssertionError):
+        step(w, PickVise())
+
+
+def test_pick_part_from_station_vise():
+    p = Part("p1")
+    v = Vise("v1", part=p)
+    w = World(cnc=CNC(), station=v)
+    step(w, PickPart(1))
+    assert w.arm.gripper1 is p
+    assert v.part is None
+
+
+def test_pick_part_uses_gripper2():
+    p = Part("p1")
+    v = Vise("v1", part=p)
+    w = World(cnc=CNC(), station=v)
+    step(w, PickPart(2))
+    assert w.arm.gripper2 is p
+    assert v.part is None
+
+
+def test_pick_part_no_vise_raises():
+    w = World(cnc=CNC(), station=None)
+    with pytest.raises(AssertionError):
+        step(w, PickPart(1))
+
+
+def test_pick_part_empty_vise_raises():
+    w = World(cnc=CNC(), station=Vise("v1"))
+    with pytest.raises(AssertionError):
+        step(w, PickPart(1))
+
+
+def test_place_part_into_station_vise():
+    p = Part("p1")
+    v = Vise("v1")
+    w = World(cnc=CNC(), station=v)
+    w.arm.gripper1 = p
+    step(w, PlacePart(1))
+    assert v.part is p
+    assert w.arm.gripper1 is None
+
+
+def test_place_part_on_occupied_vise_raises():
+    v = Vise("v1", part=Part("existing"))
+    w = World(cnc=CNC(), station=v)
+    w.arm.gripper1 = Part("p1")
+    with pytest.raises(AssertionError):
+        step(w, PlacePart(1))
+
+
+def test_place_part_empty_gripper_raises():
+    w = World(cnc=CNC(), station=Vise("v1"))
+    with pytest.raises(AssertionError):
+        step(w, PlacePart(1))
+
+
+def test_pick_part_at_cnc_raises():
+    """pick_part only works at the station, not at CNC."""
+    w = World(cnc=CNC(bay1=Vise("v1", part=Part("p1"))))
+    step(w, MoveTo(ArmPos.CNC))
+    with pytest.raises(AssertionError):
+        step(w, PickPart(1))
+
+
+def test_place_output():
+    p = Part("p1", PartState.DONE)
+    w = World(cnc=CNC())
+    w.arm.gripper1 = p
+    step(w, MoveTo(ArmPos.OUTPUT))
+    step(w, PlaceOutput(1))
+    assert w.output == [p]
+    assert w.arm.gripper1 is None
+
+
+def test_place_output_not_done_raises():
+    p = Part("p1", PartState.SEMI)
+    w = World(cnc=CNC())
+    w.arm.gripper1 = p
+    step(w, MoveTo(ArmPos.OUTPUT))
+    with pytest.raises(AssertionError):
+        step(w, PlaceOutput(1))
+
+
+def test_place_output_empty_gripper_raises():
+    w = World(cnc=CNC())
+    step(w, MoveTo(ArmPos.OUTPUT))
+    with pytest.raises(AssertionError):
+        step(w, PlaceOutput(1))
+
+
+def test_process_advances_raw_to_semi():
+    vA = Vise("vA", part=Part("p1", PartState.RAW))
+    vB = Vise("vB", part=Part("p2", PartState.RAW))
+    w = World(cnc=CNC(bay1=vA, bay2=vB))
+    step(w, Process())
+    assert vA.part.state == PartState.SEMI
+    assert vB.part.state == PartState.SEMI
+
+
+def test_process_advances_semi_to_done():
+    vA = Vise("vA", part=Part("p1", PartState.SEMI))
+    vB = Vise("vB", part=Part("p2", PartState.SEMI))
+    w = World(cnc=CNC(bay1=vA, bay2=vB))
+    step(w, Process())
+    assert vA.part.state == PartState.DONE
+    assert vB.part.state == PartState.DONE
+
+
+def test_process_advances_mixed():
+    vA = Vise("vA", part=Part("p1", PartState.RAW))
+    vB = Vise("vB", part=Part("p2", PartState.SEMI))
+    w = World(cnc=CNC(bay1=vA, bay2=vB))
+    step(w, Process())
+    assert vA.part.state == PartState.SEMI
+    assert vB.part.state == PartState.DONE
+
+
+def test_process_idempotent_on_done():
+    vA = Vise("vA", part=Part("p1", PartState.DONE))
+    vB = Vise("vB", part=Part("p2", PartState.DONE))
+    w = World(cnc=CNC(bay1=vA, bay2=vB))
+    step(w, Process())
+    assert vA.part.state == PartState.DONE
+    assert vB.part.state == PartState.DONE
+
+
+def test_process_not_enough_bays_raises():
+    w = World(cnc=CNC(bay1=Vise("vA")))
+    with pytest.raises(AssertionError):
+        step(w, Process())
+
+
+def test_full_cycle_one_part():
+    vA = Vise("vA")
+    vB = Vise("vB")
+    raw1 = Part("raw1")
+    w = World(cnc=CNC(bay1=vA, bay2=vB), source=[raw1])
+
+    # vA to station
+    step(w, MoveTo(ArmPos.CNC))
+    step(w, PickVise())
+    step(w, MoveTo(ArmPos.STATION))
+    step(w, PlaceVise())
+
+    # raw1 into vA
+    step(w, MoveTo(ArmPos.SOURCE))
+    step(w, PickSource(1))
+    step(w, MoveTo(ArmPos.STATION))
+    step(w, PlacePart(1))
+
+    # vA back to CNC, process (raw → semi)
+    step(w, PickVise())
+    step(w, MoveTo(ArmPos.CNC))
+    step(w, PlaceVise())
+    step(w, Process())
+    assert raw1.state == PartState.SEMI
+    assert w.cnc.bay1 is vA
+    assert w.cnc.bay1.part is raw1
+
+    # vA back to station, extract semi part
+    step(w, PickVise())
+    step(w, MoveTo(ArmPos.STATION))
+    step(w, PlaceVise())
+    step(w, PickPart(1))
+    assert w.arm.gripper1 is raw1
+    assert w.station.part is None
+
+    # Now we need raw1 back in a vise for second process (semi → done).
+    # Place into vA, put vA back, process again.
+    step(w, PlacePart(1))
+    assert w.station.part is raw1
+    assert w.arm.gripper1 is None
+
+    step(w, PickVise())
+    step(w, MoveTo(ArmPos.CNC))
+    step(w, PlaceVise())
+    step(w, Process())
+    assert raw1.state == PartState.DONE
+
+    # vA back to station, extract done part
+    step(w, PickVise())
+    step(w, MoveTo(ArmPos.STATION))
+    step(w, PlaceVise())
+    step(w, PickPart(1))
+
+    # output the done part
+    step(w, MoveTo(ArmPos.OUTPUT))
+    step(w, PlaceOutput(1))
+    assert w.output == [raw1]
+    assert w.arm.gripper1 is None
