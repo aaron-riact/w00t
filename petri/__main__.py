@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import argparse
 import sys
+from types import MappingProxyType
 
 import uvicorn
 import yaml
 
-from .scenarios import list_scenarios
-from .server import create_app
+from .scenarios import list_scenarios, load_scenario
+from .server import PhaseDriver, create_app
+from .tokens import Token
 
 
 def _describe(path) -> str:
@@ -18,6 +20,35 @@ def _describe(path) -> str:
         return desc.splitlines()[0] if desc else ""
     except Exception:
         return ""
+
+
+def _build_world_phase_driver(
+    scenario_id: str, resolver_name: str, parts: int | None,
+    ) -> PhaseDriver:
+    """Create a WorldPhaseDriver from a scenario file and CLI flags."""
+    from world import CNC, Part, Vise, World
+    from world.petri_driver import ExecutorResolver, NoopResolver
+    from world.server_driver import WorldPhaseDriver
+
+    net = load_scenario(list_scenarios()[scenario_id])
+
+    # Sync source token count to --parts if given.
+    src_place = net.places.get("source")
+    if src_place is not None and parts is not None:
+        src_place.tokens = [
+            Token(data=MappingProxyType({"label": f"P{i+1}"}))
+            for i in range(parts)
+        ]
+
+    n_parts = len(src_place.tokens) if src_place else (parts or 4)
+    raw_parts = [Part(f"p{i+1}") for i in range(n_parts)]
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=raw_parts,
+    )
+    resolver = {"executor": ExecutorResolver(), "yaml": NoopResolver()}[resolver_name]
+    return WorldPhaseDriver(w, resolver=resolver)
 
 
 def main() -> None:
@@ -41,6 +72,14 @@ def main() -> None:
         help=f"scenario to load on startup (default: {default})",
     )
     parser.add_argument(
+        "--resolver", choices=["executor", "yaml"], default=None,
+        help="enable world model with phase resolver (default: engine-only)",
+    )
+    parser.add_argument(
+        "--parts", type=int, default=None,
+        help="override source token count (used with --resolver)",
+    )
+    parser.add_argument(
         "--list", action="store_true",
         help="print available scenarios and exit",
     )
@@ -52,7 +91,13 @@ def main() -> None:
             print(f"{sid:<18} {descriptions[sid]}")
         sys.exit(0)
 
-    app = create_app(scenario=args.scenario)
+    phase_driver = None
+    if args.resolver:
+        phase_driver = _build_world_phase_driver(
+            args.scenario, args.resolver, args.parts,
+        )
+
+    app = create_app(scenario=args.scenario, phase_driver=phase_driver)
     print(f"\n  petri ready → http://{args.host}:{args.port}  (scenario: {args.scenario})\n")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

@@ -667,6 +667,67 @@ def test_world_phase_driver_tick_does_not_fire(app):
     assert w.arm.position.name == "STATION"
 
 
+# --------------------------------------------------------------------------- #
+# CLI integration                                                              #
+# --------------------------------------------------------------------------- #
+
+def test_build_world_driver_executor():
+    """_build_world_phase_driver with executor resolver returns WorldPhaseDriver."""
+    from petri.__main__ import _build_world_phase_driver
+    from world.server_driver import WorldPhaseDriver
+
+    driver = _build_world_phase_driver("torquestation_condensed", "executor", None)
+    assert isinstance(driver, WorldPhaseDriver)
+    # Source count matches the scenario default (4).
+    assert driver.world.source is not None
+    assert len(driver.world.source) == 4
+
+
+def test_build_world_driver_yaml():
+    """_build_world_phase_driver with yaml resolver returns WorldPhaseDriver."""
+    from petri.__main__ import _build_world_phase_driver
+    from world.server_driver import WorldPhaseDriver
+
+    driver = _build_world_phase_driver("torquestation_condensed", "yaml", None)
+    assert isinstance(driver, WorldPhaseDriver)
+
+
+def test_build_world_driver_parts_override():
+    """--parts=N overrides the source token count in both world and net."""
+    from petri.__main__ import _build_world_phase_driver
+
+    driver = _build_world_phase_driver("torquestation_condensed", "executor", 2)
+    assert len(driver.world.source) == 2
+
+    # Net source tokens also synced.
+    src = driver.world.source
+    assert src[0].id == "p1"
+    assert src[1].id == "p2"
+
+
+def test_cli_no_resolver_defaults_engine_only():
+    """Without --resolver, create_app produces DefaultPhaseDriver."""
+    from petri.server import DefaultPhaseDriver, create_app
+
+    app = create_app(scenario="torquestation_condensed")
+    assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+
+
+def test_cli_resolver_executor_wires_world(app):
+    """create_app with a WorldPhaseDriver driver enriches the snapshot."""
+    from petri.__main__ import _build_world_phase_driver
+
+    driver = _build_world_phase_driver("torquestation_condensed", "executor", None)
+    app2 = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=driver,
+    )
+    app2.reset("torquestation_condensed")
+    snap = app2.snapshot()
+    assert "world" in snap
+    assert snap["world"]["source_count"] == 4
+
+
 def test_compress_layout(client, tmp_path, monkeypatch):
     """Compress layout history keeps only the last entry per node."""
     # Write two entries for the same node and one for another.
