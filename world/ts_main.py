@@ -113,8 +113,6 @@ def cycle(env, w, max_steps=200):
             return
         compound = _parse_compound(do_fact)
         do_fact.retract()
-        for _substep_name, w in execute(w, compound):
-            pass
         yield compound, w
 
 
@@ -122,9 +120,12 @@ def main():
     num_parts = 1
     max_steps = 200
     trace = True
+    substeps = False
     for a in sys.argv[1:]:
         if a == "--no-trace":
             trace = False
+        elif a == "--substeps":
+            substeps = True
         elif a.startswith("--max-steps="):
             max_steps = int(a.split("=")[1])
         elif a.startswith("--parts="):
@@ -150,17 +151,29 @@ def main():
 
     step_num = 0
     for compound, w in cycle(env, w, max_steps):
-        step_num += 1
-        if trace:
-            if isinstance(compound, FetchVise):
-                label = f"FetchVise({compound.vise_id})"
-            else:
-                label = COMPOUND_LABELS.get(type(compound), type(compound).__name__)
-            print(H.format(str(step_num), label,
-                           w.arm.position.name, _nil_id(w.arm.fork),
-                           _part_str(w.arm.gripper1), _part_str(w.arm.gripper2),
-                           _vise_status(w, 'vA'), _vise_status(w, 'vB'),
-                           str(len(w.source)), str(len(w.output))))
+        if substeps:
+            for name, w in execute(w, compound):
+                step_num += 1
+                if trace:
+                    print(H.format(str(step_num), name,
+                                   w.arm.position.name, _nil_id(w.arm.fork),
+                                   _part_str(w.arm.gripper1), _part_str(w.arm.gripper2),
+                                   _vise_status(w, 'vA'), _vise_status(w, 'vB'),
+                                   str(len(w.source)), str(len(w.output))))
+        else:
+            for _, w in execute(w, compound):
+                pass
+            step_num += 1
+            if trace:
+                if isinstance(compound, FetchVise):
+                    label = f"FetchVise({compound.vise_id})"
+                else:
+                    label = COMPOUND_LABELS.get(type(compound), type(compound).__name__)
+                print(H.format(str(step_num), label,
+                               w.arm.position.name, _nil_id(w.arm.fork),
+                               _part_str(w.arm.gripper1), _part_str(w.arm.gripper2),
+                               _vise_status(w, 'vA'), _vise_status(w, 'vB'),
+                               str(len(w.source)), str(len(w.output))))
 
     if trace:
         print(f"\nDone — {len(w.output)} part(s) in output")
