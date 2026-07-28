@@ -70,7 +70,12 @@ class TransitionInstance:
     error: Optional[str] = None
 
     def to_dict(self, transition: Transition, *, clock: int = 0) -> Dict[str, Any]:
-        phase = transition.phases[self.phase_index]
+        # phase_index may be out of bounds if the transition's phases were
+        # restored after instance completion (e.g. WorldPhaseDriver replaced
+        # resolved primitives with the shorter YAML originals).  Clamp to the
+        # last phase for display so the snapshot doesn't crash.
+        idx = min(self.phase_index, len(transition.phases) - 1) if transition.phases else 0
+        phase = transition.phases[idx]
         phase_duration = max(0, phase.duration)
         phase_elapsed = self._phase_elapsed(phase)
         total_duration = sum(max(0, p.duration) for p in transition.phases)

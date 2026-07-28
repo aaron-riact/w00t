@@ -553,6 +553,120 @@ def test_phase_restored_on_reset(app):
     assert len(app.state.session._pending_restore) == 0
 
 
+# --------------------------------------------------------------------------- #
+# WorldPhaseDriver integration                                               #
+# --------------------------------------------------------------------------- #
+
+def _make_world_app(app, scenario_id="torquestation_condensed"):
+    """Swap the app's session to use WorldPhaseDriver with matching world."""
+    from world import CNC, Part, Vise, World
+    from world.petri_driver import ExecutorResolver
+    from world.server_driver import WorldPhaseDriver
+
+    app.state.session.reset(scenario_id)
+    net = app.state.session.engine.net
+    src = net.places["source"]
+    n_parts = len(src.tokens) if src.tokens else 4
+    raw = [Part(f"p{i+1}") for i in range(n_parts)]
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=raw,
+    )
+    app.state.session.phase_driver = WorldPhaseDriver(w, resolver=ExecutorResolver())
+    return w
+
+
+def test_world_phase_driver_enrich_snapshot(app):
+    """enrich_snapshot adds world state to the API response."""
+    w = _make_world_app(app)
+    with TestClient(app) as client:
+        state = client.get("/api/state").json()
+    assert "world" in state
+    assert state["world"]["source_count"] == 4
+    assert state["world"]["arm_position"] == "STATION"
+
+
+def test_world_phase_driver_resolves_phases(app):
+    """before_fire produces primitive-level phases, not YAML phases."""
+    w = _make_world_app(app)
+    pick = app.state.session.engine.net.transitions["pick"]
+    orig_phase_count = len(pick.phases)
+
+    with TestClient(app) as client:
+        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+        inst_id = r["instance_id"]
+        state = client.get("/api/state").json()
+
+    inst = next(i for i in state["instances"] if i["id"] == inst_id)
+    assert inst["phase_count"] > orig_phase_count, (
+        "expected more primitive-level phases than YAML phases"
+    )
+
+
+def test_world_phase_driver_executes_on_tick(app):
+    """before_tick executes world primitives, changing world state."""
+    w = _make_world_app(app)
+
+    with TestClient(app) as client:
+        client.post("/api/fire", json={"transition_id": "pick"})
+        # No ticks yet — arm still at STATION
+        assert w.arm.position.name == "STATION"
+
+        # Tick once — first primitive (MoveTo SOURCE) executes.
+        client.post("/api/tick")
+        state = client.get("/api/state").json()
+        assert w.arm.position.name == "SOURCE"
+        assert state["world"]["arm_position"] == "SOURCE"
+
+        # Tick again — PickSource executes: arm gets a part in gripper.
+        client.post("/api/tick")
+        assert w.arm.gripper1 is not None
+        state = client.get("/api/state").json()
+        assert state["world"]["gripper1"] is not None
+        assert state["world"]["source_count"] == 3  # one consumed
+
+
+def test_world_phase_driver_completes_cycle(app):
+    """Fire pick and tick through all primitives until instance done."""
+    w = _make_world_app(app)
+
+    with TestClient(app) as client:
+        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+        inst_id = r["instance_id"]
+
+        # Tick until done (4 primitives: MoveTo, PickSource, MoveTo, PlacePart)
+        for _ in range(20):
+            client.post("/api/tick")
+            state = client.get("/api/state").json()
+            if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+                break
+        else:
+            pytest.fail("pick never completed")
+
+    # Part should now be in the station vise
+    assert w.station is not None
+    assert w.station.part is not None
+    assert w.station.part.state.name == "RAW"  # just picked from source
+    assert w.arm.position.name == "STATION"    # final PlacePart moves to station
+    # Source decremented
+    assert len(w.source) == 3
+
+
+def test_world_phase_driver_tick_does_not_fire(app):
+    """/api/tick advances world primitives without firing new transitions."""
+    w = _make_world_app(app)
+
+    with TestClient(app) as client:
+        client.post("/api/fire", json={"transition_id": "pick"})
+        for _ in range(10):
+            client.post("/api/tick")
+
+    assert w.station is not None
+    assert w.station.part is not None
+    assert w.arm.position.name == "STATION"
+
+
 def test_compress_layout(client, tmp_path, monkeypatch):
     """Compress layout history keeps only the last entry per node."""
     # Write two entries for the same node and one for another.

@@ -1,0 +1,74 @@
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from petri.engine import PetriEngine, TransitionInstance
+from petri.net import Phase, Transition
+from petri.server import PhaseDriver
+from petri.tokens import Token
+from world import MoveTo, step
+from world.petri_driver import PhaseResolver, ExecutorResolver
+
+
+class WorldPhaseDriver(PhaseDriver):
+    """PhaseDriver that resolves and executes world-model primitives."""
+
+    def __init__(
+        self,
+        world,
+        resolver: Optional[PhaseResolver] = None,
+    ) -> None:
+        self.world = world
+        self.resolver = resolver or ExecutorResolver()
+
+    def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
+        binding = self._binding(t, consumed)
+        return self.resolver.get_phases(t, self.world, binding)
+
+    def before_tick(self, engine: PetriEngine) -> None:
+        for inst in list(engine.instances.values()):
+            if inst.state != "running":
+                continue
+            t = engine.net.transitions[inst.transition_id]
+            phase = t.phases[inst.phase_index]
+            for prim in phase.primitives:
+                self._exec_prim(prim)
+
+    def enrich_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        w = self.world
+        snapshot["world"] = {
+            "source_count": len(w.source),
+            "output_count": len(w.output),
+            "arm_position": w.arm.position.name,
+            "gripper1": None if w.arm.gripper1 is None else w.arm.gripper1.state.name,
+            "gripper2": None if w.arm.gripper2 is None else w.arm.gripper2.state.name,
+            "station_vise": self._vise_state(w.station),
+            "cnc_bay1": self._vise_state(w.cnc.bay1),
+            "cnc_bay2": self._vise_state(w.cnc.bay2),
+        }
+        return snapshot
+
+    @staticmethod
+    def _vise_state(v):
+        if v is None:
+            return None
+        return {
+            "id": v.id,
+            "part": None if v.part is None else v.part.state.name,
+        }
+
+    @staticmethod
+    def _binding(t: Transition, consumed: List[Token]) -> Dict[str, Token]:
+        b: Dict[str, Token] = {}
+        for arc, tok in zip(t.consume, consumed):
+            b[arc.bind] = tok
+            if arc.unpack:
+                for role, var in arc.unpack.items():
+                    if role in tok.parts:
+                        b[var] = tok.parts[role]
+        return b
+
+    def _exec_prim(self, prim) -> None:
+        if isinstance(prim, MoveTo) and self.world.arm.position == prim.target:
+            return
+        step(self.world, prim)
