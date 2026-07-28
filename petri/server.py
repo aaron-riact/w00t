@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,9 +26,11 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from .engine import PetriEngine
+from .engine import PetriEngine, TransitionInstance
+from .net import Phase, Transition
 from .scenarios import dump_scenario, list_scenarios, load_scenario
 from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
+from .tokens import Token
 
 
 logger = logging.getLogger(__name__)
@@ -41,6 +44,66 @@ SCHEDULERS: Dict[str, type[Scheduler]] = {
     "random": RandomChoice,
     "round_robin": RoundRobin,
 }
+
+
+def _resolve_binding(
+    engine: PetriEngine, t: Transition, token_ids: Optional[List[str]] = None,
+) -> tuple[List[Token], dict]:
+    """Resolve transition *t*'s first (or matching) enabled binding.
+
+    Returns ``(consumed, binding)`` the same way ``engine.fire`` would
+    pick them internally.  Exists so the phase driver can inspect the
+    binding *before* the engine consumes the tokens.
+    """
+    bindings = engine.enabled_bindings(t)
+    if not bindings:
+        raise RuntimeError(f"transition '{t.id}' is not enabled")
+    consumed, binding = bindings[0]
+    if token_ids is not None:
+        wanted = list(token_ids)
+        for cands, b in bindings:
+            if [tok.id for tok in cands] == wanted:
+                consumed, binding = cands, b
+                break
+    return consumed, binding
+
+
+# --------------------------------------------------------------------------- #
+# PhaseDriver — pluggable transition execution backend                        #
+# --------------------------------------------------------------------------- #
+
+class PhaseDriver(ABC):
+    """Pluggable backend for a Session — resolves phases and executes them.
+
+    Participates in the fire/tick lifecycle:
+
+        before_fire(t, consumed) → phases     resolve phases for this fire
+        after_fire(inst)                       post-fire notification
+        before_tick(engine)                    advance current phase work
+        enrich_snapshot(snapshot) → snapshot   add backend-specific state
+    """
+
+    @abstractmethod
+    def before_fire(
+        self, t: Transition, consumed: List[Token]
+    ) -> List[Phase]:
+        ...
+
+    def after_fire(self, inst: TransitionInstance) -> None:
+        pass
+
+    def before_tick(self, engine: PetriEngine) -> None:
+        pass
+
+    def enrich_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        return snapshot
+
+
+class DefaultPhaseDriver(PhaseDriver):
+    """Engine-only mode — phases come from the YAML, no extra execution."""
+
+    def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
+        return t.phases
 
 
 # --------------------------------------------------------------------------- #
@@ -123,11 +186,20 @@ class SessionConfig:
 
 
 class Session:
-    """One running engine + auto-loop. Hot-swappable scenarios via `reset`."""
+    """One running engine + auto-loop. Hot-swappable scenarios via `reset`.
 
-    def __init__(self, config: SessionConfig) -> None:
+    A `PhaseDriver` plugs in to customise phase resolution and execution
+    (e.g. world model primitives, hardware I/O).  Defaults to engine-only.
+    """
+
+    def __init__(
+        self,
+        config: SessionConfig,
+        phase_driver: Optional[PhaseDriver] = None,
+    ) -> None:
         self.config = config
         self.scenario_id: str = config.initial_scenario
+        self.phase_driver: PhaseDriver = phase_driver or DefaultPhaseDriver()
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.scheduler_name = "round_robin"
         self.scheduler: Scheduler = SCHEDULERS[self.scheduler_name]()
@@ -147,6 +219,8 @@ class Session:
         self._lock = asyncio.Lock()
         # Async push: each subscriber gets a queue with the latest snapshot.
         self._subscribers: List[asyncio.Queue[Dict[str, Any]]] = []
+        # Track original phases per instance for restore on completion.
+        self._pending_restore: Dict[str, tuple[Transition, List[Phase]]] = {}
 
     # ------------------------------------------------------------------ #
     def _build_engine(self, scenario_id: str) -> PetriEngine:
@@ -157,6 +231,28 @@ class Session:
         if layouts:
             net = net.with_layout(layouts)
         return PetriEngine(net)
+
+    # ------------------------------------------------------------------ #
+    # Firing helpers with phase resolution                                #
+    # ------------------------------------------------------------------ #
+    def _fire_phased(
+        self, t: Transition, consumed: List[Token]
+    ) -> TransitionInstance:
+        """Resolve phases via driver, fire engine, track for restore."""
+        phases = self.phase_driver.before_fire(t, consumed)
+        orig = t.phases
+        t.phases = phases
+        inst = self.engine.fire(t.id, [tok.id for tok in consumed])
+        self._pending_restore[inst.id] = (t, orig)
+        self.phase_driver.after_fire(inst)
+        return inst
+
+    def _restore_completed(self) -> None:
+        """Restore original phases for any instance that just completed."""
+        for iid, inst in list(self.engine.instances.items()):
+            if inst.state != "running" and iid in self._pending_restore:
+                t, orig = self._pending_restore.pop(iid)
+                t.phases = orig
 
     # ------------------------------------------------------------------ #
     # Subscriber fan-out                                                  #
@@ -188,6 +284,7 @@ class Session:
     # ------------------------------------------------------------------ #
     def snapshot(self) -> Dict[str, Any]:
         s = self.engine.snapshot()
+        s = self.phase_driver.enrich_snapshot(s)
         s["scenario"] = self.scenario_id
         s["scheduler"] = self.scheduler_name
         s["running"] = self.running
@@ -205,6 +302,7 @@ class Session:
         if scenario_id is not None:
             self.scenario_id = scenario_id
         self.engine = self._build_engine(self.scenario_id)
+        self._pending_restore.clear()
 
     def set_scheduler(self, name: str) -> None:
         if name not in SCHEDULERS:
@@ -233,13 +331,16 @@ def _step_once(session: "Session") -> None:
         if choice is not None:
             t, consumed = choice
             try:
-                session.engine.fire(t.id, [tok.id for tok in consumed])
+                session._fire_phased(t, consumed)
             except RuntimeError:
                 logger.warning(
                     "pump tried to fire %s but it was no longer enabled "
                     "(likely raced with a manual fire)", t.id,
                 )
+    session._restore_completed()
+    session.phase_driver.before_tick(session.engine)
     session.engine.tick()
+    session._restore_completed()
 
 
 def _is_idle(session: "Session") -> bool:
@@ -331,7 +432,10 @@ class ManualResourceRequest(BaseModel):
 # App factory                                                                 #
 # --------------------------------------------------------------------------- #
 
-def create_app(scenario: str = "machine_tending") -> FastAPI:
+def create_app(
+    scenario: str = "machine_tending",
+    phase_driver: Optional[PhaseDriver] = None,
+) -> FastAPI:
     scenarios = list_scenarios()
     if scenario not in scenarios:
         # Pick any available — keeps `python -m petri` from crashing in a
@@ -345,7 +449,7 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         await stop_pump(app.state.session)
 
     app = FastAPI(title="petri", version="0.2", lifespan=lifespan)
-    app.state.session = Session(config)
+    app.state.session = Session(config, phase_driver=phase_driver)
 
     # ------------------------------------------------------------------ #
     # Read API                                                            #
@@ -401,10 +505,9 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
     async def fire(req: FireRequest) -> Dict[str, Any]:
         session: Session = app.state.session
         async with session._lock:
-            try:
-                inst = session.engine.fire(req.transition_id, req.token_ids)
-            except (RuntimeError, KeyError) as e:
-                raise HTTPException(400, str(e))
+            t = session.engine.net.transitions[req.transition_id]
+            consumed, _ = _resolve_binding(session.engine, t, req.token_ids)
+            inst = session._fire_phased(t, consumed)
             session._publish()
             return {"status": "accepted", "instance_id": inst.id}
 
@@ -419,7 +522,10 @@ def create_app(scenario: str = "machine_tending") -> FastAPI:
         """
         session: Session = app.state.session
         async with session._lock:
+            session._restore_completed()
+            session.phase_driver.before_tick(session.engine)
             session.engine.tick()
+            session._restore_completed()
             session._publish()
             return {"status": "accepted"}
 

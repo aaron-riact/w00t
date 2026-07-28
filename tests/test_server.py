@@ -304,6 +304,255 @@ def test_save_layout_to_yaml(app, tmp_path, monkeypatch):
     assert reloaded.places["output"].layout.y == 888.0
 
 
+# --------------------------------------------------------------------------- #
+# PhaseDriver integration                                                    #
+# --------------------------------------------------------------------------- #
+
+def test_default_phase_driver_preserves_behaviour(client):
+    """With no custom driver the server behaves exactly as before.
+
+    Firing a transition, ticking, and stepping should all work normally
+    with DefaultPhaseDriver under the hood.
+    """
+    state = client.get("/api/state").json()
+    assert state["event_count"] == 0
+
+    # Fire — should succeed, create an instance with phases.
+    r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+    inst_id = r["instance_id"]
+    state = client.get("/api/state").json()
+    inst = next(i for i in state["instances"] if i["id"] == inst_id)
+    assert inst["phase_count"] > 0
+
+    # Tick — advances phase_index.
+    client.post("/api/tick")
+    state = client.get("/api/state").json()
+    inst = next(i for i in state["instances"] if i["id"] == inst_id)
+    assert inst["phase_index"] >= 1
+
+    # Step until done.
+    for _ in range(30):
+        client.post("/api/step")
+        state = client.get("/api/state").json()
+        if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+            break
+    else:
+        pytest.fail("pick never completed")
+
+
+def test_custom_phase_driver_before_fire_called(app):
+    """before_fire is called with the transition and consumed tokens."""
+    from petri.server import PhaseDriver, DefaultPhaseDriver
+    from petri.net import Phase, Transition
+    from petri.tokens import Token
+
+    calls: list = []
+
+    class TrackingDriver(DefaultPhaseDriver):
+        def before_fire(self, t, consumed):
+            calls.append(("before_fire", t.id, [tok.id for tok in consumed]))
+            return [Phase("work", duration=1)]
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=TrackingDriver(),
+    )
+
+    with TestClient(app) as client:
+        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+        inst_id = r["instance_id"]
+
+    assert len(calls) == 1
+    assert calls[0][0] == "before_fire"
+    assert calls[0][1] == "pick"
+
+
+def test_custom_phase_driver_after_fire_called(app):
+    """after_fire is called with the instance after engine.fire()."""
+    from petri.server import PhaseDriver, DefaultPhaseDriver
+
+    calls: list = []
+
+    class TrackingDriver(DefaultPhaseDriver):
+        def after_fire(self, inst):
+            calls.append(("after_fire", inst.id, inst.state))
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=TrackingDriver(),
+    )
+
+    with TestClient(app) as client:
+        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+        inst_id = r["instance_id"]
+
+    assert len(calls) == 1
+    assert calls[0][0] == "after_fire"
+    assert calls[0][1] == inst_id
+
+
+def test_custom_phase_driver_before_tick_called(app):
+    """before_tick is called each time the engine ticks."""
+    from petri.server import DefaultPhaseDriver
+
+    call_count = 0
+
+    class TrackingDriver(DefaultPhaseDriver):
+        def before_tick(self, engine):
+            nonlocal call_count
+            call_count += 1
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=TrackingDriver(),
+    )
+
+    with TestClient(app) as client:
+        client.post("/api/tick")
+        client.post("/api/tick")
+        client.post("/api/tick")
+
+    assert call_count == 3
+
+
+def test_custom_phase_driver_enrich_snapshot(app):
+    """enrich_snapshot adds extra keys to the state response."""
+    from petri.server import DefaultPhaseDriver
+
+    class EnrichDriver(DefaultPhaseDriver):
+        def enrich_snapshot(self, snapshot):
+            snapshot["world"] = {"phase": "day"}
+            return snapshot
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=EnrichDriver(),
+    )
+
+    with TestClient(app) as client:
+        state = client.get("/api/state").json()
+    assert state["world"] == {"phase": "day"}
+
+
+def test_create_app_accepts_phase_driver():
+    """create_app accepts and wires in a custom PhaseDriver."""
+    from petri.server import create_app, DefaultPhaseDriver
+
+    calls: list = []
+
+    class TestDriver(DefaultPhaseDriver):
+        def before_tick(self, engine):
+            calls.append("tick")
+
+    app = create_app(scenario="machine_tending", phase_driver=TestDriver())
+    assert app.state.session.phase_driver is not None
+    assert isinstance(app.state.session.phase_driver, TestDriver)
+
+    with TestClient(app) as client:
+        client.post("/api/tick")
+    assert calls == ["tick"]
+
+
+def test_phase_resolved_then_restored_on_completion(app):
+    """After an instance completes, the transition's original phases are restored."""
+    from petri.server import DefaultPhaseDriver
+    from petri.net import Phase
+
+    original_phase_count = 0
+
+    class ResolveDriver(DefaultPhaseDriver):
+        def before_fire(self, t, consumed):
+            nonlocal original_phase_count
+            original_phase_count = len(t.phases)
+            return [Phase("short", duration=1)]
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=ResolveDriver(),
+    )
+
+    pick = app.state.session.engine.net.transitions["pick"]
+    orig_len = len(pick.phases)
+
+    with TestClient(app) as client:
+        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+        inst_id = r["instance_id"]
+
+    # During the instance's lifetime pick.phases is shortened
+    assert original_phase_count == orig_len       # we saw the originals
+    assert len(pick.phases) < orig_len             # shortened by driver
+
+    # Step until done (restore happens inside _step_once → _restore_completed)
+    with TestClient(app) as client:
+        for _ in range(30):
+            client.post("/api/step")
+            state = client.get("/api/state").json()
+            if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+                break
+        else:
+            pytest.fail("pick never completed")
+
+    # Transition's phases should be back to original
+    assert len(pick.phases) == orig_len
+    assert len(app.state.session._pending_restore) == 0
+
+
+def test_phase_restored_on_tick(app):
+    """Restore also happens on manual /api/tick."""
+    from petri.server import DefaultPhaseDriver
+    from petri.net import Phase
+
+    class ResolveDriver(DefaultPhaseDriver):
+        def before_fire(self, t, consumed):
+            return [Phase("short", duration=1)]
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=ResolveDriver(),
+    )
+
+    pick = app.state.session.engine.net.transitions["pick"]
+    orig_len = len(pick.phases)
+
+    with TestClient(app) as client:
+        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
+        inst_id = r["instance_id"]
+        # Tick enough to complete the single-phase instance
+        for _ in range(10):
+            client.post("/api/tick")
+            state = client.get("/api/state").json()
+            if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+                break
+
+    assert len(pick.phases) == orig_len
+    assert len(app.state.session._pending_restore) == 0
+
+
+def test_phase_restored_on_reset(app):
+    """Reset clears pending_restore and resets transition phases."""
+    from petri.server import DefaultPhaseDriver
+    from petri.net import Phase
+
+    class ResolveDriver(DefaultPhaseDriver):
+        def before_fire(self, t, consumed):
+            return [Phase("short", duration=1)]
+
+    app.state.session = app.state.session.__class__(
+        app.state.session.config,
+        phase_driver=ResolveDriver(),
+    )
+
+    pick = app.state.session.engine.net.transitions["pick"]
+    orig_len = len(pick.phases)
+
+    with TestClient(app) as client:
+        client.post("/api/fire", json={"transition_id": "pick"})
+        assert len(pick.phases) < orig_len
+        client.post("/api/reset", json={"scenario": "machine_tending"})
+
+    assert len(app.state.session._pending_restore) == 0
+
+
 def test_compress_layout(client, tmp_path, monkeypatch):
     """Compress layout history keeps only the last entry per node."""
     # Write two entries for the same node and one for another.
