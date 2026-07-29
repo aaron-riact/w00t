@@ -667,6 +667,30 @@ def test_world_phase_driver_tick_does_not_fire(app):
     assert w.arm.position.name == "STATION"
 
 
+def test_world_phase_driver_reset_restores_world(app):
+    """Reset after running transitions restores the world to initial state."""
+    _make_world_app(app)
+
+    with TestClient(app) as client:
+        client.post("/api/fire", json={"transition_id": "pick"})
+        for _ in range(20):
+            client.post("/api/tick")
+
+        state = client.get("/api/state").json()
+        # World was mutated
+        assert not (state["world"]["arm_position"] == "STATION"
+                    and state["world"]["source_count"] == 4)
+
+        client.post("/api/reset", json={})
+        state = client.get("/api/state").json()
+
+    # After reset, world should be fresh
+    assert state["world"]["arm_position"] == "STATION"
+    assert state["world"]["source_count"] == 4
+    assert state["world"]["gripper1"] is None
+    assert state["world"]["gripper2"] is None
+
+
 # --------------------------------------------------------------------------- #
 # CLI integration                                                              #
 # --------------------------------------------------------------------------- #

@@ -95,6 +95,10 @@ class PhaseDriver(ABC):
     def before_tick(self, engine: PetriEngine) -> None:
         pass
 
+    def reset(self) -> None:
+        """Reset backend state so a subsequent simulation starts clean."""
+        pass
+
     def enrich_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
         return snapshot
 
@@ -303,6 +307,7 @@ class Session:
             self.scenario_id = scenario_id
         self.engine = self._build_engine(self.scenario_id)
         self._pending_restore.clear()
+        self.phase_driver.reset()
 
     def set_scheduler(self, name: str) -> None:
         if name not in SCHEDULERS:
