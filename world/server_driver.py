@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 from typing import Any, Dict, List, Optional
 
 from petri.engine import PetriEngine, TransitionInstance
@@ -9,6 +10,9 @@ from petri.server import PhaseDriver
 from petri.tokens import Token
 from world import MoveTo, step
 from world.petri_driver import PhaseResolver, ExecutorResolver
+
+
+logger = logging.getLogger(__name__)
 
 
 class WorldPhaseDriver(PhaseDriver):
@@ -31,6 +35,7 @@ class WorldPhaseDriver(PhaseDriver):
         return self.resolver.get_phases(t, self.world, binding)
 
     def before_tick(self, engine: PetriEngine) -> None:
+        w = self.world
         for inst in list(engine.instances.values()):
             if inst.state != "running":
                 continue
@@ -38,6 +43,21 @@ class WorldPhaseDriver(PhaseDriver):
             phase = t.phases[inst.phase_index]
             for prim in phase.primitives:
                 self._exec_prim(prim)
+        g1 = w.arm.gripper1
+        g2 = w.arm.gripper2
+        logger.info(
+            "world: tick=%-3d arm=%-9s g1=%-18s g2=%-18s src=%-2d out=%-2d  "
+            "sta=%-12s bay1=%-12s bay2=%-12s",
+            engine.clock,
+            w.arm.position.name,
+            f"{g1.id}({g1.state.name})" if g1 else "-",
+            f"{g2.id}({g2.state.name})" if g2 else "-",
+            len(w.source),
+            len(w.output),
+            self._vise_summary(w.station),
+            self._vise_summary(w.cnc.bay1),
+            self._vise_summary(w.cnc.bay2),
+        )
 
     def enrich_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
         w = self.world
@@ -52,6 +72,13 @@ class WorldPhaseDriver(PhaseDriver):
             "cnc_bay2": self._vise_state(w.cnc.bay2),
         }
         return snapshot
+
+    @staticmethod
+    def _vise_summary(v):
+        if v is None:
+            return "-"
+        p = v.part
+        return f"{v.id}={p.id}({p.state.name})" if p else f"{v.id}=empty"
 
     @staticmethod
     def _vise_state(v):

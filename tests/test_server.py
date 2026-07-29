@@ -631,6 +631,26 @@ def test_world_phase_driver_tick_does_not_fire(app):
     assert w.arm.position.name == "STATION"
 
 
+def test_world_phase_driver_logs_on_tick(app, caplog):
+    """before_tick emits a log line with world state after executing prims."""
+    from world.server_driver import WorldPhaseDriver
+    import logging
+
+    w = _make_world_app(app)
+    caplog.set_level(logging.INFO, logger="world.server_driver")
+
+    with TestClient(app) as client:
+        client.post("/api/fire", json={"transition_id": "pick"})
+        client.post("/api/tick")
+
+    assert len(caplog.records) >= 1
+    record = caplog.records[-1]
+    assert record.levelname == "INFO"
+    assert "arm=" in record.getMessage()
+    assert "src=" in record.getMessage()
+    assert "g1=" in record.getMessage()
+
+
 def test_world_phase_driver_reset_restores_world(app):
     """Reset after running transitions restores the world to initial state."""
     _make_world_app(app)
