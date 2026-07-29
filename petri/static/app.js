@@ -161,7 +161,12 @@ function _macroOf(net, tid) {
 }
 
 function _pulseFromEvents(s) {
-  if (s.event_count === 0 || _lastEventSeq >= s.event_count) _lastEventSeq = -1;
+  if (s.event_count === 0 || _lastEventSeq >= s.event_count) {
+    _lastEventSeq = -1;
+    _pendingHeld.clear();
+    _pendingProduced.clear();
+    _pendingOutCount = 0;
+  }
   for (const ev of (s.events || [])) {
     if (ev.seq <= _lastEventSeq) continue;
     _lastEventSeq = ev.seq;
@@ -1598,6 +1603,10 @@ async function init() {
     state.selection = null;
     state.scrubFrame = null;
     _accumulatedEvents = []; _accumulatedMaxSeq = -1; _bootstrapping = false;
+    _lastEventSeq = -1;
+    _pendingHeld.clear();
+    _pendingProduced.clear();
+    _pendingOutCount = 0;
     state._svgBuilt = false;
     await api.reset(ev.target.value);
   });
@@ -1607,6 +1616,10 @@ async function init() {
   $("btnReset").addEventListener("click", async () => {
     state.scrubFrame = null; state.selection = null;
     _accumulatedEvents = []; _accumulatedMaxSeq = -1; _bootstrapping = false;
+    _lastEventSeq = -1;
+    _pendingHeld.clear();
+    _pendingProduced.clear();
+    _pendingOutCount = 0;
     state._svgBuilt = false;
     await api.reset();
   });
