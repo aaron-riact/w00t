@@ -15,19 +15,19 @@ description: |
   pick           station    raw part → V1 (only when empty)
   load           station    vise+part → machine_v1/machine_v2
   do_machine     both CNC   raw→semi  /  semi→done
-  place_semi     station    semi off V1 → holding
-  pick_held      station    holding → V2 (only when empty)
+  pick_semi     station    semi off V1 → holding
+  place_held      station    holding → V2 (only when empty)
   place_done     station    done off V2 → output
 
-  The robot has two grippers for part handling.  When place_semi extracts
+  The robot has two grippers for part handling.  When pick_semi extracts
   a semi from V1, the gripper stays busy — the part +gripper composite
-  sits in *holding* until pick_held transfers it to V2, at which point
+  sits in *holding* until place_held transfers it to V2, at which point
   the gripper is freed.  Vise moves (unload/load) do not use grippers.
 
   Full cycle:
-    pick → load → do_machine → unload_V1 → place_semi
+    pick → load → do_machine → unload_V1 → pick_semi
     → (repeat, interleaving V2 passes as needed)
-    → load (V1 empty) → unload_V2 → pick_held → load → do_machine
+    → load (V1 empty) → unload_V2 → place_held → load → do_machine
     → unload_V2 → place_done → (repeat until holding empty)
     → load (V2 empty)
 # ---------------------------------------------------------------- #
@@ -118,8 +118,8 @@ transitions:
       - {place: machine_v1, pack: {vise: vise1, semipart: part1, donepart: semipart1}}
       - {place: machine_v2, pack: {vise: vise2, semipart: part2, donepart: semipart2}}
 
-  place_semi:
-    label: "place semi part"
+  pick_semi:
+    label: "pick semi part"
     x: 340
     y: 50
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
@@ -133,8 +133,8 @@ transitions:
       - {place: holding,      pack: {gripper: gripper, part: part}}
       - {place: robot_free,   ref: robot, is_return: true}
 
-  pick_held:
-    label: "load held part"
+  place_held:
+    label: "place held"
     x: 340
     y: -10
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
