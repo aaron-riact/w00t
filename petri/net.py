@@ -37,10 +37,14 @@ class Phase:
     A phase with `manual=True` does NOT auto-advance with ticks; it waits
     for an external `complete_phase` call. This is how an operator confirms
     e.g. "machining done" or "wash finished".
+
+    `primitives` holds world-model action instances to execute when this
+    phase runs. Populated by the PhaseResolver at fire time; empty in YAML.
     """
     name: str
     duration: int = 1
     manual: bool = False
+    primitives: tuple = ()
 
 
 # --------------------------------------------------------------------------- #
@@ -81,6 +85,33 @@ class MergeNode:
 # --------------------------------------------------------------------------- #
 # Group (visual-only container)                                               #
 # --------------------------------------------------------------------------- #
+
+
+@dataclass
+class MacroTransition:
+    """A visual grouping of transitions that share the same place pair.
+
+    Macros render as a single box containing child-transition buttons.
+    The macro has no arcs of its own — arcs are derived from its children
+    and routed to/from the macro box instead of individual child boxes.
+    Children fire independently; the macro is purely presentational.
+    """
+    id: str
+    label: str = ""
+    children: List[str] = field(default_factory=list)
+    layout: NodeLayout = field(default_factory=NodeLayout)
+
+    def __post_init__(self) -> None:
+        if not self.label:
+            self.label = self.id
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "id": self.id,
+            "label": self.label,
+            "children": list(self.children),
+            "layout": {"x": self.layout.x, "y": self.layout.y},
+        }
 
 
 @dataclass
@@ -338,6 +369,7 @@ class PetriNet:
     transitions: Dict[str, Transition] = field(default_factory=dict)
     merges: Dict[str, MergeNode] = field(default_factory=dict)
     groups: Dict[str, Group] = field(default_factory=dict)
+    macro_transitions: Dict[str, MacroTransition] = field(default_factory=dict)
 
     def add_place(self, place: Place) -> Place:
         if place.id in self.places:
@@ -375,7 +407,15 @@ class PetriNet:
     def arcs(self) -> List[Dict[str, Any]]:
         """Display-only arc list, derived from declarative inscriptions."""
         out: List[Dict[str, Any]] = []
+
+        # Collect IDs of transitions that are children of a macro.
+        macro_children: set[str] = set()
+        for macro in self.macro_transitions.values():
+            macro_children.update(macro.children)
+
         for t in self.transitions.values():
+            if t.id in macro_children:
+                continue  # rendered via its parent macro
             for arc in t.consume:
                 src_place = self.places.get(arc.place)
                 d: Dict[str, Any] = {
@@ -396,6 +436,41 @@ class PetriNet:
                 if arc.guard is not None:
                     d["guard"] = arc.guard
                 out.append(d)
+
+        # Macro-level arcs — union of each macro's children arcs.
+        for macro_id, macro in self.macro_transitions.items():
+            in_places: Dict[str, Dict[str, Any]] = {}
+            out_places: Dict[str, Dict[str, Any]] = {}
+            for child_id in macro.children:
+                child = self.transitions.get(child_id)
+                if child is None:
+                    continue
+                for arc in child.consume:
+                    if arc.place not in in_places:
+                        src_place = self.places.get(arc.place)
+                        in_places[arc.place] = {
+                            "is_resource": bool(src_place and src_place.resource_pool),
+                        }
+                for arc in child.produce:
+                    if arc.place not in out_places:
+                        dst_place = self.places.get(arc.place)
+                        out_places[arc.place] = {
+                            "is_resource": bool(dst_place and dst_place.resource_pool),
+                            "is_return": arc.is_return,
+                        }
+            for place_id, props in in_places.items():
+                out.append({
+                    "src": place_id, "dst": macro_id, "kind": "in",
+                    "is_return": False,
+                    "is_resource": props["is_resource"],
+                })
+            for place_id, props in out_places.items():
+                out.append({
+                    "src": macro_id, "dst": place_id, "kind": "out",
+                    "is_return": props.get("is_return", False),
+                    "is_resource": props.get("is_resource", False),
+                })
+
         # Virtual arcs from merge input places to the merge node.
         for mid, merge in self.merges.items():
             for pid in merge.inputs:
@@ -426,6 +501,10 @@ class PetriNet:
                 mid: replace(m, layout=new_layout(mid, m.layout))
                 for mid, m in self.merges.items()
             },
+            macro_transitions={
+                mid: replace(m, layout=new_layout(mid, m.layout))
+                for mid, m in self.macro_transitions.items()
+            },
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -436,5 +515,6 @@ class PetriNet:
             "transitions": [t.to_dict() for t in self.transitions.values()],
             "merges": [m.to_dict() for m in self.merges.values()],
             "groups": [g.to_dict() for g in self.groups.values()],
+            "macro_transitions": [m.to_dict() for m in self.macro_transitions.values()],
             "arcs": self.arcs(),
         }

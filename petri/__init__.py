@@ -13,7 +13,7 @@ Layers:
 
 from .tokens import Token, ResourceToken, pack
 from .net import (
-    Group, MergeNode, Place, Transition, PetriNet, Phase, NodeLayout,
+    Group, MacroTransition, MergeNode, Place, Transition, PetriNet, Phase, NodeLayout,
     InputArc, OutputArc, Ref, Pack,
 )
 from .engine import PetriEngine, TransitionInstance, InstanceState
@@ -23,7 +23,7 @@ from .scheduler import Scheduler, FirstAvailable, RandomChoice, RoundRobin
 
 __all__ = [
     "Token", "ResourceToken", "pack",
-    "Group", "MergeNode", "Place", "Transition", "PetriNet", "Phase", "NodeLayout",
+    "Group", "MacroTransition", "MergeNode", "Place", "Transition", "PetriNet", "Phase", "NodeLayout",
     "InputArc", "OutputArc", "Ref", "Pack",
     "PetriEngine", "TransitionInstance", "InstanceState",
     "Event", "EventLog",

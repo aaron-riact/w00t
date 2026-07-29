@@ -4,9 +4,9 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, Group, InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriEngine, Phase,
-    Ref, ResourcePool, ResourceToken, Token, Transition,
-    FirstAvailable, RandomChoice, RoundRobin,
+    Flow, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, Pack,
+    PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken, Token,
+    Transition, FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
 )
 
@@ -1233,7 +1233,6 @@ def test_group_to_dict() -> None:
 
 
 def test_group_in_net_to_dict() -> None:
-    from petri import PetriNet
     net = PetriNet("test")
     net.groups["g1"] = Group("g1", label="Group 1", children=["p1", "t1"])
     net.groups["g2"] = Group("g2", children=["g1"])
@@ -1242,6 +1241,76 @@ def test_group_in_net_to_dict() -> None:
     assert len(groups) == 2
     assert groups[0] == {"id": "g1", "label": "Group 1", "children": ["p1", "t1"]}
     assert groups[1] == {"id": "g2", "label": "", "children": ["g1"]}
+
+
+# --------------------------------------------------------------------------- #
+# Macro transitions                                                            #
+# --------------------------------------------------------------------------- #
+
+def test_macro_transition_default_label() -> None:
+    m = MacroTransition("m1")
+    assert m.label == "m1"
+
+
+def test_macro_transition_to_dict() -> None:
+    m = MacroTransition("m", label="M", children=["a", "b"],
+                         layout=NodeLayout(x=10, y=20))
+    d = m.to_dict()
+    assert d == {"id": "m", "label": "M", "children": ["a", "b"],
+                 "layout": {"x": 10, "y": 20}}
+
+def test_macro_transition_in_net_to_dict() -> None:
+    net = PetriNet("test")
+    net.macro_transitions["m1"] = MacroTransition("m1", children=["t1", "t2"])
+    d = net.to_dict()
+    assert "macro_transitions" in d
+    assert len(d["macro_transitions"]) == 1
+    assert d["macro_transitions"][0]["id"] == "m1"
+
+
+def test_macro_transition_arcs_skip_children() -> None:
+    """arcs() emits macro-level arcs instead of children arcs."""
+    net = PetriNet("test")
+    net.places["p1"] = Place("p1")
+    net.places["p2"] = Place("p2")
+    net.places["res"] = Place("res", resource_pool="robot")
+    net.transitions["child"] = Transition(
+        "child",
+        consume=[InputArc(place="p1", bind="x"),
+                 InputArc(place="res", bind="r")],
+        produce=[OutputArc(place="p2", expr=Ref("x")),
+                 OutputArc(place="res", expr=Ref("r"), is_return=True)],
+    )
+    net.macro_transitions["macro"] = MacroTransition(
+        "macro", children=["child"],
+    )
+    arcs = net.arcs()
+
+    # No arcs reference the child directly
+    assert not any(a["src"] == "child" or a["dst"] == "child" for a in arcs)
+
+    # Macro-level arcs present
+    macro_in = [a for a in arcs if a["dst"] == "macro"]
+    macro_out = [a for a in arcs if a["src"] == "macro"]
+    assert len(macro_in) == 2  # p1, res
+    assert len(macro_out) == 2  # p2, res
+
+    # Resource arc marked correctly
+    res_in = next(a for a in macro_in if a["src"] == "res")
+    assert res_in["is_resource"] is True
+    res_out = next(a for a in macro_out if a["dst"] == "res")
+    assert res_out["is_resource"] is True
+    assert res_out["is_return"] is True
+
+
+def test_macro_transition_with_layout() -> None:
+    net = PetriNet("test")
+    net.macro_transitions["m"] = MacroTransition(
+        "m", layout=NodeLayout(x=10, y=20),
+    )
+    moved = net.with_layout({"m": {"x": 99, "y": 100}})
+    assert moved.macro_transitions["m"].layout.x == 99
+    assert net.macro_transitions["m"].layout.x == 10  # original unchanged
 
 
 # --------------------------------------------------------------------------- #
