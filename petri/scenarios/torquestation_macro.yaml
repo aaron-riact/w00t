@@ -179,16 +179,13 @@ transitions:
     x: 750
     y: 320
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
-    condition: "$vise V2"
     consume:
-      - {place: station,      bind: held, unpack: {vise: vise, donepart: part}}
+      - {place: holding,      bind: held, unpack: {gripper: gripper, donepart: part}}
       - {place: robot_free,   bind: robot}
-      - {place: gripper_free, bind: gripper}
     produce:
-      - {place: station,      pack: [vise]}
       - {place: output,       ref: part}
-      - {place: robot_free,   ref: robot, is_return: true}
       - {place: gripper_free, ref: gripper, is_return: true}
+      - {place: robot_free,   ref: robot, is_return: true}
 
 # ---------------------------------------------------------------- #
 # Macro transitions                                                #
