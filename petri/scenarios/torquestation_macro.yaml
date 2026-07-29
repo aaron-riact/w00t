@@ -10,7 +10,7 @@ description: |
   Macros:
     station_v1       station ↔ V1 in CNC         [unload_V1, load_V1]
     station_v2       station ↔ V2 in CNC         [unload_V2, load_V2]
-    station_holding  station ↔ part held          [pick_semi, place_held]
+    station_holding  station ↔ part held          [pick_part, place_held]
 
   The original load transition has been split into load_V1 and load_V2
   so each macro bridges a single ordered pair of places.
@@ -29,17 +29,17 @@ description: |
   load_V1        station    vise+part → machine_v1
   load_V2        station    vise+part → machine_v2
   do_machine     both CNC   raw→semi  /  semi→done
-  pick_semi     station    semi off V1 → holding
+  pick_part     station    semi off V1 → holding
   place_held      station    holding → V2 (only when empty)
   place_done     station    done off V2 → output
 
-  The robot has two grippers for part handling.  When pick_semi extracts
+  The robot has two grippers for part handling.  When pick_part extracts
   a semi from V1, the gripper stays busy — the part +gripper composite
   sits in *holding* until place_held transfers it to V2, at which point
   the gripper is freed.  Vise moves (unload/load) do not use grippers.
 
   Full cycle:
-    pick → load_V1 → do_machine → unload_V1 → pick_semi
+    pick → load_V1 → do_machine → unload_V1 → pick_part
     → (repeat, interleaving V2 passes as needed)
     → load_V1 (V1 empty) → unload_V2 → place_held → load_V2 → do_machine
     → unload_V2 → place_done → (repeat until holding empty)
@@ -144,8 +144,8 @@ transitions:
       - {place: machine_v1, pack: {vise: vise1, semipart: part1, donepart: semipart1}}
       - {place: machine_v2, pack: {vise: vise2, semipart: part2, donepart: semipart2}}
 
-  pick_semi:
-    label: "pick semi part"
+  pick_part:
+    label: "pick part"
     x: 340
     y: 50
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
@@ -208,7 +208,7 @@ macro_transitions:
     label: "station ↔ part held"
     x: 340
     y: 20
-    children: [pick_semi, place_held]
+    children: [pick_part, place_held]
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #

@@ -22,7 +22,7 @@ TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] =
     "load_V1":    lambda w, b: Shuttle(),
     "load_V2":    lambda w, b: Shuttle(),
     "do_machine": lambda w, b: Process(),
-    "pick_semi": lambda w, b: Extract(),
+    "pick_part": lambda w, b: Extract(),
     "place_held":  lambda w, b: LoadSemi(),
     "place_done": lambda w, b: ExtractOutput(),
 }
