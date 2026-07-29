@@ -149,14 +149,14 @@ transitions:
     x: 340
     y: 50
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
-    condition: "$vise V1"
+    condition: "$vise V1, ?semipart | $vise V2, ?donepart"
     consume:
-      - {place: station,      bind: held, unpack: {vise: vise, semipart: part}}
+      - {place: station,      bind: held, unpack: {vise: vise, "?semipart": semipart, "?donepart": donepart}}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
     produce:
       - {place: station,      pack: [vise]}
-      - {place: holding,      pack: {gripper: gripper, part: part}}
+      - {place: holding,      pack: {gripper: gripper, "?semipart": semipart, "?donepart": donepart}}
       - {place: robot_free,   ref: robot, is_return: true}
 
   place_held:
@@ -166,7 +166,7 @@ transitions:
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
     condition: "$vise V2"
     consume:
-      - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
+      - {place: holding,      bind: held, unpack: {gripper: gripper, semipart: part}}
       - {place: station,      bind: base, unpack: {vise: vise, "?part": part, "?semipart": part, "?donepart": part}}
       - {place: robot_free,   bind: robot}
     produce:
