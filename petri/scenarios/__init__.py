@@ -37,8 +37,8 @@ import yaml
 from ruamel.yaml import YAML
 
 from ..net import (
-    Group, InputArc, MergeNode, NodeLayout, OutputArc, Pack, PetriNet, Phase, Place,
-    Ref, Transition,
+    Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, Pack, PetriNet,
+    Phase, Place, Ref, Transition,
 )
 from ..tokens import ResourceToken, Token
 
@@ -77,6 +77,21 @@ def load_scenario(path: Path) -> PetriNet:
             id=gid,
             label=str(spec.get("label", gid)),
             children=list(spec.get("children", [])),
+        )
+
+    for mid, spec in (raw.get("macro_transitions") or {}).items():
+        children = list(spec.get("children", []))
+        # Validate that all children exist
+        missing = [cid for cid in children if cid not in net.transitions]
+        if missing:
+            raise ScenarioLoadError(
+                f"macro transition {mid!r} references unknown transitions: {missing}"
+            )
+        net.macro_transitions[mid] = MacroTransition(
+            id=mid,
+            label=str(spec.get("label", mid)),
+            children=children,
+            layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
         )
 
     # Apply initial marking after structure is in place.

@@ -231,3 +231,89 @@ def test_marking_composite_token(tmp_path: Path) -> None:
     assert t.parts["vice"].resource_type == "vice"
     assert t.parts["vice"].resource_id == "V1"
     assert t.parts["part"].data["label"] == "P0"
+
+
+def test_macro_transitions_load_from_yaml(tmp_path: Path) -> None:
+    yaml_text = """
+name: macro_test
+places:
+  a: {x: 0, y: 0}
+  b: {x: 100, y: 0}
+  res: {x: 50, y: 100, resource_pool: robot}
+transitions:
+  t1:
+    x: 50
+    y: 0
+    phases: [{name: go, duration: 1}]
+    consume:
+      - {place: a, bind: x}
+      - {place: res, bind: r}
+    produce:
+      - {place: b, ref: x}
+      - {place: res, ref: r, is_return: true}
+  t2:
+    x: 50
+    y: 50
+    phases: [{name: go, duration: 1}]
+    consume:
+      - {place: b, bind: x}
+      - {place: res, bind: r}
+    produce:
+      - {place: a, ref: x}
+      - {place: res, ref: r, is_return: true}
+macro_transitions:
+  ab:
+    label: "A ↔ B"
+    x: 50
+    y: 20
+    children: [t1, t2]
+marking:
+  a:
+    - {label: P1}
+  res:
+    - {resource: robot, id: R1}
+"""
+    path = tmp_path / "macro_test.yaml"
+    path.write_text(yaml_text)
+    net = load_scenario(path)
+
+    assert "ab" in net.macro_transitions
+    m = net.macro_transitions["ab"]
+    assert m.label == "A ↔ B"
+    assert m.children == ["t1", "t2"]
+    assert m.layout.x == 50
+    assert m.layout.y == 20
+
+    # Arcs skip children, emit macro-level arcs
+    arcs = net.arcs()
+    assert not any(a["src"] == "t1" or a["dst"] == "t1" for a in arcs)
+    assert not any(a["src"] == "t2" or a["dst"] == "t2" for a in arcs)
+
+    macro_ins = [a for a in arcs if a["dst"] == "ab" and a["kind"] == "in"]
+    macro_outs = [a for a in arcs if a["src"] == "ab" and a["kind"] == "out"]
+    assert {a["src"] for a in macro_ins} == {"a", "b", "res"}
+    assert {a["dst"] for a in macro_outs} == {"a", "b", "res"}
+
+
+def test_macro_transitions_invalid_child_raises(tmp_path: Path) -> None:
+    yaml_text = """
+name: bad_macro
+places:
+  a: {x: 0, y: 0}
+transitions:
+  t1:
+    x: 50
+    y: 0
+    phases: [{name: go}]
+    consume: [{place: a, bind: x}]
+    produce: [{place: a, ref: x}]
+macro_transitions:
+  m:
+    children: [t1, nonexistent]
+marking: {}
+"""
+    path = tmp_path / "bad_macro.yaml"
+    path.write_text(yaml_text)
+    from petri.scenarios import ScenarioLoadError
+    with pytest.raises(ScenarioLoadError, match="nonexistent"):
+        load_scenario(path)
