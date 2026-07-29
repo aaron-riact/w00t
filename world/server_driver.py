@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict, List, Optional
 
 from petri.engine import PetriEngine, TransitionInstance
@@ -19,7 +20,11 @@ class WorldPhaseDriver(PhaseDriver):
         resolver: Optional[PhaseResolver] = None,
     ) -> None:
         self.world = world
+        self._clean_world = copy.deepcopy(world)
         self.resolver = resolver or ExecutorResolver()
+
+    def reset(self) -> None:
+        self.world = copy.deepcopy(self._clean_world)
 
     def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
         binding = self._binding(t, consumed)
