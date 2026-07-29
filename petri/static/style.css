@@ -376,6 +376,26 @@ body {
 }
 .macro-bar-fill.manual { fill: var(--warn); }
 
+/* world panel */
+#worldPanel.hidden { display: none; }
+#worldBody { font-size: 12px; }
+.world-row { display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.world-row .tag {
+  display: inline-block; padding: 1px 7px; border-radius: 4px;
+  font-size: 10px; font-weight: 600; color: #000;
+}
+.world-row .tag.arm    { background: var(--accent); }
+.world-row .tag.grip   { background: var(--ok); }
+.world-row .tag.src    { background: var(--info); }
+.world-row .tag.out    { background: var(--pink); }
+.world-row .tag.vise-empty { background: var(--line); color: var(--muted); }
+.world-row .tag.vise-raw   { background: var(--warn); }
+.world-row .tag.vise-semi  { background: var(--info); }
+.world-row .tag.vise-done  { background: var(--ok); }
+.world-row .label { color: var(--muted); min-width: 52px; }
+.world-row .value { color: var(--text); }
+.world-vises { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 2px; }
+
 /* slow, less-anxious pulse — only on hover, so the eye can rest. */
 @keyframes pulse-soft {
   0%,100% { opacity: 1; }

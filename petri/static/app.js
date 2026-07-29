@@ -1048,6 +1048,7 @@ function clipRect(ux, uy, w, h) {
 // --------------------------------------------------------------------------- //
 
 function renderSidebar(s) {
+  renderWorld(s);
   renderResources(s);
   renderTransitionList(s);
   renderEvents(s);
@@ -1206,6 +1207,42 @@ function updateRunningItem(li, inst, s) {
   btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
   btn.className = "btn small" + (isManual ? " primary" : "");
   li.querySelector(".bar").style.width = `${pct}%`;
+}
+
+function renderWorld(s) {
+  const panel = $("worldPanel");
+  const body  = $("worldBody");
+  if (!panel || !body) return;
+  const w = s && s.world;
+  if (!w) { panel.classList.add("hidden"); return; }
+  panel.classList.remove("hidden");
+
+  const g1 = w.gripper1 ? `<span class="tag grip">G1:${w.gripper1}</span>` : "";
+  const g2 = w.gripper2 ? `<span class="tag grip">G2:${w.gripper2}</span>` : "";
+  const grip = g1 || g2 ? `${g1} ${g2}` : `<span class="tag grip">empty</span>`;
+
+  function viseTag(v) {
+    if (!v) return `<span class="tag vise-empty">−</span>`;
+    const cls = v.part ? `vise-${v.part.toLowerCase()}` : "vise-empty";
+    const txt = v.part ? `${v.id}:${v.part}` : `${v.id}`;
+    return `<span class="tag ${cls}">${txt}</span>`;
+  }
+
+  body.innerHTML = `
+    <div class="world-row"><span class="label">arm</span><span class="tag arm">${escapeHTML(w.arm_position)}</span></div>
+    <div class="world-row"><span class="label">grip</span><span class="value">${grip}</span></div>
+    <div class="world-row"><span class="label">parts</span>
+      <span class="tag src">src ${w.source_count}</span>
+      <span class="tag out">out ${w.output_count}</span>
+    </div>
+    <div class="world-row"><span class="label">vises</span>
+      <div class="world-vises">
+        ${viseTag(w.station_vise)}
+        ${viseTag(w.cnc_bay1)}
+        ${viseTag(w.cnc_bay2)}
+      </div>
+    </div>
+  `;
 }
 
 function renderResources(s) {
