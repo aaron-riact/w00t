@@ -156,7 +156,7 @@ transitions:
       - {place: gripper_free, bind: gripper}
     produce:
       - {place: station,      pack: [vise]}
-      - {place: holding,      pack: {gripper: gripper, "?semipart": semipart, "?donepart": donepart}}
+      - {place: holding,      pack: {gripper: gripper, semipart: semipart, donepart: donepart}}
       - {place: robot_free,   ref: robot, is_return: true}
 
   place_held:
