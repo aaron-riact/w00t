@@ -1473,6 +1473,356 @@ def test_condition_or_allows_when_any_term_true() -> None:
     assert len(eng.enabled_transitions()) > 0  # ?rawpart is true
 
 
+def test_pick_part_enabled_for_v1_semi() -> None:
+    """pick_part fires for (V1 + semipart)."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    f.net.places["station"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V1"),
+        "semipart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+    ResourcePool(f.net.places["gripper_free"], "gripper").create(["G1"])
+
+    f.net.add_transition(Transition(
+        id="pick_part",
+        consume=[
+            InputArc(place="station", bind="held",
+                     unpack={"vise": "vise", "semipart": "semipart", "donepart": "donepart"},
+                     optional_roles={"semipart", "donepart"}),
+            InputArc(place="robot_free", bind="robot"),
+            InputArc(place="gripper_free", bind="gripper"),
+        ],
+        produce=[
+            OutputArc(place="station", expr=Pack(roles={"vise": "vise"})),
+            OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("grasp", 1)],
+        condition="$vise V1, ?semipart | $vise V2, ?donepart",
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 1
+    eng.fire("pick_part"); eng.tick()
+    assert len(f.net.places["holding"].tokens) == 1
+    held = f.net.places["holding"].tokens[0]
+    assert "semipart" in held.parts  # semi stored under semipart role
+    assert "donepart" not in held.parts
+
+
+def test_pick_part_enabled_for_v2_done() -> None:
+    """pick_part fires for (V2 + donepart)."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    f.net.places["station"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V2"),
+        "donepart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+    ResourcePool(f.net.places["gripper_free"], "gripper").create(["G1"])
+
+    f.net.add_transition(Transition(
+        id="pick_part",
+        consume=[
+            InputArc(place="station", bind="held",
+                     unpack={"vise": "vise", "semipart": "semipart", "donepart": "donepart"},
+                     optional_roles={"semipart", "donepart"}),
+            InputArc(place="robot_free", bind="robot"),
+            InputArc(place="gripper_free", bind="gripper"),
+        ],
+        produce=[
+            OutputArc(place="station", expr=Pack(roles={"vise": "vise"})),
+            OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("grasp", 1)],
+        condition="$vise V1, ?semipart | $vise V2, ?donepart",
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 1
+    eng.fire("pick_part"); eng.tick()
+    held = f.net.places["holding"].tokens[0]
+    assert "donepart" in held.parts  # done stored under donepart role
+    assert "semipart" not in held.parts
+
+
+def test_pick_part_blocked_for_v1_done() -> None:
+    """pick_part does NOT fire for (V1 + donepart) — mismatched vise+role."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    f.net.places["station"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V1"),
+        "donepart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+    ResourcePool(f.net.places["gripper_free"], "gripper").create(["G1"])
+
+    f.net.add_transition(Transition(
+        id="pick_part",
+        consume=[
+            InputArc(place="station", bind="held",
+                     unpack={"vise": "vise", "semipart": "semipart", "donepart": "donepart"},
+                     optional_roles={"semipart", "donepart"}),
+            InputArc(place="robot_free", bind="robot"),
+            InputArc(place="gripper_free", bind="gripper"),
+        ],
+        produce=[
+            OutputArc(place="station", expr=Pack(roles={"vise": "vise"})),
+            OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("grasp", 1)],
+        condition="$vise V1, ?semipart | $vise V2, ?donepart",
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 0
+
+
+def test_pick_part_blocked_for_v2_semi() -> None:
+    """pick_part does NOT fire for (V2 + semipart) — mismatched vise+role."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    f.net.places["station"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V2"),
+        "semipart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+    ResourcePool(f.net.places["gripper_free"], "gripper").create(["G1"])
+
+    f.net.add_transition(Transition(
+        id="pick_part",
+        consume=[
+            InputArc(place="station", bind="held",
+                     unpack={"vise": "vise", "semipart": "semipart", "donepart": "donepart"},
+                     optional_roles={"semipart", "donepart"}),
+            InputArc(place="robot_free", bind="robot"),
+            InputArc(place="gripper_free", bind="gripper"),
+        ],
+        produce=[
+            OutputArc(place="station", expr=Pack(roles={"vise": "vise"})),
+            OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("grasp", 1)],
+        condition="$vise V1, ?semipart | $vise V2, ?donepart",
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 0
+
+
+def test_place_held_requires_semipart_in_holding() -> None:
+    """place_held only fires when holding has a semipart role."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    # Station has V2, holding has semipart (the normal semi path)
+    f.net.places["station"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V2"),
+    }))
+    f.net.places["holding"].add(pack({
+        "gripper": ResourceToken(resource_type="gripper", resource_id="G1"),
+        "semipart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+
+    f.net.add_transition(Transition(
+        id="place_held",
+        consume=[
+            InputArc(place="holding", bind="held",
+                     unpack={"gripper": "gripper", "semipart": "part"}),
+            InputArc(place="station", bind="base",
+                     unpack={"vise": "vise", "part": "part", "semipart": "part", "donepart": "part"},
+                     optional_roles={"part", "semipart", "donepart"}),
+            InputArc(place="robot_free", bind="robot"),
+        ],
+        produce=[
+            OutputArc(place="station", expr=Pack(roles={"vise": "vise", "semipart": "part"})),
+            OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("move", 1)],
+        condition="$vise V2",
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 1  # semipart present
+    eng.fire("place_held"); eng.tick()
+    assert len(f.net.places["gripper_free"].tokens) == 1  # gripper returned
+
+
+def test_place_held_blocked_when_only_donepart_in_holding() -> None:
+    """place_held does NOT fire when holding only has donepart (no semipart)."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    # Station has V2, holding has donepart (done path — should route to place_done)
+    f.net.places["station"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V2"),
+    }))
+    f.net.places["holding"].add(pack({
+        "gripper": ResourceToken(resource_type="gripper", resource_id="G1"),
+        "donepart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+
+    f.net.add_transition(Transition(
+        id="place_held",
+        consume=[
+            InputArc(place="holding", bind="held",
+                     unpack={"gripper": "gripper", "semipart": "part"}),
+            InputArc(place="station", bind="base",
+                     unpack={"vise": "vise", "part": "part", "semipart": "part", "donepart": "part"},
+                     optional_roles={"part", "semipart", "donepart"}),
+            InputArc(place="robot_free", bind="robot"),
+        ],
+        produce=[
+            OutputArc(place="station", expr=Pack(roles={"vise": "vise", "semipart": "part"})),
+            OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("move", 1)],
+        condition="$vise V2",
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 0  # no semipart in holding
+
+
+def test_place_done_requires_donepart_in_holding() -> None:
+    """place_done only fires when holding has a donepart role."""
+    f = Flow()
+    f.place("holding")
+    f.place("output")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    f.net.places["holding"].add(pack({
+        "gripper": ResourceToken(resource_type="gripper", resource_id="G1"),
+        "donepart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+
+    f.net.add_transition(Transition(
+        id="place_done",
+        consume=[
+            InputArc(place="holding", bind="held",
+                     unpack={"gripper": "gripper", "donepart": "part"}),
+            InputArc(place="robot_free", bind="robot"),
+        ],
+        produce=[
+            OutputArc(place="output", expr=Ref("part")),
+            OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("output", 1)],
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 1
+    eng.fire("place_done"); eng.tick()
+    assert len(f.net.places["output"].tokens) == 1
+    assert len(f.net.places["gripper_free"].tokens) == 1
+
+
+def test_place_done_blocked_when_only_semipart_in_holding() -> None:
+    """place_done does NOT fire when holding only has semipart."""
+    f = Flow()
+    f.place("holding")
+    f.place("output")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    f.net.places["holding"].add(pack({
+        "gripper": ResourceToken(resource_type="gripper", resource_id="G1"),
+        "semipart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+
+    f.net.add_transition(Transition(
+        id="place_done",
+        consume=[
+            InputArc(place="holding", bind="held",
+                     unpack={"gripper": "gripper", "donepart": "part"}),
+            InputArc(place="robot_free", bind="robot"),
+        ],
+        produce=[
+            OutputArc(place="output", expr=Ref("part")),
+            OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("output", 1)],
+    ))
+
+    eng = PetriEngine(f.build())
+    assert len(eng.enabled_transitions()) == 0  # no donepart in holding
+
+
+def test_place_done_consumes_from_holding_not_station() -> None:
+    """place_done consumes from holding — station token stays intact."""
+    f = Flow()
+    f.place("station")
+    f.place("holding")
+    f.place("output")
+    f.place("robot_free", resource_pool="robot")
+    f.place("gripper_free", resource_pool="gripper")
+
+    # Station has just a vise (part already stripped by pick_part)
+    station_tok = pack({"vise": ResourceToken(resource_type="vise", resource_id="V2")})
+    f.net.places["station"].add(station_tok)
+    f.net.places["holding"].add(pack({
+        "gripper": ResourceToken(resource_type="gripper", resource_id="G1"),
+        "donepart": Token(kind="part"),
+    }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+
+    f.net.add_transition(Transition(
+        id="place_done",
+        consume=[
+            InputArc(place="holding", bind="held",
+                     unpack={"gripper": "gripper", "donepart": "part"}),
+            InputArc(place="robot_free", bind="robot"),
+        ],
+        produce=[
+            OutputArc(place="output", expr=Ref("part")),
+            OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("output", 1)],
+    ))
+
+    eng = PetriEngine(f.build())
+    eng.fire("place_done"); eng.tick()
+    # Station token undisturbed
+    assert len(f.net.places["station"].tokens) == 1
+    assert f.net.places["station"].tokens[0].id == station_tok.id
+
+
 def test_condition_or_blocks_when_all_terms_false() -> None:
     """condition: ?rawpart | !src blocks when both terms false."""
     f = Flow()
