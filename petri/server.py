@@ -223,8 +223,6 @@ class Session:
         self._lock = asyncio.Lock()
         # Async push: each subscriber gets a queue with the latest snapshot.
         self._subscribers: List[asyncio.Queue[Dict[str, Any]]] = []
-        # Track original phases per instance for restore on completion.
-        self._pending_restore: Dict[str, tuple[Transition, List[Phase]]] = {}
 
     # ------------------------------------------------------------------ #
     def _build_engine(self, scenario_id: str) -> PetriEngine:
@@ -242,21 +240,11 @@ class Session:
     def _fire_phased(
         self, t: Transition, consumed: List[Token]
     ) -> TransitionInstance:
-        """Resolve phases via driver, fire engine, track for restore."""
-        phases = self.phase_driver.before_fire(t, consumed)
-        orig = t.phases
-        t.phases = phases
+        """Resolve phases via driver, then fire engine."""
+        t.phases = self.phase_driver.before_fire(t, consumed)
         inst = self.engine.fire(t.id, [tok.id for tok in consumed])
-        self._pending_restore[inst.id] = (t, orig)
         self.phase_driver.after_fire(inst)
         return inst
-
-    def _restore_completed(self) -> None:
-        """Restore original phases for any instance that just completed."""
-        for iid, inst in list(self.engine.instances.items()):
-            if inst.state != "running" and iid in self._pending_restore:
-                t, orig = self._pending_restore.pop(iid)
-                t.phases = orig
 
     # ------------------------------------------------------------------ #
     # Subscriber fan-out                                                  #
@@ -306,7 +294,6 @@ class Session:
         if scenario_id is not None:
             self.scenario_id = scenario_id
         self.engine = self._build_engine(self.scenario_id)
-        self._pending_restore.clear()
         self.phase_driver.reset()
 
     def set_scheduler(self, name: str) -> None:
@@ -342,10 +329,8 @@ def _step_once(session: "Session") -> None:
                     "pump tried to fire %s but it was no longer enabled "
                     "(likely raced with a manual fire)", t.id,
                 )
-    session._restore_completed()
     session.phase_driver.before_tick(session.engine)
     session.engine.tick()
-    session._restore_completed()
 
 
 def _is_idle(session: "Session") -> bool:
@@ -527,10 +512,8 @@ def create_app(
         """
         session: Session = app.state.session
         async with session._lock:
-            session._restore_completed()
             session.phase_driver.before_tick(session.engine)
             session.engine.tick()
-            session._restore_completed()
             session._publish()
             return {"status": "accepted"}
 

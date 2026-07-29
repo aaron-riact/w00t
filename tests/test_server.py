@@ -453,17 +453,13 @@ def test_create_app_accepts_phase_driver():
     assert calls == ["tick"]
 
 
-def test_phase_resolved_then_restored_on_completion(app):
-    """After an instance completes, the transition's original phases are restored."""
+def test_phase_resolved_persists_after_completion(app):
+    """Resolved phases stay on the transition after the instance completes."""
     from petri.server import DefaultPhaseDriver
     from petri.net import Phase
 
-    original_phase_count = 0
-
     class ResolveDriver(DefaultPhaseDriver):
         def before_fire(self, t, consumed):
-            nonlocal original_phase_count
-            original_phase_count = len(t.phases)
             return [Phase("short", duration=1)]
 
     app.state.session = app.state.session.__class__(
@@ -478,11 +474,10 @@ def test_phase_resolved_then_restored_on_completion(app):
         r = client.post("/api/fire", json={"transition_id": "pick"}).json()
         inst_id = r["instance_id"]
 
-    # During the instance's lifetime pick.phases is shortened
-    assert original_phase_count == orig_len       # we saw the originals
-    assert len(pick.phases) < orig_len             # shortened by driver
+    # Phases are now the resolved ones (shortened)
+    assert len(pick.phases) < orig_len
 
-    # Step until done (restore happens inside _step_once → _restore_completed)
+    # Tick until done
     with TestClient(app) as client:
         for _ in range(30):
             client.post("/api/step")
@@ -492,44 +487,12 @@ def test_phase_resolved_then_restored_on_completion(app):
         else:
             pytest.fail("pick never completed")
 
-    # Transition's phases should be back to original
-    assert len(pick.phases) == orig_len
-    assert len(app.state.session._pending_restore) == 0
+    # Resolved phases persist — NOT restored to original
+    assert len(pick.phases) < orig_len
 
 
-def test_phase_restored_on_tick(app):
-    """Restore also happens on manual /api/tick."""
-    from petri.server import DefaultPhaseDriver
-    from petri.net import Phase
-
-    class ResolveDriver(DefaultPhaseDriver):
-        def before_fire(self, t, consumed):
-            return [Phase("short", duration=1)]
-
-    app.state.session = app.state.session.__class__(
-        app.state.session.config,
-        phase_driver=ResolveDriver(),
-    )
-
-    pick = app.state.session.engine.net.transitions["pick"]
-    orig_len = len(pick.phases)
-
-    with TestClient(app) as client:
-        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
-        inst_id = r["instance_id"]
-        # Tick enough to complete the single-phase instance
-        for _ in range(10):
-            client.post("/api/tick")
-            state = client.get("/api/state").json()
-            if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
-                break
-
-    assert len(pick.phases) == orig_len
-    assert len(app.state.session._pending_restore) == 0
-
-
-def test_phase_restored_on_reset(app):
-    """Reset clears pending_restore and resets transition phases."""
+def test_phase_resolved_persists_across_ticks(app):
+    """Resolved phases survive tick cycles unchanged."""
     from petri.server import DefaultPhaseDriver
     from petri.net import Phase
 
@@ -547,10 +510,11 @@ def test_phase_restored_on_reset(app):
 
     with TestClient(app) as client:
         client.post("/api/fire", json={"transition_id": "pick"})
-        assert len(pick.phases) < orig_len
-        client.post("/api/reset", json={"scenario": "machine_tending"})
+        # Tick a bunch — no restore should happen
+        for _ in range(10):
+            client.post("/api/tick")
 
-    assert len(app.state.session._pending_restore) == 0
+    assert len(pick.phases) < orig_len
 
 
 # --------------------------------------------------------------------------- #
