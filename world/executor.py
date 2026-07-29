@@ -44,7 +44,13 @@ class Output:
     pass
 
 
-CompoundAction = Union[FetchVise, LoadRaw, Shuttle, ReturnVise, Extract, LoadSemi, Output, Process]
+@dataclass
+class ExtractOutput:
+    """Pick a done part from the vise at station, then place at output."""
+    pass
+
+
+CompoundAction = Union[FetchVise, LoadRaw, Shuttle, ReturnVise, Extract, LoadSemi, Output, Process, ExtractOutput]
 
 
 def _free_gripper(w) -> int:
@@ -62,41 +68,35 @@ def _gripper_with_part(w, state_name) -> int:
     raise AssertionError(f"no gripper with {state_name}")
 
 
-def _script(w: World, primitives: list) -> Generator[tuple[str, World], None, None]:
-    for p in primitives:
+def plan(w: World, action: CompoundAction) -> list:
+    match action:
+        case FetchVise():
+            return [MoveTo(ArmPos.CNC), PickVise(id=action.vise_id),
+                    MoveTo(ArmPos.STATION), PlaceVise()]
+        case LoadRaw():
+            g = _free_gripper(w)
+            return [MoveTo(ArmPos.SOURCE), PickSource(g),
+                    MoveTo(ArmPos.STATION), PlacePart(g)]
+        case Shuttle() | ReturnVise():
+            return [MoveTo(ArmPos.STATION), PickVise(),
+                    MoveTo(ArmPos.CNC), PlaceVise()]
+        case Process():
+            return [Process()]
+        case Extract():
+            return [PickPart(_free_gripper(w))]
+        case LoadSemi():
+            return [PlacePart(_gripper_with_part(w, "SEMI"))]
+        case Output():
+            return [MoveTo(ArmPos.OUTPUT), PlaceOutput(_gripper_with_part(w, "DONE"))]
+        case ExtractOutput():
+            g = _free_gripper(w)
+            return [PickPart(g), MoveTo(ArmPos.OUTPUT), PlaceOutput(g),
+                    MoveTo(ArmPos.STATION)]
+
+
+def execute(w: World, action: CompoundAction) -> Generator[tuple[str, World], None, None]:
+    for p in plan(w, action):
         if isinstance(p, MoveTo) and w.arm.position == p.target:
             continue
         step(w, p)
         yield type(p).__name__, w
-
-
-def execute(w: World, action: CompoundAction) -> Generator[tuple[str, World], None, None]:
-    if isinstance(action, FetchVise):
-        yield from _script(w, [
-            MoveTo(ArmPos.CNC), PickVise(id=action.vise_id),
-            MoveTo(ArmPos.STATION), PlaceVise(),
-        ])
-    elif isinstance(action, LoadRaw):
-        g = _free_gripper(w)
-        yield from _script(w, [
-            MoveTo(ArmPos.SOURCE), PickSource(g),
-            MoveTo(ArmPos.STATION), PlacePart(g),
-        ])
-    elif isinstance(action, (Shuttle, ReturnVise)):
-        yield from _script(w, [
-            MoveTo(ArmPos.STATION), PickVise(), MoveTo(ArmPos.CNC), PlaceVise(),
-        ])
-    elif isinstance(action, Process):
-        step(w, Process())
-        yield "Process", w
-    elif isinstance(action, Extract):
-        g = _free_gripper(w)
-        yield from _script(w, [PickPart(g)])
-    elif isinstance(action, LoadSemi):
-        g = _gripper_with_part(w, "SEMI")
-        yield from _script(w, [PlacePart(g)])
-    elif isinstance(action, Output):
-        g = _gripper_with_part(w, "DONE")
-        yield from _script(w, [
-            MoveTo(ArmPos.OUTPUT), PlaceOutput(g),
-        ])
