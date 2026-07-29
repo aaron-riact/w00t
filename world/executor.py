@@ -89,8 +89,8 @@ def plan(w: World, action: CompoundAction) -> list:
         case Output():
             return [MoveTo(ArmPos.OUTPUT), PlaceOutput(_gripper_with_part(w, "DONE"))]
         case ExtractOutput():
-            g = _free_gripper(w)
-            return [PickPart(g), MoveTo(ArmPos.OUTPUT), PlaceOutput(g),
+            g = _gripper_with_part(w, "DONE")
+            return [MoveTo(ArmPos.OUTPUT), PlaceOutput(g),
                     MoveTo(ArmPos.STATION)]
 
 
