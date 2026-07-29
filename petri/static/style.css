@@ -338,6 +338,44 @@ body {
 #arcs.hide-resources .arc.resource { display: none; }
 #places.hide-resources [data-resource] { display: none; }
 
+/* Macro transitions */
+.macro-bg {
+  fill: var(--bg-card); stroke: var(--muted); stroke-width: 2;
+  cursor: pointer; transition: stroke .15s;
+}
+.macro-bg.has-enabled { stroke: var(--ok); }
+.macro { fill: none; cursor: pointer; pointer-events: none; }
+.macro.has-enabled { fill: rgba(52,211,153,0.06); }
+.macro-label {
+  fill: var(--text); font-size: 10px; text-anchor: middle;
+  pointer-events: none; user-select: none; font-weight: 600;
+}
+.macro-btn {
+  fill: var(--bg-soft); stroke: var(--line); stroke-width: 1;
+  cursor: pointer; transition: stroke .15s, fill .15s;
+}
+.macro-btn.enabled { stroke: var(--ok); fill: rgba(52,211,153,0.15); }
+.macro-btn.running { stroke: var(--info); fill: rgba(56,189,248,0.2); }
+.macro-btn.failed  { stroke: var(--danger); fill: rgba(248,113,113,0.2); }
+.macro-btn.enabled:hover {
+  filter: drop-shadow(0 0 6px rgba(52,211,153,0.4));
+}
+.macro-btn-label {
+  fill: var(--text); font-size: 9px; text-anchor: middle;
+  pointer-events: none; user-select: none;
+}
+.macro-btn-phase {
+  fill: var(--info); font-size: 7px; text-anchor: middle;
+  pointer-events: none; user-select: none;
+}
+.macro-btn-bar-bg {
+  fill: rgba(255,255,255,0.10); pointer-events: none;
+}
+.macro-btn-bar-fill {
+  fill: var(--info); pointer-events: none;
+}
+.macro-btn-bar-fill.manual { fill: var(--warn); }
+
 /* slow, less-anxious pulse — only on hover, so the eye can rest. */
 @keyframes pulse-soft {
   0%,100% { opacity: 1; }

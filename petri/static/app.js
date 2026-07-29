@@ -152,6 +152,14 @@ function _isArcHidden(arc) {
       || (state.resState >= 2 && arc.is_resource);
 }
 
+// Return the macro id that owns *tid*, or null if *tid* is not a macro child.
+function _macroOf(net, tid) {
+  for (const m of (net.macro_transitions || [])) {
+    if (m.children.includes(tid)) return m.id;
+  }
+  return null;
+}
+
 function _pulseFromEvents(s) {
   if (s.event_count === 0 || _lastEventSeq >= s.event_count) _lastEventSeq = -1;
   for (const ev of (s.events || [])) {
@@ -182,8 +190,11 @@ function _pulseFromEvents(s) {
       const animate = (arc, tok, cb) => {
         if (animateTokenAlongArc(arc, tok, s, cb)) arcCount++;
       };
+      // Map child transitions to their parent macro for arc lookup
+      const firedMacro = _macroOf(s.net, ev.payload.transition_id);
+      const dstId = firedMacro || ev.payload.transition_id;
       for (const arc of s.net.arcs) {
-        if (arc.dst === ev.payload.transition_id && arc.kind === "in" && !_isArcHidden(arc)) {
+        if (arc.dst === dstId && arc.kind === "in" && !_isArcHidden(arc)) {
           pulseArc(arc);
           animate(arc, animTok, done);
           if (s.net.merges?.some(m => m.id === arc.src)) {
@@ -209,8 +220,10 @@ function _pulseFromEvents(s) {
         _pendingProduced.clear();
         render();
       };
+      const firedMacro = _macroOf(s.net, ev.payload.transition_id);
+      const srcId = firedMacro || ev.payload.transition_id;
       for (const arc of s.net.arcs) {
-        if (arc.src === ev.payload.transition_id && arc.kind === "out"
+        if (arc.src === srcId && arc.kind === "out"
             && producedPlaces.has(arc.dst) && !_isArcHidden(arc)) {
           pulseArc(arc);
           const prod = produced.find(p => p.place === arc.dst);
@@ -247,11 +260,12 @@ function render() {
     _pendingOutCount = 0;
   }
   if (!state._svgBuilt) {
-    clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("groups"));
+    clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("macros")); clear($("groups"));
     _buildArcs(s);
     _buildPlaces(s);
     _buildMerges(s);
     _buildTransitions(s);
+    _buildMacroTransitions(s);
     _buildGroups(s);
     state._svgBuilt = true;
   }
@@ -259,6 +273,7 @@ function render() {
   _updatePlaces(s);
   _updateMerges(s);
   _updateTransitions(s);
+  _updateMacroTransitions(s);
   _updateGroups(s);
   renderSidebar(s);
   renderMeta(s);
@@ -368,12 +383,27 @@ function _updateArcs(s) {
   const runningTr  = new Set((s.instances || [])
     .filter(i => i.state === "running").map(i => i.transition_id));
 
+  // Index macro children so we can highlight arcs to/from macros
+  const macroChildren = new Map();
+  for (const m of (s.net.macro_transitions || [])) {
+    macroChildren.set(m.id, new Set(m.children));
+  }
+  const macroHasActive = (id) => {
+    const children = macroChildren.get(id);
+    if (!children) return false;
+    for (const cid of children) {
+      if (enabledIds.has(cid) || runningTr.has(cid)) return true;
+    }
+    return false;
+  };
+
   for (const a of s.net.arcs) {
     const src = nodeOf(s.net, a.src);
     const dst = nodeOf(s.net, a.dst);
     if (!src || !dst) continue;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
-    const live = runningTr.has(a.dst) || runningTr.has(a.src) || enabledIds.has(a.dst);
+    const live = runningTr.has(a.dst) || runningTr.has(a.src) || enabledIds.has(a.dst)
+      || macroHasActive(a.dst) || macroHasActive(a.src);
     const line = arcsG.querySelector(`line[data-src="${a.src}"][data-dst="${a.dst}"]`);
     if (!line) continue;
     line.setAttribute("x1", x1); line.setAttribute("y1", y1);
@@ -497,8 +527,14 @@ function _updateMerges(s) {
 
 
 function _buildTransitions(s) {
+  // Collect macro child IDs so we skip building standalone elements for them
+  const macroChildIds = new Set();
+  for (const m of (s.net.macro_transitions || [])) {
+    for (const cid of m.children) macroChildIds.add(cid);
+  }
   const trG = $("transitions");
   for (const t of s.net.transitions) {
+    if (macroChildIds.has(t.id)) continue;
     const g = el("g", {
       transform: `translate(${t.layout.x},${t.layout.y})`,
       "data-id": t.id, "data-kind": "transition",
@@ -527,6 +563,11 @@ function _buildTransitions(s) {
 
 function _updateTransitions(s) {
   const trG = $("transitions");
+  // Skip macro children (they render inside macro boxes)
+  const macroChildIds = new Set();
+  for (const m of (s.net.macro_transitions || [])) {
+    for (const cid of m.children) macroChildIds.add(cid);
+  }
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
   const runningByTr = new Map();
   const failedByTr  = new Set();
@@ -539,6 +580,7 @@ function _updateTransitions(s) {
   }
 
   for (const t of s.net.transitions) {
+    if (macroChildIds.has(t.id)) continue;
     const g = trG.querySelector(`[data-id="${t.id}"]`);
     if (!g) continue;
     g.setAttribute("transform", `translate(${t.layout.x},${t.layout.y})`);
@@ -674,6 +716,160 @@ function _updateGroups(s) {
   }
 }
 
+// --------------------------------------------------------------------------- //
+// Macro transitions                                                           //
+// --------------------------------------------------------------------------- //
+
+const MACRO_W = 150;
+const MACRO_H = 86;
+const MACRO_BTN_W = 66;
+const MACRO_BTN_H = 30;
+const MACRO_BTN_GAP = 8;
+const MACRO_BTN_TEXT_Y = 14;   // main label baseline from button top
+const MACRO_BTN_PHASE_Y = 24;  // phase-text baseline from button top
+const MACRO_BTN_BAR_Y = 27;    // progress bar top from button top
+const MACRO_BTN_BAR_H = 2;     // progress bar height
+
+function _buildMacroTransitions(s) {
+  const macrosG = $("macros");
+  for (const m of (s.net.macro_transitions || [])) {
+    const g = el("g", {
+      transform: `translate(${m.layout.x},${m.layout.y})`,
+      "data-id": m.id, "data-kind": "macro",
+    });
+    g.classList.add("node");
+    g.appendChild(el("rect", {
+      class: "macro-bg",
+      x: -MACRO_W / 2, y: -MACRO_H / 2, rx: 10, ry: 10,
+      width: MACRO_W, height: MACRO_H,
+    }));
+    g.appendChild(el("rect", {
+      class: "macro",
+      x: -MACRO_W / 2, y: -MACRO_H / 2, rx: 10, ry: 10,
+      width: MACRO_W, height: MACRO_H,
+    }));
+    g.appendChild(el("text", {
+      class: "macro-label", x: 0, y: -MACRO_H / 2 + 14, text: m.label,
+    }));
+
+    // Child buttons — horizontally stacked, inside the box
+    const n = m.children.length;
+    const totalW = n * MACRO_BTN_W + (n - 1) * MACRO_BTN_GAP;
+    const startX = -totalW / 2;
+    const btnY = MACRO_H / 2 - MACRO_BTN_H - 6;
+
+    m.children.forEach((childId, i) => {
+      const bx = startX + i * (MACRO_BTN_W + MACRO_BTN_GAP);
+      const btnG = el("g", {
+        "data-kind": "macro-child",
+        "data-macro-id": m.id,
+        "data-tid": childId,
+        transform: `translate(${bx}, ${btnY})`,
+      });
+      btnG.classList.add("node");
+      btnG.appendChild(el("rect", {
+        class: "macro-btn",
+        width: MACRO_BTN_W, height: MACRO_BTN_H, rx: 4, ry: 4,
+      }));
+      btnG.appendChild(el("text", {
+        class: "macro-btn-label",
+        x: MACRO_BTN_W / 2, y: MACRO_BTN_TEXT_Y,
+        "text-anchor": "middle",
+      }));
+      btnG.appendChild(el("text", {
+        class: "macro-btn-phase",
+        x: MACRO_BTN_W / 2, y: MACRO_BTN_PHASE_Y,
+        "text-anchor": "middle", display: "none",
+      }));
+      btnG.appendChild(el("rect", {
+        class: "macro-btn-bar-bg",
+        x: 2, y: MACRO_BTN_BAR_Y,
+        width: MACRO_BTN_W - 4, height: MACRO_BTN_BAR_H, rx: 1,
+        display: "none",
+      }));
+      btnG.appendChild(el("rect", {
+        class: "macro-btn-bar-fill",
+        x: 2, y: MACRO_BTN_BAR_Y,
+        width: 0, height: MACRO_BTN_BAR_H, rx: 1,
+        display: "none",
+      }));
+      g.appendChild(btnG);
+    });
+
+    macrosG.appendChild(g);
+  }
+}
+
+function _updateMacroTransitions(s) {
+  const macrosG = $("macros");
+
+  const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
+  const runningByTr = new Map();
+  for (const i of (s.instances || [])) {
+    if (i.state === "running") {
+      if (!runningByTr.has(i.transition_id)) runningByTr.set(i.transition_id, []);
+      runningByTr.get(i.transition_id).push(i);
+    }
+  }
+
+  for (const m of (s.net.macro_transitions || [])) {
+    const g = macrosG.querySelector(`[data-id="${m.id}"]`);
+    if (!g) continue;
+
+    g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
+
+    // Macro box highlights when any child is enabled
+    const hasAnyEnabled = m.children.some(cid => enabledIds.has(cid) && !runningByTr.has(cid));
+    const macroRects = g.querySelectorAll("rect.macro, rect.macro-bg");
+    macroRects.forEach(r => r.classList.toggle("has-enabled", hasAnyEnabled));
+
+    for (const childId of m.children) {
+      const btnG = g.querySelector(`[data-kind="macro-child"][data-tid="${childId}"]`);
+      if (!btnG) continue;
+
+      const enabled = enabledIds.has(childId) && !runningByTr.has(childId);
+      const insts = runningByTr.get(childId) || [];
+      const inst = insts[0];
+      const failed = (s.instances || []).some(i => i.transition_id === childId && i.state === "failed");
+
+      const cls = ["macro-btn"];
+      if (enabled)        cls.push("enabled");
+      if (inst)           cls.push("running");
+      if (failed)         cls.push("failed");
+
+      const rect = btnG.querySelector("rect");
+      rect.setAttribute("class", cls.join(" "));
+
+      const lbl = btnG.querySelector("text.macro-btn-label");
+      const child = s.net.transitions.find(t => t.id === childId);
+      lbl.textContent = child ? child.label : childId;
+
+      // Phase text + progress bar
+      const phaseEl = btnG.querySelector("text.macro-btn-phase");
+      const barBg  = btnG.querySelector("rect.macro-btn-bar-bg");
+      const barFg  = btnG.querySelector("rect.macro-btn-bar-fill");
+      if (inst) {
+        const isManual = inst.phase_remaining < 0;
+        const phaseStr = `▸ ${inst.phase_name}`
+          + (isManual ? " (manual)" : ` ${inst.phase_elapsed}/${inst.phase_duration}`);
+        phaseEl.textContent = phaseStr;
+        phaseEl.removeAttribute("display");
+        barBg.removeAttribute("display");
+        const frac = inst.total_duration > 0
+          ? Math.min(1, inst.total_elapsed / inst.total_duration) : 0;
+        barFg.setAttribute("width", (MACRO_BTN_W - 4) * frac);
+        barFg.setAttribute("class", "macro-btn-bar-fill"
+          + (isManual ? " manual" : ""));
+        barFg.removeAttribute("display");
+      } else {
+        phaseEl.setAttribute("display", "none");
+        barBg.setAttribute("display", "none");
+        barFg.setAttribute("display", "none");
+      }
+    }
+  }
+}
+
 function computeGroupBounds(g, s, seen = new Set()) {
   const PAD = 16;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -693,9 +889,10 @@ function computeGroupBounds(g, s, seen = new Set()) {
     const node = nodeOf(s.net, cid);
     if (!node) continue;
     const isTr = "phases" in node;
+    const isMacro = "children" in node;
     const isPlace = "capacity" in node;
-    const hw = isTr ? TR_W / 2 : (isPlace || "inputs" in node ? PLACE_R : 0);
-    const hh = isTr ? TR_H / 2 : (isPlace || "inputs" in node ? PLACE_R : 0);
+    const hw = isTr ? TR_W / 2 : isMacro ? MACRO_W / 2 : (isPlace || "inputs" in node ? PLACE_R : 0);
+    const hh = isTr ? TR_H / 2 : isMacro ? MACRO_H / 2 : (isPlace || "inputs" in node ? PLACE_R : 0);
     minX = Math.min(minX, node.layout.x - hw);
     minY = Math.min(minY, node.layout.y - hh);
     maxX = Math.max(maxX, node.layout.x + hw);
@@ -814,7 +1011,8 @@ function synthHeldComposite(inst) {
 function nodeOf(net, id) {
   return net.places.find(p => p.id === id)
       || (net.merges && net.merges.find(m => m.id === id))
-      || net.transitions.find(t => t.id === id);
+      || net.transitions.find(t => t.id === id)
+      || (net.macro_transitions && net.macro_transitions.find(m => m.id === id));
 }
 
 function arcEndpoints(src, dst) {
@@ -824,9 +1022,14 @@ function arcEndpoints(src, dst) {
   const len = Math.hypot(dx, dy) || 1;
   const ux = dx / len, uy = dy / len;
   const isTr = (n) => "phases" in n;
+  const isMacro = (n) => "children" in n;
   const isPlace = (n) => "capacity" in n;
-  const offSrc = isTr(src) ? clipRect(ux, uy, TR_W, TR_H) : (isPlace(src) ? PLACE_R : MERGE_R) + 1;
-  const offDst = isTr(dst) ? clipRect(ux, uy, TR_W, TR_H) : (isPlace(dst) ? PLACE_R : MERGE_R) + 1;
+  const offSrc = isTr(src) ? clipRect(ux, uy, TR_W, TR_H)
+    : isMacro(src) ? clipRect(ux, uy, MACRO_W, MACRO_H)
+    : (isPlace(src) ? PLACE_R : MERGE_R) + 1;
+  const offDst = isTr(dst) ? clipRect(ux, uy, TR_W, TR_H)
+    : isMacro(dst) ? clipRect(ux, uy, MACRO_W, MACRO_H)
+    : (isPlace(dst) ? PLACE_R : MERGE_R) + 1;
   return [x1 + ux * offSrc, y1 + uy * offSrc, x2 - ux * offDst, y2 - uy * offDst];
 }
 
@@ -1501,10 +1704,26 @@ async function init() {
       } else {
         selectNode("transition", id);
       }
+    } else if (kind === "macro-child") {
+      const tid = node.getAttribute("data-tid");
+      const s = viewState();
+      if (!s) return;
+      const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
+      const runningTr = new Set((s.instances || [])
+        .filter(i => i.state === "running").map(i => i.transition_id));
+      const enabled = enabledIds.has(tid) && !runningTr.has(tid);
+      const canFire = enabled && state.scrubFrame === null && state._sseConnected;
+      if (canFire) {
+        fireTransition(tid);
+      } else {
+        selectNode("transition", tid);
+      }
     } else if (kind === "place") {
       selectNode("place", id);
     } else if (kind === "merge") {
       selectNode("merge", id);
+    } else if (kind === "macro") {
+      selectNode("macro", id);
     } else if (kind === "group") {
       selectNode("group", id);
     }
