@@ -81,7 +81,7 @@ transitions:
     x: 480
     y: 340
     phases: [{name: grasp, duration: 1}]
-    condition: "!station, ?donepart, ?!machine_v1.part, ?!machine_v1.semipart | !station, ?donepart, holding | !station, ?!part, ?!semipart, ?!donepart, holding"
+    condition: "!station, ?donepart, ?!machine_v1.semipart | !station, ?!part, ?!semipart, ?!donepart, ?!machine_v1.semipart, holding"
     consume:
       - {place: machine_v2, bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
       - {place: robot_free, bind: robot}
