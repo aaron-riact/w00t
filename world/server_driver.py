@@ -13,6 +13,11 @@ from world.petri_driver import PhaseResolver, ExecutorResolver
 
 
 logger = logging.getLogger(__name__)
+if not logger.handlers:
+    h = logging.StreamHandler()
+    h.setFormatter(logging.Formatter("%(message)s"))
+    logger.addHandler(h)
+    logger.setLevel(logging.INFO)
 
 
 class WorldPhaseDriver(PhaseDriver):
@@ -35,7 +40,6 @@ class WorldPhaseDriver(PhaseDriver):
         return self.resolver.get_phases(t, self.world, binding)
 
     def before_tick(self, engine: PetriEngine) -> None:
-        w = self.world
         for inst in list(engine.instances.values()):
             if inst.state != "running":
                 continue
@@ -43,6 +47,9 @@ class WorldPhaseDriver(PhaseDriver):
             phase = t.phases[inst.phase_index]
             for prim in phase.primitives:
                 self._exec_prim(prim)
+
+    def log_state(self, engine: PetriEngine) -> None:
+        w = self.world
         g1 = w.arm.gripper1
         g2 = w.arm.gripper2
         logger.info(

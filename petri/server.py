@@ -99,6 +99,10 @@ class PhaseDriver(ABC):
         """Reset backend state so a subsequent simulation starts clean."""
         pass
 
+    def log_state(self, engine: PetriEngine) -> None:
+        """Emit a human-readable status line (e.g. world state)."""
+        pass
+
     def enrich_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
         return snapshot
 
@@ -331,6 +335,7 @@ def _step_once(session: "Session") -> None:
                 )
     session.phase_driver.before_tick(session.engine)
     session.engine.tick()
+    session.phase_driver.log_state(session.engine)
 
 
 def _is_idle(session: "Session") -> bool:
@@ -514,6 +519,7 @@ def create_app(
         async with session._lock:
             session.phase_driver.before_tick(session.engine)
             session.engine.tick()
+            session.phase_driver.log_state(session.engine)
             session._publish()
             return {"status": "accepted"}
 
