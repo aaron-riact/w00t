@@ -721,14 +721,10 @@ function _updateGroups(s) {
 // --------------------------------------------------------------------------- //
 
 const MACRO_W = 150;
-const MACRO_H = 86;
+const MACRO_H = 80;
 const MACRO_BTN_W = 66;
-const MACRO_BTN_H = 30;
+const MACRO_BTN_H = 22;
 const MACRO_BTN_GAP = 8;
-const MACRO_BTN_TEXT_Y = 14;   // main label baseline from button top
-const MACRO_BTN_PHASE_Y = 24;  // phase-text baseline from button top
-const MACRO_BTN_BAR_Y = 27;    // progress bar top from button top
-const MACRO_BTN_BAR_H = 2;     // progress bar height
 
 function _buildMacroTransitions(s) {
   const macrosG = $("macros");
@@ -752,7 +748,25 @@ function _buildMacroTransitions(s) {
       class: "macro-label", x: 0, y: -MACRO_H / 2 + 14, text: m.label,
     }));
 
-    // Child buttons — horizontally stacked, inside the box
+    // Full-width phase text + progress bar (between label and buttons)
+    g.appendChild(el("text", {
+      class: "macro-phase", x: 0, y: -4,
+      "text-anchor": "middle", display: "none",
+    }));
+    const barPad = 6;
+    const barW = MACRO_W - barPad * 2;
+    g.appendChild(el("rect", {
+      class: "macro-bar-bg",
+      x: -barW / 2, y: 6, width: barW, height: 3, rx: 1.5,
+      display: "none",
+    }));
+    g.appendChild(el("rect", {
+      class: "macro-bar-fill",
+      x: -barW / 2, y: 6, width: 0, height: 3, rx: 1.5,
+      display: "none",
+    }));
+
+    // Child buttons — compact, bottom-aligned
     const n = m.children.length;
     const totalW = n * MACRO_BTN_W + (n - 1) * MACRO_BTN_GAP;
     const startX = -totalW / 2;
@@ -760,6 +774,7 @@ function _buildMacroTransitions(s) {
 
     m.children.forEach((childId, i) => {
       const bx = startX + i * (MACRO_BTN_W + MACRO_BTN_GAP);
+
       const btnG = el("g", {
         "data-kind": "macro-child",
         "data-macro-id": m.id,
@@ -773,25 +788,8 @@ function _buildMacroTransitions(s) {
       }));
       btnG.appendChild(el("text", {
         class: "macro-btn-label",
-        x: MACRO_BTN_W / 2, y: MACRO_BTN_TEXT_Y,
+        x: MACRO_BTN_W / 2, y: MACRO_BTN_H / 2 + 4,
         "text-anchor": "middle",
-      }));
-      btnG.appendChild(el("text", {
-        class: "macro-btn-phase",
-        x: MACRO_BTN_W / 2, y: MACRO_BTN_PHASE_Y,
-        "text-anchor": "middle", display: "none",
-      }));
-      btnG.appendChild(el("rect", {
-        class: "macro-btn-bar-bg",
-        x: 2, y: MACRO_BTN_BAR_Y,
-        width: MACRO_BTN_W - 4, height: MACRO_BTN_BAR_H, rx: 1,
-        display: "none",
-      }));
-      btnG.appendChild(el("rect", {
-        class: "macro-btn-bar-fill",
-        x: 2, y: MACRO_BTN_BAR_Y,
-        width: 0, height: MACRO_BTN_BAR_H, rx: 1,
-        display: "none",
       }));
       g.appendChild(btnG);
     });
@@ -843,29 +841,30 @@ function _updateMacroTransitions(s) {
       const lbl = btnG.querySelector("text.macro-btn-label");
       const child = s.net.transitions.find(t => t.id === childId);
       lbl.textContent = child ? child.label : childId;
+    }
 
-      // Phase text + progress bar
-      const phaseEl = btnG.querySelector("text.macro-btn-phase");
-      const barBg  = btnG.querySelector("rect.macro-btn-bar-bg");
-      const barFg  = btnG.querySelector("rect.macro-btn-bar-fill");
-      if (inst) {
-        const isManual = inst.phase_remaining < 0;
-        const phaseStr = `▸ ${inst.phase_name}`
-          + (isManual ? " (manual)" : ` ${inst.phase_elapsed}/${inst.phase_duration}`);
-        phaseEl.textContent = phaseStr;
-        phaseEl.removeAttribute("display");
-        barBg.removeAttribute("display");
-        const frac = inst.total_duration > 0
-          ? Math.min(1, inst.total_elapsed / inst.total_duration) : 0;
-        barFg.setAttribute("width", (MACRO_BTN_W - 4) * frac);
-        barFg.setAttribute("class", "macro-btn-bar-fill"
-          + (isManual ? " manual" : ""));
-        barFg.removeAttribute("display");
-      } else {
-        phaseEl.setAttribute("display", "none");
-        barBg.setAttribute("display", "none");
-        barFg.setAttribute("display", "none");
-      }
+    // Full-width phase text + progress bar (show first running child's info)
+    const phaseEl = g.querySelector("text.macro-phase");
+    const barBg  = g.querySelector("rect.macro-bar-bg");
+    const barFg  = g.querySelector("rect.macro-bar-fill");
+    const runningChild = m.children.map(cid => ({cid, inst: (runningByTr.get(cid) || [])[0]})).find(x => x.inst);
+    if (runningChild) {
+      const { inst } = runningChild;
+      const isManual = inst.phase_remaining < 0;
+      phaseEl.textContent = `▸ ${inst.phase_name}`
+        + (isManual ? " (manual)" : ` ${inst.phase_elapsed}/${inst.phase_duration}`);
+      phaseEl.removeAttribute("display");
+      barBg.removeAttribute("display");
+      const frac = inst.total_duration > 0
+        ? Math.min(1, inst.total_elapsed / inst.total_duration) : 0;
+      const barW = MACRO_W - 12;
+      barFg.setAttribute("width", barW * frac);
+      barFg.setAttribute("class", "macro-bar-fill" + (isManual ? " manual" : ""));
+      barFg.removeAttribute("display");
+    } else {
+      phaseEl.setAttribute("display", "none");
+      barBg.setAttribute("display", "none");
+      barFg.setAttribute("display", "none");
     }
   }
 }

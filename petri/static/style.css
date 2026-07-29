@@ -364,17 +364,17 @@ body {
   fill: var(--text); font-size: 9px; text-anchor: middle;
   pointer-events: none; user-select: none;
 }
-.macro-btn-phase {
-  fill: var(--info); font-size: 7px; text-anchor: middle;
+.macro-phase {
+  fill: var(--info); font-size: 9px; text-anchor: middle;
   pointer-events: none; user-select: none;
 }
-.macro-btn-bar-bg {
+.macro-bar-bg {
   fill: rgba(255,255,255,0.10); pointer-events: none;
 }
-.macro-btn-bar-fill {
+.macro-bar-fill {
   fill: var(--info); pointer-events: none;
 }
-.macro-btn-bar-fill.manual { fill: var(--warn); }
+.macro-bar-fill.manual { fill: var(--warn); }
 
 /* slow, less-anxious pulse — only on hover, so the eye can rest. */
 @keyframes pulse-soft {
