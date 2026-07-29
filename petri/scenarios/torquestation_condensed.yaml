@@ -96,7 +96,7 @@ transitions:
     x: 330
     y: 300
     phases: [{name: place, duration: 1}]
-    condition: "$vise V1, ?part | $vise V1, ?!semipart, !source | $vise V1, ?!semipart, holding, !gripper_free | $vise V2, ?semipart | $vise V2, ?!donepart, !holding"
+    condition: "$vise V1, ?part | $vise V1, ?!semipart, !source | $vise V2, ?semipart | $vise V2, ?!donepart, !holding"
     consume:
       - {place: station,    bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
       - {place: robot_free, bind: robot}
