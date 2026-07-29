@@ -136,7 +136,10 @@ transitions:
     x: 680
     y: 230
     phases: [{name: cut, duration: 2}]
-    condition: "!holding, ?part1 | !holding, ?semipart1 | !holding, ?part2 | !holding, ?semipart2"
+    condition: >
+      ?part1, ?semipart2
+      | ?part1, !holding, ?!station.semipart, ?!machine_v2.semipart, ?!machine_v2.donepart
+      | ?semipart2, !source, ?!station.part, ?!machine_v1.part
     consume:
       - {place: machine_v1, bind: v1, unpack: {vise: vise1, "?part": part1, "?semipart": semipart1}}
       - {place: machine_v2, bind: v2, unpack: {vise: vise2, "?part": part2, "?semipart": semipart2}}
