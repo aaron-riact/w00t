@@ -80,6 +80,12 @@ def main() -> None:
         help="override source token count (used with --resolver)",
     )
     parser.add_argument(
+        "--no-goals", action="store_true",
+        help="lift every @goal gate: the decision table is still consulted, "
+             "but no transition is blocked by it (equivalent to clicking the "
+             "goal label in the UI)",
+    )
+    parser.add_argument(
         "--list", action="store_true",
         help="print available scenarios and exit",
     )
@@ -97,7 +103,11 @@ def main() -> None:
             args.scenario, args.resolver, args.parts,
         )
 
-    app = create_app(scenario=args.scenario, phase_driver=phase_driver)
+    app = create_app(
+        scenario=args.scenario,
+        phase_driver=phase_driver,
+        goal_override=args.no_goals,
+    )
     print(f"\n  petri ready → http://{args.host}:{args.port}  (scenario: {args.scenario})\n")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

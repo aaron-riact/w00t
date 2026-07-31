@@ -453,6 +453,17 @@ def test_create_app_accepts_phase_driver():
     assert calls == ["tick"]
 
 
+def test_create_app_accepts_goal_override():
+    """create_app's goal_override param starts the engine with gates lifted
+    (this is the path the --no-goals CLI flag takes)."""
+    app = create_app(scenario="torquestation_goals", goal_override=True)
+    with TestClient(app) as client:
+        r = client.get("/api/state").json()
+        assert r["goal_override"] is True
+        enabled = {e["transition_id"] for e in r["enabled"]}
+        assert "load" in enabled
+
+
 def test_phase_resolved_persists_after_completion(app):
     """Resolved phases stay on the transition after the instance completes."""
     from petri.server import DefaultPhaseDriver

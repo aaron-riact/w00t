@@ -453,7 +453,7 @@ def create_app(
         await stop_pump(app.state.session)
 
     app = FastAPI(title="petri", version="0.2", lifespan=lifespan)
-    app.state.session = Session(config, phase_driver=phase_driver)
+    app.state.session = Session(config, phase_driver=phase_driver, goal_override=goal_override)
 
     # ------------------------------------------------------------------ #
     # Read API                                                            #
