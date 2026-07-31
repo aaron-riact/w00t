@@ -1424,6 +1424,15 @@ function selectNode(kind, id) {
 function renderMeta(s) {
   $("tick").textContent    = s.tick;
   $("evCount").textContent = s.event_count;
+  const goal = $("goalLabel");
+  if (s.goal) {
+    goal.textContent = `goal ${s.goal}`;
+    goal.classList.add("active");
+  } else {
+    goal.textContent = "goal —";
+    goal.classList.remove("active");
+  }
+  goal.classList.toggle("override", !!s.goal_override);
   $("scenarioPicker").value = s.scenario;
   $("scheduler").value = s.scheduler;
   const max = Math.max(0, s.event_count || 0);

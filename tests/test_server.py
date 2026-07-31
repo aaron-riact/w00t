@@ -755,3 +755,11 @@ def test_compress_layout(client, tmp_path, monkeypatch):
     got = client.get("/api/layout").json()
     assert got["layouts"]["raw"] == {"x": 5.0, "y": 6.0}
     assert got["layouts"]["output"] == {"x": 3.0, "y": 4.0}
+
+
+def test_goal_state_exposed_in_snapshot(client):
+    """The latched goal and its override flag are part of the API state."""
+    client.post("/api/reset", json={"scenario": "torquestation_goals"})
+    r = client.get("/api/state").json()
+    assert r["goal"] is not None
+    assert r["goal_override"] is False
