@@ -54,6 +54,10 @@ goals:
   transition (an OR of `@goal` terms).
 - `set_goal_override(True)` lifts every `@goal` gate (modelled on
   `set_manual_resource`) — conditions reduce to their physical checks.
+  The decision table is still consulted and the latched goal is still
+  reported; only enforcement is skipped.  In the UI, click the goal label
+  to toggle it; `python -m petri --no-goals` starts with it on.  It
+  persists across scenario resets (like the scheduler choice).
 
 ### Global predicates used by goal rules
 

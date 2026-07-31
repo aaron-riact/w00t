@@ -59,7 +59,8 @@ body {
 .controls .toggle input { accent-color: var(--accent); }
 .meta { font-size: 12px; color: var(--muted); }
 .meta strong { color: var(--text); margin: 0 2px; }
-.goal { color: var(--muted); }
+.goal { color: var(--muted); cursor: pointer; user-select: none; }
+.goal:hover { outline: 1px dashed var(--muted); outline-offset: 2px; }
 .goal.active {
   color: var(--text);
   background: var(--bg-card);
@@ -69,7 +70,9 @@ body {
 }
 .goal.override {
   border-style: dashed;
-  color: var(--accent);
+  border-color: var(--muted);
+  color: var(--muted);
+  text-decoration: line-through;
 }
 .conn::before {
   content: "●"; margin-right: 4px; color: var(--muted);

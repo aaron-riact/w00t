@@ -61,6 +61,7 @@ const api = {
   pump:     (body)             => _post("/api/auto", body),  // legacy path, new body shape
   sched:    (name)             => _post("/api/scheduler", { name }),
   manual:   (resource_id, m)   => _post("/api/manual-resource", { resource_id, manual: m }),
+  goalOverride:(on)            => _post("/api/goal-override", { goal_override: on }),
   layout:   (layouts)          => _post("/api/layout", { layouts }),
   complete: (instance_id)      => _post(`/api/complete-phase/${encodeURIComponent(instance_id)}`),
   history:  (seq)              => fetch(`/api/history/${seq}`).then(r => r.json()),
@@ -1425,14 +1426,18 @@ function renderMeta(s) {
   $("tick").textContent    = s.tick;
   $("evCount").textContent = s.event_count;
   const goal = $("goalLabel");
+  const off = !!s.goal_override;
   if (s.goal) {
-    goal.textContent = `goal ${s.goal}`;
+    goal.textContent = `goal ${s.goal}` + (off ? " (off)" : "");
     goal.classList.add("active");
   } else {
-    goal.textContent = "goal —";
+    goal.textContent = off ? "goals off" : "goal —";
     goal.classList.remove("active");
   }
-  goal.classList.toggle("override", !!s.goal_override);
+  goal.classList.toggle("override", off);
+  goal.title = off
+    ? "Goal gating off — click to restore"
+    : "Active goal from the decision table — click to turn goal gating off";
   $("scenarioPicker").value = s.scenario;
   $("scheduler").value = s.scheduler;
   const max = Math.max(0, s.event_count || 0);
@@ -1693,6 +1698,10 @@ async function init() {
   $("btnLive").addEventListener("click", () => scrubTo(Infinity));
 
   $("scheduler").addEventListener("change", (e) => api.sched(e.target.value));
+  $("goalLabel").addEventListener("click", () => {
+    if (!state._sseConnected) return;
+    api.goalOverride(!(state.live && state.live.goal_override));
+  });
   $("tickMs").addEventListener("input", (e) => {
     $("tickMsLabel").textContent = `${e.target.value}ms`;
   });
