@@ -763,3 +763,42 @@ def test_goal_state_exposed_in_snapshot(client):
     r = client.get("/api/state").json()
     assert r["goal"] is not None
     assert r["goal_override"] is False
+
+
+def test_goal_override_endpoint_lifts_gates(client):
+    """POST /api/goal-override lifts @goal gates but keeps the goal latched."""
+    client.post("/api/reset", json={"scenario": "torquestation_goals"})
+    r = client.get("/api/state").json()
+    assert r["goal"] == "FEED_V1"
+    # `load` is physically possible (V1 at station, spindle free) but the
+    # latched goal is FEED_V1, so its @goal LOAD_V1 gate blocks it.
+    enabled = {e["transition_id"] for e in r["enabled"]}
+    assert "load" not in enabled
+
+    assert client.post(
+        "/api/goal-override", json={"goal_override": True}
+    ).json()["status"] == "accepted"
+
+    r = client.get("/api/state").json()
+    assert r["goal_override"] is True
+    # The decision table is still consulted — the gate is off, the goal is not.
+    assert r["goal"] == "FEED_V1"
+    enabled = {e["transition_id"] for e in r["enabled"]}
+    assert "load" in enabled
+
+    client.post("/api/goal-override", json={"goal_override": False})
+    r = client.get("/api/state").json()
+    assert r["goal_override"] is False
+    enabled = {e["transition_id"] for e in r["enabled"]}
+    assert "load" not in enabled
+
+
+def test_goal_override_persists_across_reset(client):
+    """The override is session state: it survives a scenario reset."""
+    client.post("/api/reset", json={"scenario": "torquestation_goals"})
+    client.post("/api/goal-override", json={"goal_override": True})
+    client.post("/api/reset", json={"scenario": "torquestation_goals"})
+    r = client.get("/api/state").json()
+    assert r["goal_override"] is True
+    enabled = {e["transition_id"] for e in r["enabled"]}
+    assert "load" in enabled

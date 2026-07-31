@@ -204,11 +204,14 @@ class Session:
         self,
         config: SessionConfig,
         phase_driver: Optional[PhaseDriver] = None,
+        goal_override: bool = False,
     ) -> None:
         self.config = config
         self.scenario_id: str = config.initial_scenario
         self.phase_driver: PhaseDriver = phase_driver or DefaultPhaseDriver()
+        self.goal_override: bool = bool(goal_override)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
+        self.engine.set_goal_override(self.goal_override)
         self.scheduler_name = "round_robin"
         self.scheduler: Scheduler = SCHEDULERS[self.scheduler_name]()
         # Pump (server-side timer) is orthogonal across two booleans:
@@ -298,6 +301,7 @@ class Session:
         if scenario_id is not None:
             self.scenario_id = scenario_id
         self.engine = self._build_engine(self.scenario_id)
+        self.engine.set_goal_override(self.goal_override)
         self.phase_driver.reset()
 
     def set_scheduler(self, name: str) -> None:
@@ -423,6 +427,10 @@ class ManualResourceRequest(BaseModel):
     manual: bool
 
 
+class GoalOverrideRequest(BaseModel):
+    goal_override: bool
+
+
 # --------------------------------------------------------------------------- #
 # App factory                                                                 #
 # --------------------------------------------------------------------------- #
@@ -430,6 +438,7 @@ class ManualResourceRequest(BaseModel):
 def create_app(
     scenario: str = "machine_tending",
     phase_driver: Optional[PhaseDriver] = None,
+    goal_override: bool = False,
 ) -> FastAPI:
     scenarios = list_scenarios()
     if scenario not in scenarios:
@@ -592,6 +601,17 @@ def create_app(
         session: Session = app.state.session
         async with session._lock:
             session.engine.set_manual_resource(req.resource_id, req.manual)
+            session._publish()
+            return {"status": "accepted"}
+
+    @app.post("/api/goal-override")
+    async def set_goal_override(req: GoalOverrideRequest) -> Dict[str, Any]:
+        """Lift or restore the `@goal` gates (the decision table is still
+        consulted and the latched goal still reported, just not enforced)."""
+        session: Session = app.state.session
+        async with session._lock:
+            session.goal_override = req.goal_override
+            session.engine.set_goal_override(req.goal_override)
             session._publish()
             return {"status": "accepted"}
 
