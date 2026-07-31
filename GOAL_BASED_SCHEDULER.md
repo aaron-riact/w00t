@@ -1,93 +1,129 @@
 # Goal-based scheduler
 
-Conditions keep drifting into "must be true at any time" global predicates
-(holding, gripper_free, !source, ?!machine_v1.*) because the current
-scheduler (FirstAvailable) is stateless.  Every transition has to encode
-"is this the right moment for me to fire?" — which bleeds into every other
-transition's domain.
+The torquestation choreography was originally enforced by conditions that
+had drifted into "must be true at any time" global predicates
+(`holding, !gripper_free`, `?!machine_v1.semipart`, `!source`,
+`?!station.*`).  Every transition encoded "is this the right moment for me
+to fire?" — a scheduling decision dressed up as a resource check.
 
-## Core idea
+The fix: **split the two questions a transition asks.**
 
-**Conditions** answer *can I?* (local, resource-focused).  
-**Goal table** answers *should I?* (strategic priority, explicit sequence).
+- **Conditions** answer *can I?* — the physical envelope.  What the robot
+  and machine can physically do in the current state, allowing every sane
+  possibility.
+- **Goals** (a decision table in the net) answer *should I?* — which
+  tending move the robot performs next, filtering the enabled set down to
+  normal machine tending.
 
-A goal is an ordered sequence of steps for one process thread.  The
-scheduler commits to a goal until it's done, only re-evaluating when a
-new opportunity arises (a transition outside the current goal's plan
-becomes enabled).
+`petri/scenarios/torquestation_goals.yaml` is the reference net.
 
-## Model
+## The two layers
 
+### Conditions: physical envelope
+
+`unload_V1`/`unload_V2` — the vise can leave the CNC whenever the station is
+free (`!station`).  `pick` — a raw part can enter any empty vise at the
+station (`?station.vise, ?!station.part, ?!station.semipart,
+?!station.donepart`).  `load` — a vise at the station can move into its free
+spindle (`?station.vise=V1, ?!machine_v1.vise=V1 | …`).  `pick_part` — any
+part can be lifted off a vise.  `place_held`/`place_done` — a held part can
+be placed.  `do_machine` — the CNC cuts whenever both spindles hold a vise.
+
+No strategic cross-lane predicates survive here.
+
+### Goals: the decision table
+
+The `goals:` block is a priority-ordered list of rules, each a global
+predicate (`when`) producing a goal value:
+
+```yaml
+goals:
+  - when: "?machine_v2.donepart, !station | ?station.donepart, ?station.vise=V2, gripper_free | ?holding.donepart"
+    goal: V2_OUT
+  - when: "?holding.semipart, ?station.vise=V2, ?!station.part, ?!station.semipart, ?!station.donepart | …"
+    goal: V2_IN
+  - …
 ```
-GOAL_TABLE:
-  ┌──────────────────────────────────────────────────────────┐
-  │ priority 90: process_V1                                  │
-  │   when: $vise V1, ?part                                  │
-  │   steps: [load_V1, do_machine, unload_V1, pick_part]     │
-  │   done: ?!machine_v1.semipart, ?!station.semipart        │
-  ├──────────────────────────────────────────────────────────┤
-  │ priority 80: process_V2                                  │
-  │   when: ?semipart2 | ?donepart2                          │
-  │   steps: [unload_V2, pick_part, place_done]              │
-  │   done: ?!machine_v2.donepart, ?!holding.donepart        │
-  └──────────────────────────────────────────────────────────┘
-```
 
-- **when** — condition to activate the goal (a transition becomes enabled)
-- **steps** — transition IDs to fire in order
-- **done** — condition to deactivate (goal satisfied)
+- The table is consulted **only while no goal is active**; the first
+  matching rule wins.
+- A latched goal **expires when its own rule's `when` stops holding**
+  (trigger-expiry), so the next state re-derives the goal.
+- A transition gates on the active goal with the `@goal VALUE` term:
+  `condition: "!station, @goal EXTRACT"`.  Multiple goals may gate one
+  transition (an OR of `@goal` terms).
+- `set_goal_override(True)` lifts every `@goal` gate (modelled on
+  `set_manual_resource`) — conditions reduce to their physical checks.
 
-## Scheduler loop
+### Global predicates used by goal rules
 
-1.  If a goal is **active**, try its current step.  If enabled, fire it.
-2.  If the current step is blocked (not enough resources), don't stall
-    the pump — check other goals' enabled steps and fire those
-    concurrently.  Parallelism is implicit via resource tokens
-    (e.g. robot_free serialises; non-conflicting steps proceed in any
-    order).
-3.  When `done` is met, deactivate the goal and pick the next
-    highest-priority goal whose `when` is true.
-4.  **Re-consult:** if a transition NOT in the current goal's steps
-    becomes enabled, the scheduler *may* preempt to a higher-priority
-    goal.  Re-consultation is optional — leaving it out gives strict
-    goal commitment; adding it allows responsiveness.
+Rules may only inspect *places*, never binding variables.  Terms:
 
-## Consequences
+- `place` / `!place` — place has / lacks any token.
+- `?place.role` / `?!place.role` — any / no token in `place` carries a part
+  under `role`.
+- `?place.role=ID` / `?!place.role=ID` — the part under `role` is / is not a
+  specific resource (`?station.vise=V1`) or a labelled part.
 
-Conditions become purely local:
-- `pick`: `$vise V1` — V1 at station, ready for a part
-- `load_V1`: `$vise V1, ?part` — V1 has raw (never need to load empty;
-  the goal system wouldn't pick it)
-- `do_machine`: `?part1 | ?semipart2` — any vise has work
-- `unload_V1`: `?semipart` — V1 has processed content
-- `unload_V2`: `?donepart` — V2 has processed content (no V1 guard
-  needed — goal priority ensures V1 runs first)
+## Tending choreography in `torquestation_goals`
 
-No more `holding, !gripper_free`, `?!machine_v1.semipart`, `!source` in
-conditions.  Those were scheduling decisions dressed up as resource
-checks.
+V1 is the first-pass lane (raw→semi), V2 the second-pass lane (semi→done).
+Rule order encodes the rhythm: done parts leave, V2 is fed from holding,
+V1 work is extracted, V1 is refilled, either vise is loaded, and only then
+— once both spindles are occupied and V1 carries no first-pass semi — does
+the CNC cut.
 
-## Open questions
+| goal | when (abridged) | enables |
+|---|---|---|
+| `V2_OUT` | V2 has a done part (in CNC / at station / held) | unload_V2, pick_part, place_done |
+| `V2_IN` | a semi is held; V2 is empty at station or in CNC | unload_V2, place_held |
+| `EXTRACT` | V1 has a semi, or V1 sits empty in the CNC with stock left, or V1's semi waits at the station | unload_V1, pick_part |
+| `FEED_V1` | V1 is empty at the station, stock remains, a gripper is free | pick |
+| `LOAD_V1` / `LOAD_V2` | that vise is at the station, its spindle free | load |
+| `MACHINE` | both spindles occupied, V1 carries no semi, some spindle has work | do_machine |
 
-1.  **Re-consultation:** should re-consultation pause the active goal
-    (temporary preemption) or only fire step from other goals when the
-    active goal's step is blocked?
+The `MACHINE` gate is essential: an ungated `do_machine` fires on empty
+vises forever after the run completes.  Requiring "V1 carries no semi"
+keeps lane discipline — V1's semi is extracted and fed to V2 rather than
+cut to done in place — while the pack fallback (`donepart: [semipart,
+donepart]`) preserves an existing done part on V2 when a cut advances
+nothing there.
 
-2.  **Preconditions vs readiness:** steps already check the transition
-    condition (resource availability).  Do goals need extra
-    preconditions beyond the `when` trigger?
+## Validation
 
-3.  **Parallel goals:** the model allows one active goal, with other
-    goals' enabled steps firing opportunistically.  An alternative: let
-    multiple goals be active simultaneously, each tracking its own
-    step index.  The scheduler fires the highest-priority step across
-    all active goals.
+At engine construction the goal table is checked:
 
-4.  **Startup state:** the initial marking may already satisfy a goal's
-    `when` (e.g. V2 is in the machine from the start).  Should goals
-    be evaluated immediately, or only after a manual fire?
+- every `@goal VALUE` in a condition must name a goal the table produces,
+- every table value must be referenced by some transition (otherwise a
+  latched goal would stall the pump),
+- rule `when`s must be global predicates (no `?binding` variables, no
+  `@goal`, no `$`), and may only reference real places.
 
-5.  **Steps vs phases:** executor transitions already decompose into
-    primitive phases (MoveTo, PickPart, …).  Should a goal step fire
-    the whole transition (all phases), or could a goal schedule
-    individual phases for finer-grained concurrency?
+## When does a resource need a goal?
+
+A transition set needs a goal iff several transitions compete for one
+exclusive resource, the winner is state-dependent, and the conflict isn't
+already resolved by capacity or by a resource that already has a goal.
+
+- **gripper ×2** — not exclusive; no forced ordering, no wrong pick.
+- **station / machine_v1 / machine_v2** — exclusive but capacity-1; the
+  overflow rule resolves conflicts, so the enabled set can't contain a
+  wrong move.
+- **do_machine** — the only transition that machines; no competing
+  alternative.  But it *does* need the `MACHINE` gate to keep the machine
+  from cutting empty vises after completion.
+- **robot ×1** — the single shared exclusive resource behind every
+  strategic move.  Which move is "right" depends on state, so the robot's
+  moves carry the `@goal` gates.
+
+## Alternatives considered
+
+**HTN planning** would *generate* the choreography (decompose "process
+part" into subtasks via state-dependent methods).  The decision table is a
+hand-compiled HTN — its method-selection decisions compiled into the goal
+rules.  Not the right fit now: the workflow is fixed and small, and a
+planner would add generation machinery with no current consumer.  Revisit
+if scenarios need dynamic task selection — rework, batching, choice among
+equivalent resources, exception handling.  The CLIPS controller in
+`world/` is already HTN-flavoured and is where that reasoning lives for
+the world model; the petri engine stays a data-driven executor.
