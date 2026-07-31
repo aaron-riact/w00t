@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from petri import FirstAvailable, PetriEngine, ResourceToken, RoundRobin
+from petri import (
+    FirstAvailable, PetriEngine, PetriNet, RandomChoice, ResourceToken, RoundRobin, Token,
+    pack,
+)
 from petri.scenarios import dump_scenario, list_scenarios, load_scenario
 
 
@@ -385,3 +388,55 @@ marking:
     assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
     eng.fire("move"); eng.tick()
     assert eng.goal is None
+
+
+# --------------------------------------------------------------------------- #
+# torquestation_goals — invariant harness                                     #
+# --------------------------------------------------------------------------- #
+
+def _make_pose(pose: str) -> PetriNet:
+    net = load_scenario(SCENARIOS["torquestation_goals"])
+    for p in net.places.values():
+        p.tokens.clear()
+
+    def vise(vid: str) -> Token:
+        return pack({"vise": ResourceToken(resource_type="vise", resource_id=vid)})
+
+    def part(label: str) -> Token:
+        return Token(kind="part", data={"label": label})
+
+    placements = {
+        "normal":          {"station": [vise("V1")], "machine_v2": [vise("V2")]},
+        "both_in_cncs":    {"machine_v1": [vise("V1")], "machine_v2": [vise("V2")]},
+        "v2_station":      {"machine_v1": [vise("V1")], "station": [vise("V2")]},
+    }
+    for pid, toks in placements[pose].items():
+        for tok in toks:
+            net.places[pid].add(tok)
+    for i in range(1, 5):
+        net.places["source"].add(part(f"P{i}"))
+    net.places["robot_free"].add(ResourceToken(resource_type="robot", resource_id="R1"))
+    net.places["gripper_free"].add(ResourceToken(resource_type="gripper", resource_id="G1"))
+    net.places["gripper_free"].add(ResourceToken(resource_type="gripper", resource_id="G2"))
+    return net
+
+
+GOAL_SCHEDULERS = [
+    pytest.param(FirstAvailable(), id="first_available"),
+    pytest.param(RandomChoice(0), id="random_choice_seed0"),
+    pytest.param(RandomChoice(1), id="random_choice_seed1"),
+    pytest.param(RandomChoice(7), id="random_choice_seed7"),
+]
+
+
+@pytest.mark.parametrize("sched", GOAL_SCHEDULERS)
+@pytest.mark.parametrize("pose", ["normal", "both_in_cncs", "v2_station"])
+def test_goals_net_completes_without_deadlock(sched, pose: str) -> None:
+    net = _make_pose(pose)
+    eng = PetriEngine(net)
+    _drive_to_completion(eng, sched)
+    # Every raw part that left source reaches the output bin.
+    assert len(net.places["output"].tokens) == 4
+    assert len(net.places["source"].tokens) == 0
+    # Completion is real quiescence, not a 2000-tick stall.
+    assert eng.clock < 2000
