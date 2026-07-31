@@ -152,11 +152,13 @@ class Ref:
 class Pack:
     """Emit a composite token whose roles map to bound variable names.
 
-    `roles` is a dict mapping role name → variable name.
+    `roles` is a dict mapping role name → variable name, or → a tuple of
+    variable names meaning "first one that is bound wins" (pass-through
+    fallback: the role keeps its previous value if nothing advanced).
     When the role and variable names are identical, serialise as a
     list for readability (backward-compatible YAML).
     """
-    roles: Dict[str, str] = field(default_factory=dict)
+    roles: Dict[str, Union[str, Tuple[str, ...]]] = field(default_factory=dict)
     kind: str = "composite"
 
 
@@ -217,7 +219,13 @@ class OutputArc:
             if all(k == v for k, v in roles.items()):
                 e = {"pack": list(roles.keys()), "kind": self.expr.kind}
             else:
-                e = {"pack": dict(roles), "kind": self.expr.kind}
+                e = {
+                    "pack": {
+                        k: (list(v) if isinstance(v, tuple) else v)
+                        for k, v in roles.items()
+                    },
+                    "kind": self.expr.kind,
+                }
         d: Dict[str, Any] = {"place": self.place, "expr": e, "is_return": self.is_return}
         if self.guard is not None:
             d["guard"] = self.guard
@@ -329,8 +337,11 @@ class Transition:
                         f"is not bound by any input arc"
                     )
             else:
+                candidates: List[str] = []
+                for var in a.expr.roles.values():
+                    candidates.extend(var if isinstance(var, tuple) else (var,))
                 missing = [
-                    var for var in a.expr.roles.values()
+                    var for var in candidates
                     if var.split(".")[0] not in bound
                 ]
                 if missing:

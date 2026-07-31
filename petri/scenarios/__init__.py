@@ -211,7 +211,12 @@ def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
                 else:
                     roles[r] = r
         elif isinstance(raw, dict):
-            roles = {str(k): str(v) for k, v in raw.items()}
+            roles = {}
+            for k, v in raw.items():
+                if isinstance(v, list):
+                    roles[str(k)] = tuple(str(x) for x in v)
+                else:
+                    roles[str(k)] = str(v)
         else:
             raise ScenarioLoadError(
                 f"pack must be a list or dict, got {type(raw).__name__}: {raw}"

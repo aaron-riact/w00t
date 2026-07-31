@@ -233,6 +233,36 @@ def test_marking_composite_token(tmp_path: Path) -> None:
     assert t.parts["part"].data["label"] == "P0"
 
 
+def test_pack_fallback_loads_from_yaml(tmp_path: Path) -> None:
+    yaml_text = """
+name: pack_fallback
+places:
+  machine: {capacity: 1}
+transitions:
+  process:
+    consume:
+      - {place: machine, bind: v,
+         unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+    produce:
+      - {place: machine, pack: {vise: vise, semipart: part, donepart: [semipart, donepart]}}
+marking:
+  machine:
+    - parts: {vise: {resource: vise, id: V1}}
+"""
+    dst = tmp_path / "pack_fallback.yaml"
+    dst.write_text(yaml_text)
+    net = load_scenario(dst)
+    expr = net.transitions["process"].produce[0].expr
+    assert expr.roles["donepart"] == ("semipart", "donepart")
+
+    eng = PetriEngine(net)
+    inst = eng.fire("process")
+    eng.tick()
+    assert inst.state.value == "done"
+    tok = net.places["machine"].tokens[0]
+    assert set(tok.parts) == {"vise"}
+
+
 def test_macro_transitions_load_from_yaml(tmp_path: Path) -> None:
     yaml_text = """
 name: macro_test

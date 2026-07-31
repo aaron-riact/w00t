@@ -351,6 +351,82 @@ def test_yael_optional_inline_flow_sequence() -> None:
 
 
 # --------------------------------------------------------------------------- #
+# Pack fallback (first bound wins) — pass-through for machining                #
+# --------------------------------------------------------------------------- #
+
+def _machine_process_net() -> PetriNet:
+    """A transition that advances part→semi and semi→done, keeping an existing
+    done part via the fallback pack."""
+    f = Flow()
+    f.place("machine", capacity=1)
+    f.transition(
+        "process",
+        consume=[InputArc(
+            "machine", "v",
+            unpack={"vise": "vise", "part": "part", "semipart": "semipart",
+                    "donepart": "donepart"},
+            optional_roles={"part", "semipart", "donepart"},
+        )],
+        produce=[OutputArc(
+            "machine",
+            Pack(roles={"vise": "vise", "semipart": "part",
+                        "donepart": ("semipart", "donepart")}),
+        )],
+    )
+    return f.build()
+
+
+def test_pack_fallback_advances_semi_to_done() -> None:
+    net = _machine_process_net()
+    semi = Token(kind="part", data={"label": "S"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"),
+                                    "semipart": semi}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    tok = net.places["machine"].tokens[0]
+    assert "semipart" not in tok.parts
+    assert tok.parts["donepart"] is semi
+
+
+def test_pack_fallback_keeps_donepart_when_nothing_advanced() -> None:
+    net = _machine_process_net()
+    done = Token(kind="part", data={"label": "D"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"),
+                                    "donepart": done}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    assert net.places["machine"].tokens[0].parts["donepart"] is done
+
+
+def test_pack_fallback_advances_raw_and_keeps_donepart() -> None:
+    net = _machine_process_net()
+    raw = Token(kind="part", data={"label": "R"})
+    done = Token(kind="part", data={"label": "D"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"),
+                                    "part": raw, "donepart": done}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    tok = net.places["machine"].tokens[0]
+    assert tok.parts["semipart"] is raw
+    assert tok.parts["donepart"] is done
+
+
+def test_pack_fallback_omits_role_when_none_bound() -> None:
+    net = _machine_process_net()
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1")}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    tok = net.places["machine"].tokens[0]
+    assert set(tok.parts) == {"vise"}
+
+
+def test_pack_fallback_serialises_as_list() -> None:
+    net = _machine_process_net()
+    d = net.transitions["process"].produce[0].to_dict()
+    assert d["expr"]["pack"]["donepart"] == ["semipart", "donepart"]
+
+
+# --------------------------------------------------------------------------- #
 # Dot notation — access sub-token parts without explicit unpack               #
 # --------------------------------------------------------------------------- #
 

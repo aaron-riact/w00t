@@ -510,11 +510,15 @@ class PetriEngine:
             return PetriEngine._resolve_var(arc.expr.name, binding)
         # Pack: build a composite from bound variables.  Skip roles whose
         # variable is absent (e.g. an optional unpack role was missing).
+        # A tuple of variables means "first one that is bound wins" — the
+        # pass-through fallback keeps prior content when nothing advanced.
         items: Dict[str, Token] = {}
         for role, var in arc.expr.roles.items():
-            base = var.split(".")[0]
-            if base in binding:
-                items[role] = PetriEngine._resolve_var(var, binding)
+            candidates = var if isinstance(var, tuple) else (var,)
+            for cand in candidates:
+                if cand.split(".")[0] in binding:
+                    items[role] = PetriEngine._resolve_var(cand, binding)
+                    break
         return pack_tokens(items, kind=arc.expr.kind)
 
     # ------------------------------------------------------------------ #
