@@ -143,7 +143,6 @@ function viewState() {
 let _lastEventSeq = -1;
 let _pendingHeld = new Set();       // instance IDs whose held token is still animating in
 let _pendingProduced = new Map();   // placeId → Set of token IDs still animating out
-let _pendingOutCount = 0;           // how many outgoing arcs are still animating
 let _accumulatedEvents = [];        // full event log, grown from SSE deltas
 let _accumulatedMaxSeq = -1;        // highest seq we've appended
 let _bootstrapping = false;         // guard for the one-time /api/events fetch
@@ -166,7 +165,6 @@ function _pulseFromEvents(s) {
     _lastEventSeq = -1;
     _pendingHeld.clear();
     _pendingProduced.clear();
-    _pendingOutCount = 0;
   }
   for (const ev of (s.events || [])) {
     if (ev.seq <= _lastEventSeq) continue;
@@ -221,23 +219,37 @@ function _pulseFromEvents(s) {
         if (!_pendingProduced.has(p.place)) _pendingProduced.set(p.place, new Set());
         _pendingProduced.get(p.place).add(p.token.id);
       }
-      const outDone = () => {
-        if (--_pendingOutCount > 0) return;
-        _pendingProduced.clear();
-        render();
-      };
       const firedMacro = _macroOf(s.net, ev.payload.transition_id);
       const srcId = firedMacro || ev.payload.transition_id;
+      const animated = new Set();
       for (const arc of s.net.arcs) {
         if (arc.src === srcId && arc.kind === "out"
             && producedPlaces.has(arc.dst) && !_isArcHidden(arc)) {
           pulseArc(arc);
           const prod = produced.find(p => p.place === arc.dst);
-          if (prod) {
-            if (animateTokenAlongArc(arc, prod.token, s, outDone)) {
-              _pendingOutCount++;
+          if (!prod) continue;
+          animated.add(prod.token.id);
+          const placeId = prod.place;
+          const tokId = prod.token.id;
+          const done = () => {
+            const set = _pendingProduced.get(placeId);
+            if (set) {
+              set.delete(tokId);
+              if (set.size === 0) _pendingProduced.delete(placeId);
             }
-          }
+            render();
+          };
+          if (!animateTokenAlongArc(arc, prod.token, s, done)) done();
+        }
+      }
+      // Tokens whose out-arc cannot animate (hidden returns, zero-length arcs)
+      // never get a done() — release them now so they are not stuck hidden.
+      for (const p of produced) {
+        if (animated.has(p.token.id)) continue;
+        const set = _pendingProduced.get(p.place);
+        if (set) {
+          set.delete(p.token.id);
+          if (set.size === 0) _pendingProduced.delete(p.place);
         }
       }
     }
@@ -263,7 +275,6 @@ function render() {
     _lastEventSeq = -1;
     _pendingHeld.clear();
     _pendingProduced.clear();
-    _pendingOutCount = 0;
   }
   if (!state._svgBuilt) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("macros")); clear($("groups"));
@@ -1657,7 +1668,6 @@ async function init() {
     _lastEventSeq = -1;
     _pendingHeld.clear();
     _pendingProduced.clear();
-    _pendingOutCount = 0;
     state._svgBuilt = false;
     await api.reset(ev.target.value);
   });
@@ -1670,7 +1680,6 @@ async function init() {
     _lastEventSeq = -1;
     _pendingHeld.clear();
     _pendingProduced.clear();
-    _pendingOutCount = 0;
     state._svgBuilt = false;
     await api.reset();
   });
