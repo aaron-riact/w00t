@@ -23,18 +23,23 @@ description: |
   re-derives the goal.
 
   Goals:
-    V2_OUT   done parts move to the output bin.
-    V2_IN    a held semi is fed into V2 for its second pass.
-    EXTRACT  V1 comes to the station; its semi is lifted into holding.
-    FEED_V1  a raw part is picked into an empty V1.
-    LOAD_V1  the V1 vise is loaded into its spindle.
-    LOAD_V2  the V2 vise is loaded into its spindle.
-    MACHINE  the CNC cuts: some spindle holds work, V1 holds no semi.
+    V2_OUT    done parts move to the output bin.
+    MACHINE   the CNC cuts: some spindle holds work, V1 holds no semi.
+    V2_IN     a held semi is fed into V2 for its second pass.
+    EXTRACT   V1 holds a semi: it comes to the station and is lifted into
+              holding.
+    FEED_V1   a raw part is picked into an empty V1.
+    LOAD_V1   the V1 vise is loaded into its spindle.
+    LOAD_V2   the V2 vise is loaded into its spindle.
+    REFILL_V1 an empty V1 sits in the CNC with stock left: it comes to the
+              station to be refilled.
 
-  Rule order encodes the tending rhythm: done parts leave, then the
-  machine cuts as soon as V1 holds fresh work (V2's semi rides along),
-  then V2 is fed from holding, then V1 work is extracted, then V1 is
-  refilled and loaded, then either vise is loaded as needed.
+  Rule order encodes the tending rhythm: V1's machined semi is extracted
+  first (EXTRACT outranks everything so a finished V1 part never waits
+  behind V2), then done parts leave, then the CNC cuts as soon as V1
+  holds fresh work, then V2 is fed from holding, then V1 is refilled and
+  loaded.  REFILL_V1 ranks last so bringing out an empty V1 can never
+  starve done-part output or a V2 feed.
 # ---------------------------------------------------------------- #
 # Places                                                           #
 # ---------------------------------------------------------------- #
@@ -59,7 +64,7 @@ transitions:
     x: 480
     y: 120
     phases: [{name: grasp, duration: 1}]
-    condition: "!station, @goal EXTRACT"
+    condition: "!station, @goal EXTRACT | !station, @goal REFILL_V1"
     consume:
       - {place: machine_v1, bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
       - {place: robot_free, bind: robot}
@@ -171,20 +176,22 @@ transitions:
 # Goal decision table                                              #
 # ---------------------------------------------------------------- #
 goals:
+  - when: "?machine_v1.semipart, !station | ?station.semipart, ?station.vise=V1, gripper_free"
+    goal: EXTRACT
   - when: "?machine_v2.donepart, !station | ?station.donepart, ?station.vise=V2, gripper_free | ?holding.donepart"
     goal: V2_OUT
   - when: "?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v1.part | ?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v2.semipart"
     goal: MACHINE
   - when: "?holding.semipart, ?station.vise=V2, ?!station.part, ?!station.semipart, ?!station.donepart | ?holding.semipart, ?machine_v2.vise=V2, ?!machine_v2.part, ?!machine_v2.semipart, ?!machine_v2.donepart, !station"
     goal: V2_IN
-  - when: "?machine_v1.semipart, !station | ?machine_v1.vise=V1, ?!machine_v1.part, ?!machine_v1.semipart, ?!machine_v1.donepart, !station, source | ?station.semipart, ?station.vise=V1, gripper_free"
-    goal: EXTRACT
   - when: "?station.vise=V1, ?!station.part, ?!station.semipart, ?!station.donepart, source, gripper_free"
     goal: FEED_V1
   - when: "?station.vise=V1, ?!machine_v1.vise=V1"
     goal: LOAD_V1
   - when: "?station.vise=V2, ?!machine_v2.vise=V2"
     goal: LOAD_V2
+  - when: "?machine_v1.vise=V1, ?!machine_v1.part, ?!machine_v1.semipart, ?!machine_v1.donepart, !station, source"
+    goal: REFILL_V1
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #
