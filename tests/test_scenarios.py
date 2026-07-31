@@ -347,3 +347,41 @@ marking: {}
     from petri.scenarios import ScenarioLoadError
     with pytest.raises(ScenarioLoadError, match="nonexistent"):
         load_scenario(path)
+
+
+def test_goals_block_loads_from_yaml(tmp_path: Path) -> None:
+    yaml_text = """
+name: goals_test
+places:
+  src: {x: 0, y: 0}
+  dst: {x: 100, y: 0}
+transitions:
+  move:
+    x: 50
+    y: 0
+    phases: [{name: go, duration: 1}]
+    condition: "@goal VALUE"
+    consume:
+      - {place: src, bind: x}
+    produce:
+      - {place: dst, ref: x}
+goals:
+  - when: src
+    goal: VALUE
+marking:
+  src:
+    - {label: P1}
+"""
+    path = tmp_path / "goals_test.yaml"
+    path.write_text(yaml_text)
+    net = load_scenario(path)
+
+    assert len(net.goals) == 1
+    assert net.goals[0].when == "src"
+    assert net.goals[0].goal == "VALUE"
+
+    eng = PetriEngine(net)
+    assert eng.goal == "VALUE"
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
+    eng.fire("move"); eng.tick()
+    assert eng.goal is None

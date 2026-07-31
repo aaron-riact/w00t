@@ -166,6 +166,25 @@ OutputExpr = Union[Ref, Pack]
 
 
 # --------------------------------------------------------------------------- #
+# Goal rules                                                                    #
+# --------------------------------------------------------------------------- #
+
+@dataclass(frozen=True)
+class GoalRule:
+    """A decision-table rule for a strategic resource.
+
+    When the *global* predicate `when` holds (evaluated against the whole
+    marking), the resource should pursue `goal`. Rules are consulted in
+    order; the first match wins. The goal latches while its rule's `when`
+    still holds and clears (trigger-expiry) the moment it stops — so the
+    decision is re-made only when the previous decision's justification
+    expires.
+    """
+    when: str
+    goal: str
+
+
+# --------------------------------------------------------------------------- #
 # Arcs                                                                        #
 # --------------------------------------------------------------------------- #
 
@@ -381,6 +400,7 @@ class PetriNet:
     merges: Dict[str, MergeNode] = field(default_factory=dict)
     groups: Dict[str, Group] = field(default_factory=dict)
     macro_transitions: Dict[str, MacroTransition] = field(default_factory=dict)
+    goals: List[GoalRule] = field(default_factory=list)
 
     def add_place(self, place: Place) -> Place:
         if place.id in self.places:
@@ -527,5 +547,6 @@ class PetriNet:
             "merges": [m.to_dict() for m in self.merges.values()],
             "groups": [g.to_dict() for g in self.groups.values()],
             "macro_transitions": [m.to_dict() for m in self.macro_transitions.values()],
+            "goals": [{"when": r.when, "goal": r.goal} for r in self.goals],
             "arcs": self.arcs(),
         }

@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, Pack,
-    PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken, Token,
+    Flow, GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc,
+    Pack, PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken, Token,
     Transition, FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
 )
@@ -413,7 +413,7 @@ def test_pack_fallback_advances_raw_and_keeps_donepart() -> None:
 
 def test_pack_fallback_omits_role_when_none_bound() -> None:
     net = _machine_process_net()
-    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1")}))
+    net.places["machine"].add(pack({"vise": ResourceToken(resource_type="vise", resource_id="V1")}))
     eng = PetriEngine(net)
     eng.fire("process"); eng.tick()
     tok = net.places["machine"].tokens[0]
@@ -1913,3 +1913,215 @@ def test_condition_or_blocks_when_all_terms_false() -> None:
     )
     eng = PetriEngine(f.build())
     assert not eng.enabled_transitions()  # ?rawpart false, !src false
+
+
+# --------------------------------------------------------------------------- #
+# Goal decision table (latched, trigger-expiry)                               #
+# --------------------------------------------------------------------------- #
+
+def _goal_net() -> PetriNet:
+    """src → dst move gated on @goal VALUE, plus a two-rule goal table."""
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition(
+        "move",
+        consume=[consume("src", "x")],
+        produce=[emit("dst", "x")],
+        condition="@goal VALUE",
+    )
+    net = f.build()
+    net.goals = [GoalRule(when="src", goal="VALUE")]
+    return net
+
+
+def test_goal_latches_from_table_when_no_goal() -> None:
+    net = _goal_net()
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
+    assert eng.goal == "VALUE"
+
+
+def test_goal_first_match_wins() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal A | @goal B")
+    net = f.build()
+    net.goals = [
+        GoalRule(when="src", goal="A"),
+        GoalRule(when="src", goal="B"),
+    ]
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert eng.enabled_transitions()
+    assert eng.goal == "A"
+
+
+def test_goal_trigger_expiry_clears_when_when_stops_holding() -> None:
+    net = _goal_net()
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert eng.enabled_transitions()
+    assert eng.goal == "VALUE"
+    eng.fire("move"); eng.tick()
+    assert net.places["src"].tokens == []
+    assert not eng.enabled_transitions()
+    assert eng.goal is None
+
+
+def test_goal_table_consulted_only_when_no_goal_latched() -> None:
+    """A latched goal is not re-derived while its when still holds, even if a
+    later rule would now match."""
+    f = Flow()
+    f.place("src"); f.place("alt"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal A")
+    f.transition("altmove", consume=[consume("alt", "y")], produce=[emit("dst", "y")],
+                 condition="@goal B")
+    net = f.build()
+    net.goals = [
+        GoalRule(when="src", goal="A"),
+        GoalRule(when="alt", goal="B"),
+    ]
+    net.places["src"].add(Token(kind="part"))
+    net.places["alt"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert eng.enabled_transitions()
+    assert eng.goal == "A"
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
+
+
+def test_goal_override_bypasses_gate_but_not_latch() -> None:
+    net = _goal_net()
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    eng.set_goal_override(True)
+    assert eng.goal_override is True
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
+    assert eng.goal == "VALUE"
+
+
+def test_goal_override_enables_when_goal_none() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal VALUE")
+    net = f.build()
+    net.goals = [GoalRule(when="src", goal="VALUE")]
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    eng.set_goal_override(True)
+    eng._goal = None
+    eng._goal_rule_idx = None
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
+
+
+def test_no_goals_block_means_goal_never_latches() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="src")
+    net = f.build()
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
+    assert eng.goal is None
+
+
+def test_validation_rejects_unknown_goal_reference() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal NOPE")
+    net = f.build()
+    net.goals = [GoalRule(when="src", goal="VALUE")]
+    with pytest.raises(ValueError, match="unknown goal"):
+        PetriEngine(net)
+
+
+def test_validation_rejects_unreferenced_goal_value() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal VALUE")
+    net = f.build()
+    net.goals = [
+        GoalRule(when="src", goal="VALUE"),
+        GoalRule(when="src", goal="UNUSED"),
+    ]
+    with pytest.raises(ValueError, match="no transition gated"):
+        PetriEngine(net)
+
+
+def test_validation_rejects_binding_var_in_rule_when() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal VALUE")
+    net = f.build()
+    net.goals = [GoalRule(when="?x", goal="VALUE")]
+    with pytest.raises(ValueError, match="binding variable"):
+        PetriEngine(net)
+
+
+def test_validation_rejects_unknown_place_in_rule_when() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal VALUE")
+    net = f.build()
+    net.goals = [GoalRule(when="ghost", goal="VALUE")]
+    with pytest.raises(ValueError, match="unknown place"):
+        PetriEngine(net)
+
+
+# --------------------------------------------------------------------------- #
+# Global place.role=ID term                                                   #
+# --------------------------------------------------------------------------- #
+
+def _role_net(condition: str) -> PetriNet:
+    f = Flow()
+    f.place("src"); f.place("station"); f.place("dst")
+    f.transition("t", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition=condition)
+    return f.build()
+
+
+def test_place_role_identity_matches() -> None:
+    net = _role_net("?station.vise=V1")
+    net.places["src"].add(Token(kind="part"))
+    net.places["station"].add(pack({"vise": ResourceToken(resource_type="vise", resource_id="V1")}))
+    eng = PetriEngine(net)
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["t"]
+
+
+def test_place_role_identity_mismatch_blocks() -> None:
+    net = _role_net("?station.vise=V1")
+    net.places["src"].add(Token(kind="part"))
+    net.places["station"].add(pack({"vise": ResourceToken(resource_type="vise", resource_id="V2")}))
+    eng = PetriEngine(net)
+    assert not eng.enabled_transitions()
+
+
+def test_place_role_any_identity_matches() -> None:
+    net = _role_net("?station.vise")
+    net.places["src"].add(Token(kind="part"))
+    net.places["station"].add(pack({"vise": ResourceToken(resource_type="vise", resource_id="V2")}))
+    eng = PetriEngine(net)
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["t"]
+
+
+def test_place_role_negated_identity_blocks() -> None:
+    net = _role_net("?!station.vise=V1")
+    net.places["src"].add(Token(kind="part"))
+    net.places["station"].add(pack({"vise": ResourceToken(resource_type="vise", resource_id="V1")}))
+    eng = PetriEngine(net)
+    assert not eng.enabled_transitions()
+
+
+def test_place_role_empty_place_blocks() -> None:
+    net = _role_net("?station.vise=V1")
+    net.places["src"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert not eng.enabled_transitions()

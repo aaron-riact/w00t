@@ -37,8 +37,8 @@ import yaml
 from ruamel.yaml import YAML
 
 from ..net import (
-    Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, Pack, PetriNet,
-    Phase, Place, Ref, Transition,
+    GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, Pack,
+    PetriNet, Phase, Place, Ref, Transition,
 )
 from ..tokens import ResourceToken, Token
 
@@ -93,6 +93,11 @@ def load_scenario(path: Path) -> PetriNet:
             children=children,
             layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
         )
+
+    for rule in raw.get("goals") or []:
+        if "when" not in rule or "goal" not in rule:
+            raise ScenarioLoadError(f"goal rule must have 'when' and 'goal': {rule}")
+        net.goals.append(GoalRule(when=str(rule["when"]), goal=str(rule["goal"])))
 
     # Apply initial marking after structure is in place.
     for pid, tokens in (raw.get("marking") or {}).items():

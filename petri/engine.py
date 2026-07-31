@@ -128,6 +128,14 @@ class PetriEngine:
         self.instances: Dict[str, TransitionInstance] = {}
         self.clock: int = 0
         self.manual_resources: set[str] = set()
+        # Latched decision-table state. `_goal` is the active goal value;
+        # `_goal_rule_idx` is the rule that set it, so trigger-expiry knows
+        # which `when` to re-check. The table is consulted only while no
+        # goal is active.
+        self._goal: Optional[str] = None
+        self._goal_rule_idx: Optional[int] = None
+        self._goal_override: bool = False
+        self._validate_goals()
         self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
 
     # ------------------------------------------------------------------ #
@@ -248,47 +256,177 @@ class PetriEngine:
             results.append((tokens, merged))
         return results
 
+    # ------------------------------------------------------------------ #
+    # Goal latch (decision table)                                        #
+    # ------------------------------------------------------------------ #
+    def _validate_goals(self) -> None:
+        """Check the goal table and every `@goal` term for consistency.
+
+        Every `@goal VALUE` in a condition must name a goal the table can
+        produce, and every table value must be gated on by some transition
+        (otherwise a latched goal would stall the pump). Rule `when`
+        predicates must be global — no binding variables.
+        """
+        table_values = {rule.goal for rule in self.net.goals}
+        referenced: set[str] = set()
+        for t in self.net.transitions.values():
+            if not t.condition:
+                continue
+            for or_term in t.condition.split("|"):
+                for term in or_term.split(","):
+                    s = term.strip()
+                    if s.startswith("@goal"):
+                        referenced.add(s[len("@goal"):].strip())
+        for value in referenced:
+            if value not in table_values:
+                raise ValueError(f"condition references unknown goal {value!r}")
+        for value in table_values:
+            if value not in referenced:
+                raise ValueError(f"goal {value!r} has no transition gated on it")
+        for idx, rule in enumerate(self.net.goals):
+            self._validate_global_condition(rule.when, f"goal rule {idx} ({rule.goal!r})")
+
+    def _validate_global_condition(self, cond: str, where: str) -> None:
+        """A goal rule's `when` may only inspect places, never bindings."""
+        for or_term in cond.split("|"):
+            for raw in or_term.split(","):
+                t = raw.strip()
+                if not t:
+                    continue
+                if t.startswith("@goal") or t.startswith("$"):
+                    raise ValueError(
+                        f"{where}: term {t!r} is not a global predicate")
+                if t.startswith("?!"):
+                    body = t[2:]
+                elif t.startswith("?"):
+                    body = t[1:]
+                elif t.startswith("!"):
+                    body = t[1:]
+                else:
+                    body = t
+                if body and (t.startswith("?") or t.startswith("?!")) and "." not in body:
+                    raise ValueError(
+                        f"{where}: term {t!r} must name a place role "
+                        f"(?place.role), not a binding variable")
+                pid = body.split(".", 1)[0].split("=", 1)[0]
+                if pid not in self.net.places and pid not in self.net.merges:
+                    raise ValueError(f"{where}: unknown place {pid!r}")
+
+    def _sync_goal(self) -> None:
+        """Latch the goal from the decision table, or expire it.
+
+        Consult the table only when no goal is active (first match wins).
+        A latched goal clears when its own rule's `when` stops holding —
+        trigger-expiry — so the next consultation re-derives from the new
+        state. `_goal_override` bypasses gating but not latching.
+        """
+        if not self.net.goals:
+            self._goal = None
+            self._goal_rule_idx = None
+            return
+        if self._goal is None:
+            for idx, rule in enumerate(self.net.goals):
+                if self._check_condition_str(rule.when, {}):
+                    self._goal = rule.goal
+                    self._goal_rule_idx = idx
+                    break
+            return
+        if self._goal_rule_idx is not None:
+            rule = self.net.goals[self._goal_rule_idx]
+            if not self._check_condition_str(rule.when, {}):
+                self._goal = None
+                self._goal_rule_idx = None
+
+    @property
+    def goal(self) -> Optional[str]:
+        return self._goal
+
+    @property
+    def goal_override(self) -> bool:
+        return self._goal_override
+
+    def set_goal_override(self, enabled: bool) -> None:
+        """When on, every `@goal` term is satisfied — the goal gate is
+        lifted and conditions reduce to their physical checks."""
+        self._goal_override = bool(enabled)
+
+    def _place_tokens(self, pid: str) -> List[Token]:
+        merge = self.net.merges.get(pid)
+        return merge.tokens if merge is not None else self.net.places[pid].tokens
+
     @staticmethod
-    def _eval_condition_term(term: str, binding: Mapping[str, Token], net: PetriNet) -> bool:
+    def _part_matches_identity(part: Token, identity: str) -> bool:
+        if isinstance(part, ResourceToken):
+            return part.resource_id == identity
+        return part.data.get("label") == identity
+
+    def _any_place_role(
+        self, place: str, role: str, identity: Optional[str] = None,
+    ) -> bool:
+        """True if some token in *place* has a part under *role* — optionally
+        whose identity (resource_id / label) equals *identity*."""
+        for tok in self._place_tokens(place):
+            part = tok.parts.get(role)
+            if part is None:
+                continue
+            if identity is None or self._part_matches_identity(part, identity):
+                return True
+        return False
+
+    def _eval_condition_term(self, term: str, binding: Mapping[str, Token]) -> bool:
         t = term.strip()
+        if t.startswith("@goal"):
+            value = t[len("@goal"):].strip()
+            if not value:
+                return False
+            return self._goal_override or self._goal == value
         if t.startswith("?!"):
-            name = t[2:]
-            if "." in name:
-                place, role = name.split(".", 1)
-                if place in net.places:
-                    return not any(role in tok.parts for tok in net.places[place].tokens)
-            return name not in binding
+            body = t[2:]
+            if "." in body:
+                role_part, _, identity = body.partition("=")
+                place, role = role_part.split(".", 1)
+                if place in self.net.places or place in self.net.merges:
+                    if identity:
+                        return not self._any_place_role(place, role, identity)
+                    return not self._any_place_role(place, role)
+            return body not in binding
         if t.startswith("?"):
-            name = t[1:]
-            if "." in name:
-                place, role = name.split(".", 1)
-                if place in net.places:
-                    return any(role in tok.parts for tok in net.places[place].tokens)
-            return name in binding
+            body = t[1:]
+            if "." in body:
+                role_part, _, identity = body.partition("=")
+                place, role = role_part.split(".", 1)
+                if place in self.net.places or place in self.net.merges:
+                    if identity:
+                        return self._any_place_role(place, role, identity)
+                    return self._any_place_role(place, role)
+            return body in binding
         if t.startswith("!"):
-            pid = t[1:]
-            return len(net.places[pid].tokens) == 0
+            return len(self._place_tokens(t[1:])) == 0
         if t.startswith("$"):
             parts = t[1:].split(maxsplit=1)
             if len(parts) == 2:
                 var_name, resource_id = parts[0].strip(), parts[1].strip()
                 tok = binding.get(var_name)
                 if tok is not None:
-                    return PetriEngine._resource_id_matches(tok, resource_id)
+                    return self._resource_id_matches(tok, resource_id)
             return False
-        return bool(net.places[t].tokens)
+        return bool(self._place_tokens(t))
 
-    def _check_condition(self, t: Transition, binding: Mapping[str, Token]) -> bool:
-        if not t.condition:
+    def _check_condition_str(self, condition: str, binding: Mapping[str, Token]) -> bool:
+        if not condition:
             return True
         return any(
-            all(self._eval_condition_term(term, binding, self.net) for term in or_term.split(","))
-            for or_term in t.condition.split("|")
+            all(self._eval_condition_term(term, binding) for term in or_term.split(","))
+            for or_term in condition.split("|")
         )
+
+    def _check_condition(self, t: Transition, binding: Mapping[str, Token]) -> bool:
+        return self._check_condition_str(t.condition, binding)
 
     def enabled_transitions(
         self,
     ) -> List[Tuple[Transition, List[Tuple[List[Token], Dict[str, Token]]]]]:
+        self._sync_goal()
         return [
             (t, bindings)
             for t in self.net.transitions.values()
@@ -304,6 +442,7 @@ class PetriEngine:
         token_ids: Optional[Sequence[str]] = None,
     ) -> TransitionInstance:
         t = self.net.transitions[transition_id]
+        self._sync_goal()
         bindings = self.enabled_bindings(t)
         if not bindings:
             raise RuntimeError(f"transition '{transition_id}' is not enabled")
@@ -559,6 +698,8 @@ class PetriEngine:
             "event_count": len(self.events),
             "events": pending,
             "manual_resources": sorted(self.manual_resources),
+            "goal": self._goal,
+            "goal_override": self._goal_override,
             "merge_marking": {
                 mid: self._merge_marking(mid)
                 for mid in self.net.merges
