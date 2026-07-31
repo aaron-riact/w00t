@@ -68,19 +68,24 @@ Rules may only inspect *places*, never binding variables.  Terms:
 ## Tending choreography in `torquestation_goals`
 
 V1 is the first-pass lane (raw→semi), V2 the second-pass lane (semi→done).
-Rule order encodes the rhythm: done parts leave, V2 is fed from holding,
-V1 work is extracted, V1 is refilled, either vise is loaded, and only then
-— once both spindles are occupied and V1 carries no first-pass semi — does
-the CNC cut.
+Rule order encodes the rhythm: done parts leave, the CNC cuts as soon as
+V1 holds fresh work (V2's semi rides along on the same cut), V2 is fed
+from holding, V1 work is extracted, V1 is refilled, then either vise is
+loaded as needed.
 
 | goal | when (abridged) | enables |
 |---|---|---|
 | `V2_OUT` | V2 has a done part (in CNC / at station / held) | unload_V2, pick_part, place_done |
+| `MACHINE` | both spindles occupied, V1 carries no semi, some spindle has work | do_machine |
 | `V2_IN` | a semi is held; V2 is empty at station or in CNC | unload_V2, place_held |
 | `EXTRACT` | V1 has a semi, or V1 sits empty in the CNC with stock left, or V1's semi waits at the station | unload_V1, pick_part |
 | `FEED_V1` | V1 is empty at the station, stock remains, a gripper is free | pick |
 | `LOAD_V1` / `LOAD_V2` | that vise is at the station, its spindle free | load |
-| `MACHINE` | both spindles occupied, V1 carries no semi, some spindle has work | do_machine |
+
+`MACHINE` outranks `V2_IN` so a freshly loaded V1 part is cut before the
+held semi is fed to V2: V1's raw never waits unmachined while the robot
+services V2, and the semi V1 last produced rides into the machine on the
+same cut that finishes it.
 
 The `MACHINE` gate is essential: an ungated `do_machine` fires on empty
 vises forever after the run completes.  Requiring "V1 carries no semi"

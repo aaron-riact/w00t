@@ -31,11 +31,10 @@ description: |
     LOAD_V2  the V2 vise is loaded into its spindle.
     MACHINE  the CNC cuts: some spindle holds work, V1 holds no semi.
 
-  Rule order encodes the tending rhythm: done parts leave, then V2 is
-  fed from holding, then V1 work is extracted, then V1 is refilled and
-  loaded, then either vise is loaded as needed, and only then — once
-  both spindles are occupied and V1 carries no first-pass semi — does
-  the machine cut.
+  Rule order encodes the tending rhythm: done parts leave, then the
+  machine cuts as soon as V1 holds fresh work (V2's semi rides along),
+  then V2 is fed from holding, then V1 work is extracted, then V1 is
+  refilled and loaded, then either vise is loaded as needed.
 # ---------------------------------------------------------------- #
 # Places                                                           #
 # ---------------------------------------------------------------- #
@@ -174,18 +173,18 @@ transitions:
 goals:
   - when: "?machine_v2.donepart, !station | ?station.donepart, ?station.vise=V2, gripper_free | ?holding.donepart"
     goal: V2_OUT
+  - when: "?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v1.part | ?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v2.semipart"
+    goal: MACHINE
   - when: "?holding.semipart, ?station.vise=V2, ?!station.part, ?!station.semipart, ?!station.donepart | ?holding.semipart, ?machine_v2.vise=V2, ?!machine_v2.part, ?!machine_v2.semipart, ?!machine_v2.donepart, !station"
     goal: V2_IN
   - when: "?machine_v1.semipart, !station | ?machine_v1.vise=V1, ?!machine_v1.part, ?!machine_v1.semipart, ?!machine_v1.donepart, !station, source | ?station.semipart, ?station.vise=V1, gripper_free"
     goal: EXTRACT
-  - when: "?station.vise=V1, ?!station.part, ?!station.semipart, ?!station.donepart, source, gripper_free, !holding"
+  - when: "?station.vise=V1, ?!station.part, ?!station.semipart, ?!station.donepart, source, gripper_free"
     goal: FEED_V1
   - when: "?station.vise=V1, ?!machine_v1.vise=V1"
     goal: LOAD_V1
   - when: "?station.vise=V2, ?!machine_v2.vise=V2"
     goal: LOAD_V2
-  - when: "?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v1.part | ?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v2.semipart"
-    goal: MACHINE
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #
