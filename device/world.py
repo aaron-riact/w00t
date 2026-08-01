@@ -1,0 +1,243 @@
+"""World-model simulated adapters over the shared `World`.
+
+Each adapter is a `Device` speaking the confirmed vocabulary:
+
+    machine   {run, door, chuck}
+    arm       {moveJ, moveL}
+    gripper1/2 {grasp}            (same shape as machine.chuck)
+
+Commands validate their preconditions (world-model owned), then apply
+their state *effect* to the shared World and mark the touched state
+DERIVED. `place_vise` / `fetch_vise` are too high-level for a device:
+they stay compound actions, composed from move+grasp in the executor.
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Optional, Set
+
+from world import (
+    ArmPos, MoveTo, World, advance_parts, mark_derived, run_precondition_error,
+    step, PickPart, PickSource, PlaceOutput, PlacePart,
+)
+from .base import (
+    Command, CommandHandle, Device, PreconditionError,
+)
+
+ARM_TARGETS = {
+    "station": ArmPos.STATION,
+    "cnc": ArmPos.CNC,
+    "source": ArmPos.SOURCE,
+    "output": ArmPos.OUTPUT,
+}
+
+MACHINE_CAPABILITIES: Set[str] = {"run", "door", "chuck"}
+ARM_CAPABILITIES: Set[str] = {"moveJ", "moveL"}
+GRIPPER_CAPABILITIES: Set[str] = {"grasp"}
+
+
+class WorldDevice(Device):
+    """Base for simulated devices backed by a shared World.
+
+    Instant commands apply their effect synchronously at issue time.
+    Timed commands (`_is_timed`) begin the effect, then run on the event
+    loop publishing progress, and apply their completion effect when done.
+    """
+
+    def __init__(
+        self,
+        device_id: str,
+        capabilities: Set[str],
+        world: World,
+        *,
+        duration: float = 0.05,
+        progress_steps: int = 5,
+    ) -> None:
+        super().__init__(device_id, capabilities)
+        self.world = world
+        self._duration = duration
+        self._progress_steps = max(1, progress_steps)
+        self._tasks = {}
+
+    # ------------------------------------------------------------------ #
+    # Subclass hooks                                                      #
+    # ------------------------------------------------------------------ #
+    def precondition_error(self, command: Command) -> Optional[str]:
+        return None
+
+    def is_timed(self, command: Command) -> bool:
+        return False
+
+    def begin(self, command: Command) -> None:
+        """Start a timed command's effect (preconditions already checked)."""
+
+    def effect(self, command: Command) -> None:
+        raise NotImplementedError
+
+    def complete(self, command: Command) -> None:
+        """Finish a timed command's effect."""
+
+    # ------------------------------------------------------------------ #
+    # Device plumbing                                                     #
+    # ------------------------------------------------------------------ #
+    def _do_issue(self, command: Command) -> CommandHandle:
+        handle = CommandHandle(command, on_cancel=self._cancel)
+        err = self.precondition_error(command)
+        if err is not None:
+            handle._start()
+            handle._fail(err)
+            return handle
+        if self.is_timed(command):
+            self.begin(command)
+            task = asyncio.get_running_loop().create_task(self._drive(handle))
+            self._tasks[handle] = task
+        else:
+            self.effect(command)
+            handle._start()
+            handle._succeed()
+        return handle
+
+    def _cancel(self, handle: CommandHandle) -> None:
+        task = self._tasks.pop(handle, None)
+        if task is not None:
+            task.cancel()
+
+    async def _drive(self, handle: CommandHandle) -> None:
+        try:
+            handle._start()
+            step_dur = self._duration / self._progress_steps
+            for i in range(1, self._progress_steps + 1):
+                await asyncio.sleep(step_dur)
+                handle._publish(i / self._progress_steps)
+            self.complete(handle.command)
+            handle._succeed()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self._tasks.pop(handle, None)
+
+
+class MachineDevice(WorldDevice):
+    """The CNC. run is timed; door/chuck are instant."""
+
+    def __init__(self, world: World, **kwargs) -> None:
+        super().__init__("machine", MACHINE_CAPABILITIES, world, **kwargs)
+
+    def is_timed(self, command: Command) -> bool:
+        return command.name == "run"
+
+    def precondition_error(self, command: Command) -> Optional[str]:
+        if command.name == "run":
+            return run_precondition_error(self.world)
+        if command.name in ("door", "chuck"):
+            if self.world.cnc.machining:
+                return "cannot move door/chuck while machining"
+        return None
+
+    def begin(self, command: Command) -> None:
+        if command.name == "run":
+            self.world.cnc.machining = True
+            mark_derived(self.world, "cnc", "machining")
+
+    def effect(self, command: Command) -> None:
+        w = self.world
+        if command.name == "door":
+            w.cnc.door = command.args.get("action") == "open"
+            mark_derived(w, "cnc", "door")
+        elif command.name == "chuck":
+            w.cnc.chuck = command.args.get("action") == "clamp"
+            mark_derived(w, "cnc", "chuck")
+
+    def complete(self, command: Command) -> None:
+        if command.name == "run":
+            advance_parts(self.world)
+            self.world.cnc.machining = False
+            mark_derived(self.world, "cnc", "machining")
+            for bay in (self.world.cnc.bay1, self.world.cnc.bay2):
+                if bay is not None and bay.part is not None:
+                    mark_derived(self.world, "part", bay.part.id, "state")
+
+
+class ArmDevice(WorldDevice):
+    """The robot arm. moveJ and moveL share the same effect (final pose)."""
+
+    def __init__(self, world: World, **kwargs) -> None:
+        super().__init__("arm", ARM_CAPABILITIES, world, **kwargs)
+
+    def precondition_error(self, command: Command) -> Optional[str]:
+        target = ARM_TARGETS.get(command.args.get("target", ""))
+        if target is None:
+            return f"unknown target {command.args.get('target')!r}"
+        if not self.world.arm.idle:
+            return "arm is not idle"
+        if target is self.world.arm.position:
+            return f"arm already at {target.name.lower()}"
+        return None
+
+    def effect(self, command: Command) -> None:
+        target = ARM_TARGETS.get(command.args.get("target", ""))
+        if target is None:
+            raise PreconditionError(self.id, command.name, "unknown target")
+        step(self.world, MoveTo(target))
+        mark_derived(self.world, "arm", "position")
+        mark_derived(self.world, "arm", "state")
+
+
+class GripperDevice(WorldDevice):
+    """gripper1 / gripper2 — a binary clamp, same shape as machine.chuck."""
+
+    def __init__(self, device_id: str, world: World, **kwargs) -> None:
+        if device_id not in ("gripper1", "gripper2"):
+            raise ValueError(f"unknown gripper device {device_id!r}")
+        super().__init__(device_id, GRIPPER_CAPABILITIES, world, **kwargs)
+        self.gripper = int(device_id[-1])
+
+    def precondition_error(self, command: Command) -> Optional[str]:
+        w = self.world
+        action = command.args.get("action")
+        if action not in ("grip", "release"):
+            return f"unknown action {action!r}"
+        if not w.arm.idle:
+            return "arm is not idle"
+        if action == "grip":
+            if w.arm.gripper(self.gripper) is not None:
+                return "gripper is not empty"
+            if w.arm.position is ArmPos.STATION:
+                if w.station is None or w.station.part is None:
+                    return "no part at station to grip"
+            elif w.arm.position is ArmPos.SOURCE:
+                if not w.source:
+                    return "source is empty"
+            else:
+                return "arm must be at station or source to grip"
+        else:
+            if w.arm.gripper(self.gripper) is None:
+                return "gripper is empty"
+            if w.arm.position is ArmPos.STATION:
+                if w.station is None or w.station.part is not None:
+                    return "no empty vise at station to release into"
+            elif w.arm.position is not ArmPos.OUTPUT:
+                return "arm must be at station or output to release"
+        return None
+
+    def effect(self, command: Command) -> None:
+        w = self.world
+        action = command.args.get("action")
+        part = w.arm.gripper(self.gripper)
+        if action == "grip":
+            if w.arm.position is ArmPos.STATION:
+                step(w, PickPart(self.gripper))
+                mark_derived(w, "station")
+            else:
+                step(w, PickSource(self.gripper))
+                mark_derived(w, "source")
+            part = w.arm.gripper(self.gripper)
+        else:
+            if w.arm.position is ArmPos.STATION:
+                step(w, PlacePart(self.gripper))
+                mark_derived(w, "station")
+            else:
+                step(w, PlaceOutput(self.gripper))
+                mark_derived(w, "output")
+        if part is not None:
+            mark_derived(w, "part", part.id, "state")
