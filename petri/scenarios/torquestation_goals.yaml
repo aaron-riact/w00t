@@ -3,6 +3,11 @@ description: |
   Torquestation with conditions reduced to the physical envelope and the
   choreography driven by a goal decision table.
 
+  Part state rides on the token attribute `state` (raw / semi / done):
+  raw stock enters as `state: raw`, do_machine advances it through the
+  transition table {raw: semi, semi: done, done: done}, and conditions
+  query it with ?place.part.state=<value>.
+
   Transitions carry only PHYSICAL conditions — what the robot and machine
   can physically do in the current state, allowing all sane possibilities:
 
@@ -66,7 +71,7 @@ transitions:
     phases: [{name: grasp, duration: 1}]
     condition: "!station, @goal EXTRACT | !station, @goal REFILL_V1"
     consume:
-      - {place: machine_v1, bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: machine_v1, bind: held, unpack: {vise: vise}}
       - {place: robot_free, bind: robot}
     produce:
       - {place: station, ref: held}
@@ -79,7 +84,7 @@ transitions:
     phases: [{name: grasp, duration: 1}]
     condition: "!station, @goal V2_OUT | !station, @goal V2_IN"
     consume:
-      - {place: machine_v2, bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: machine_v2, bind: held, unpack: {vise: vise}}
       - {place: robot_free, bind: robot}
     produce:
       - {place: station, ref: held}
@@ -90,10 +95,10 @@ transitions:
     x: 200
     y: 140
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
-    condition: "?station.vise, ?!station.part, ?!station.semipart, ?!station.donepart, @goal FEED_V1"
+    condition: "?station.vise, ?!station.part, @goal FEED_V1"
     consume:
       - {place: source,       bind: part}
-      - {place: station,      bind: base, unpack: {vise: vise, "?part": part, "?semipart": part, "?donepart": part}}
+      - {place: station,      bind: base, unpack: {vise: vise, "?part": part}}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
     produce:
@@ -108,11 +113,11 @@ transitions:
     phases: [{name: place, duration: 1}]
     condition: "?station.vise=V1, ?!machine_v1.vise=V1, @goal LOAD_V1 | ?station.vise=V2, ?!machine_v2.vise=V2, @goal LOAD_V2"
     consume:
-      - {place: station,    bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: station,    bind: held, unpack: {vise: vise, "?part": part}}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: machine_v1, pack: {vise: vise, part: part, semipart: semipart, donepart: donepart}, guard: "V1"}
-      - {place: machine_v2, pack: {vise: vise, part: part, semipart: semipart, donepart: donepart}, guard: "V2"}
+      - {place: machine_v1, pack: [vise, part], guard: "V1"}
+      - {place: machine_v2, pack: [vise, part], guard: "V2"}
       - {place: robot_free, ref: robot, is_return: true}
 
   do_machine:
@@ -122,25 +127,25 @@ transitions:
     phases: [{name: cut, duration: 2}]
     condition: "@goal MACHINE"
     consume:
-      - {place: machine_v1, bind: v1, unpack: {vise: vise1, "?part": part1, "?semipart": semipart1, "?donepart": donepart1}}
-      - {place: machine_v2, bind: v2, unpack: {vise: vise2, "?part": part2, "?semipart": semipart2, "?donepart": donepart2}}
+      - {place: machine_v1, bind: v1, unpack: {vise: vise1, "?part": part1}}
+      - {place: machine_v2, bind: v2, unpack: {vise: vise2, "?part": part2}}
     produce:
-      - {place: machine_v1, pack: {vise: vise1, semipart: part1, donepart: [semipart1, donepart1]}}
-      - {place: machine_v2, pack: {vise: vise2, semipart: part2, donepart: [semipart2, donepart2]}}
+      - {place: machine_v1, pack: {vise: vise1, part: {ref: part1, state: {raw: semi, semi: done, done: done}}}}
+      - {place: machine_v2, pack: {vise: vise2, part: {ref: part2, state: {raw: semi, semi: done, done: done}}}}
 
   pick_part:
     label: "pick part"
     x: 340
     y: 50
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
-    condition: "?station.semipart, ?station.vise=V1, @goal EXTRACT | ?station.donepart, ?station.vise=V2, @goal V2_OUT"
+    condition: "?station.part.state=semi, ?station.vise=V1, @goal EXTRACT | ?station.part.state=done, ?station.vise=V2, @goal V2_OUT"
     consume:
-      - {place: station,      bind: held, unpack: {vise: vise, "?semipart": semipart, "?donepart": donepart}}
+      - {place: station,      bind: held, unpack: {vise: vise, "?part": part}}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
     produce:
       - {place: station,      pack: [vise]}
-      - {place: holding,      pack: {gripper: gripper, semipart: semipart, donepart: donepart}}
+      - {place: holding,      pack: {gripper: gripper, part: part}}
       - {place: robot_free,   ref: robot, is_return: true}
 
   place_held:
@@ -148,13 +153,13 @@ transitions:
     x: 340
     y: -10
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
-    condition: "?station.vise=V2, ?!station.part, ?!station.semipart, ?!station.donepart, @goal V2_IN"
+    condition: "?station.vise=V2, ?!station.part, ?holding.part.state=semi, @goal V2_IN"
     consume:
-      - {place: holding,      bind: held, unpack: {gripper: gripper, semipart: part}}
-      - {place: station,      bind: base, unpack: {vise: vise, "?part": part, "?semipart": part, "?donepart": part}}
+      - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
+      - {place: station,      bind: base, unpack: {vise: vise, "?part": part}}
       - {place: robot_free,   bind: robot}
     produce:
-      - {place: station,      pack: {vise: vise, semipart: part}}
+      - {place: station,      pack: {vise: vise, part: part}}
       - {place: gripper_free, ref: gripper, is_return: true}
       - {place: robot_free,   ref: robot, is_return: true}
 
@@ -163,9 +168,9 @@ transitions:
     x: 750
     y: 320
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
-    condition: "@goal V2_OUT"
+    condition: "?holding.part.state=done, @goal V2_OUT"
     consume:
-      - {place: holding,      bind: held, unpack: {gripper: gripper, donepart: part}}
+      - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
       - {place: robot_free,   bind: robot}
     produce:
       - {place: output,       ref: part}
@@ -176,21 +181,21 @@ transitions:
 # Goal decision table                                              #
 # ---------------------------------------------------------------- #
 goals:
-  - when: "?machine_v1.semipart, !station | ?station.semipart, ?station.vise=V1, gripper_free"
+  - when: "?machine_v1.part.state=semi, !station | ?station.part.state=semi, ?station.vise=V1, gripper_free"
     goal: EXTRACT
-  - when: "?machine_v2.donepart, !station | ?station.donepart, ?station.vise=V2, gripper_free | ?holding.donepart"
+  - when: "?machine_v2.part.state=done, !station | ?station.part.state=done, ?station.vise=V2, gripper_free | ?holding.part.state=done"
     goal: V2_OUT
-  - when: "?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v1.part | ?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.semipart, ?machine_v2.semipart"
+  - when: "?machine_v1.vise, ?machine_v2.vise, ?machine_v1.part.state=raw | ?machine_v1.vise, ?machine_v2.vise, ?!machine_v1.part.state=semi, ?machine_v2.part.state=semi"
     goal: MACHINE
-  - when: "?holding.semipart, ?station.vise=V2, ?!station.part, ?!station.semipart, ?!station.donepart | ?holding.semipart, ?machine_v2.vise=V2, ?!machine_v2.part, ?!machine_v2.semipart, ?!machine_v2.donepart, !station"
+  - when: "?holding.part.state=semi, ?station.vise=V2, ?!station.part | ?holding.part.state=semi, ?machine_v2.vise=V2, ?!machine_v2.part, !station"
     goal: V2_IN
-  - when: "?station.vise=V1, ?!station.part, ?!station.semipart, ?!station.donepart, source, gripper_free"
+  - when: "?station.vise=V1, ?!station.part, source, gripper_free"
     goal: FEED_V1
   - when: "?station.vise=V1, ?!machine_v1.vise=V1"
     goal: LOAD_V1
   - when: "?station.vise=V2, ?!machine_v2.vise=V2"
     goal: LOAD_V2
-  - when: "?machine_v1.vise=V1, ?!machine_v1.part, ?!machine_v1.semipart, ?!machine_v1.donepart, !station, source"
+  - when: "?machine_v1.vise=V1, ?!machine_v1.part, !station, source"
     goal: REFILL_V1
 
 # ---------------------------------------------------------------- #
@@ -204,10 +209,10 @@ marking:
     - parts:
         vise: {resource: vise, id: V2}
   source:
-    - {label: P1}
-    - {label: P2}
-    - {label: P3}
-    - {label: P4}
+    - {label: P1, state: raw}
+    - {label: P2, state: raw}
+    - {label: P3, state: raw}
+    - {label: P4, state: raw}
   robot_free:
     - {resource: robot, id: R1}
   gripper_free:

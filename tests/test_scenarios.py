@@ -443,7 +443,7 @@ def _make_pose(pose: str) -> PetriNet:
         return pack({"vise": ResourceToken(resource_type="vise", resource_id=vid)})
 
     def part(label: str) -> Token:
-        return Token(kind="part", data={"label": label})
+        return Token(kind="part", data={"label": label, "state": "raw"})
 
     placements = {
         "normal":          {"station": [vise("V1")], "machine_v2": [vise("V2")]},

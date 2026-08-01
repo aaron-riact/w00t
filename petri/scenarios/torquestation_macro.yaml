@@ -2,6 +2,11 @@ name: torquestation_macro
 description: |
   Macro-transition variant of torquestation_condensed.
 
+  Part state rides on the token attribute `state` (raw / semi / done):
+  raw stock enters as `state: raw`, do_machine advances it through the
+  transition table {raw: semi, semi: done, done: done}, and conditions
+  query it with ?place.part.state=<value>.
+
   Transitions sharing the same place-to-place edge and resource usage are
   grouped into macro transition boxes.  Each macro contains buttons for
   the individual sub-transitions; sub-transitions are independently
@@ -18,7 +23,7 @@ description: |
   V1 is the first‑pass lane (raw→semi), V2 is the second‑pass lane
   (semi→done).  The robot moves one vise at a time between the CNC and
   the torque station (capacity 1).  The machine transition processes
-  both vises in place, transforming token roles to encode part state.
+  both vises in place, advancing each part's state.
 
   Transitions    Target     Part state
   ────────────   ─────────  ─────────────────────────────────
@@ -68,9 +73,9 @@ transitions:
     x: 480
     y: 120
     phases: [{name: grasp, duration: 1}]
-    condition: "!station, ?semipart"
+    condition: "!station, ?machine_v1.part.state=semi"
     consume:
-      - {place: machine_v1, bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: machine_v1, bind: held, unpack: {vise: vise}}
       - {place: robot_free, bind: robot}
     produce:
       - {place: station, ref: held}
@@ -81,9 +86,9 @@ transitions:
     x: 480
     y: 340
     phases: [{name: grasp, duration: 1}]
-    condition: "!station, ?donepart, ?!machine_v1.semipart | !station, ?!part, ?!semipart, ?!donepart, ?!machine_v1.semipart, holding"
+    condition: "!station, ?machine_v2.part.state=done, ?!machine_v1.part.state=semi | !station, ?!machine_v2.part, ?!machine_v1.part.state=semi, holding"
     consume:
-      - {place: machine_v2, bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: machine_v2, bind: held, unpack: {vise: vise}}
       - {place: robot_free, bind: robot}
     produce:
       - {place: station, ref: held}
@@ -97,7 +102,7 @@ transitions:
     condition: "$vise V1"
     consume:
       - {place: source,       bind: part}
-      - {place: station,      bind: base, unpack: {vise: vise, "?part": part, "?semipart": part, "?donepart": part}}
+      - {place: station,      bind: base, unpack: {vise: vise, "?part": part}}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
     produce:
@@ -110,12 +115,12 @@ transitions:
     x: 330
     y: 230
     phases: [{name: place, duration: 1}]
-    condition: "$vise V1, ?part | $vise V1, ?!semipart, !source"
+    condition: "$vise V1, ?station.part.state=raw | $vise V1, ?!station.part.state=semi, !source"
     consume:
-      - {place: station,    bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: station,    bind: held, unpack: {vise: vise, "?part": part}}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: machine_v1, pack: {vise: vise, part: part, semipart: semipart, donepart: donepart}}
+      - {place: machine_v1, pack: [vise, part]}
       - {place: robot_free, ref: robot, is_return: true}
 
   load_V2:
@@ -123,12 +128,12 @@ transitions:
     x: 330
     y: 370
     phases: [{name: place, duration: 1}]
-    condition: "$vise V2, ?semipart | $vise V2, ?!donepart, !holding"
+    condition: "$vise V2, ?station.part.state=semi | $vise V2, ?!station.part.state=done, !holding"
     consume:
-      - {place: station,    bind: held, unpack: {vise: vise, "?part": part, "?semipart": semipart, "?donepart": donepart}}
+      - {place: station,    bind: held, unpack: {vise: vise, "?part": part}}
       - {place: robot_free, bind: robot}
     produce:
-      - {place: machine_v2, pack: {vise: vise, part: part, semipart: semipart, donepart: donepart}}
+      - {place: machine_v2, pack: [vise, part]}
       - {place: robot_free, ref: robot, is_return: true}
 
   do_machine:
@@ -137,29 +142,29 @@ transitions:
     y: 230
     phases: [{name: cut, duration: 2}]
     condition: >
-      ?part1, ?semipart2
-      | ?part1, !holding, ?!station.semipart, ?!machine_v2.semipart, ?!machine_v2.donepart
-      | ?semipart2, !source, ?!station.part, ?!machine_v1.part
+      ?machine_v1.part.state=raw, ?machine_v2.part.state=semi
+      | ?machine_v1.part.state=raw, !holding, ?!station.part.state=semi, ?!machine_v2.part.state=semi, ?!machine_v2.part.state=done
+      | ?machine_v2.part.state=semi, !source, ?!station.part.state=raw, ?!machine_v1.part.state=raw
     consume:
-      - {place: machine_v1, bind: v1, unpack: {vise: vise1, "?part": part1, "?semipart": semipart1}}
-      - {place: machine_v2, bind: v2, unpack: {vise: vise2, "?part": part2, "?semipart": semipart2}}
+      - {place: machine_v1, bind: v1, unpack: {vise: vise1, "?part": part1}}
+      - {place: machine_v2, bind: v2, unpack: {vise: vise2, "?part": part2}}
     produce:
-      - {place: machine_v1, pack: {vise: vise1, semipart: part1, donepart: semipart1}}
-      - {place: machine_v2, pack: {vise: vise2, semipart: part2, donepart: semipart2}}
+      - {place: machine_v1, pack: {vise: vise1, part: {ref: part1, state: {raw: semi, semi: done, done: done}}}}
+      - {place: machine_v2, pack: {vise: vise2, part: {ref: part2, state: {raw: semi, semi: done, done: done}}}}
 
   pick_part:
     label: "pick part"
     x: 340
     y: 50
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
-    condition: "$vise V1, ?semipart | $vise V2, ?donepart"
+    condition: "$vise V1, ?station.part.state=semi | $vise V2, ?station.part.state=done"
     consume:
-      - {place: station,      bind: held, unpack: {vise: vise, "?semipart": semipart, "?donepart": donepart}}
+      - {place: station,      bind: held, unpack: {vise: vise, "?part": part}}
       - {place: robot_free,   bind: robot}
       - {place: gripper_free, bind: gripper}
     produce:
       - {place: station,      pack: [vise]}
-      - {place: holding,      pack: {gripper: gripper, semipart: semipart, donepart: donepart}}
+      - {place: holding,      pack: {gripper: gripper, part: part}}
       - {place: robot_free,   ref: robot, is_return: true}
 
   place_held:
@@ -167,13 +172,13 @@ transitions:
     x: 340
     y: -10
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
-    condition: "$vise V2"
+    condition: "$vise V2, ?holding.part.state=semi"
     consume:
-      - {place: holding,      bind: held, unpack: {gripper: gripper, semipart: part}}
-      - {place: station,      bind: base, unpack: {vise: vise, "?part": part, "?semipart": part, "?donepart": part}}
+      - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
+      - {place: station,      bind: base, unpack: {vise: vise, "?part": part}}
       - {place: robot_free,   bind: robot}
     produce:
-      - {place: station,      pack: {vise: vise, semipart: part}}
+      - {place: station,      pack: {vise: vise, part: part}}
       - {place: gripper_free, ref: gripper, is_return: true}
       - {place: robot_free,   ref: robot, is_return: true}
 
@@ -182,8 +187,9 @@ transitions:
     x: 750
     y: 320
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
+    condition: "?holding.part.state=done"
     consume:
-      - {place: holding,      bind: held, unpack: {gripper: gripper, donepart: part}}
+      - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
       - {place: robot_free,   bind: robot}
     produce:
       - {place: output,       ref: part}
@@ -221,10 +227,10 @@ marking:
     - parts:
         vise: {resource: vise, id: V2}
   source:
-    - {label: P1}
-    - {label: P2}
-    - {label: P3}
-    - {label: P4}
+    - {label: P1, state: raw}
+    - {label: P2, state: raw}
+    - {label: P3, state: raw}
+    - {label: P4, state: raw}
   robot_free:
     - {resource: robot, id: R1}
   gripper_free:
