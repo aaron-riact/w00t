@@ -647,6 +647,25 @@ def test_executor_resolver_handles_unified_load(scenario_id):
     assert prims == ["MoveTo", "PickVise", "MoveTo", "PlaceVise"]
 
 
+def test_executor_resolver_falls_back_to_declared_phases():
+    """Transitions not mapped in TRANSITION_CMD run their declared YAML
+    phases unchanged — the executor must not KeyError on unmodeled
+    transitions (e.g. machine_tending's machine_A/machine_B)."""
+    from petri.scenarios import list_scenarios, load_scenario
+    from world import CNC, Part, Vise, World
+    from world.petri_driver import ExecutorResolver
+
+    net = load_scenario(list_scenarios()["machine_tending"])
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=[Part(f"p{i+1}") for i in range(4)],
+    )
+    phases = ExecutorResolver().get_phases(net.transitions["machine_A"], w, {})
+    assert [p.name for p in phases] == ["rough", "finish"]
+    assert all(p.primitives == () for p in phases)
+
+
 def test_world_phase_driver_tick_does_not_fire(app):
     """/api/tick advances world primitives without firing new transitions."""
     w = _make_world_app(app)

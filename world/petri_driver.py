@@ -44,8 +44,10 @@ class NoopResolver(PhaseResolver):
 
 class ExecutorResolver(PhaseResolver):
     def get_phases(self, t, w, binding):
-        action = TRANSITION_CMD[t.id](w, binding)
-        prims = plan(w, action)
+        builder = TRANSITION_CMD.get(t.id)
+        if builder is None:
+            return t.phases
+        prims = plan(w, builder(w, binding))
         return [Phase(type(p).__name__, 1, primitives=(p,)) for p in prims]
 
 
