@@ -1124,6 +1124,7 @@ function clipRect(ux, uy, w, h) {
 
 function renderSidebar(s) {
   renderWorld(s);
+  renderDevices(s);
   renderResources(s);
   renderTransitionList(s);
   renderEvents(s);
@@ -1326,6 +1327,60 @@ function renderWorld(s) {
       </div>
     </div>
   `;
+}
+
+function renderDevices(s) {
+  const panel = $("devicePanel");
+  const body  = $("deviceBody");
+  const count = $("deviceCount");
+  if (!panel || !body) return;
+  const devs = (s && s.devices) || [];
+  if (!devs.length) { panel.classList.add("hidden"); return; }
+  panel.classList.remove("hidden");
+  if (count) count.textContent = devs.length;
+
+  // Active command per device — read from the same instances the drill-in card
+  // uses, so the two displays cannot disagree. `phase_command` is a bool flag;
+  // the command itself lives in the transition's phases.
+  const busy = new Map(); // device_id -> {cmd, pct, error}
+  const byId = new Map((s.net && s.net.transitions || []).map(t => [t.id, t]));
+  for (const inst of (s.instances || [])) {
+    if (!inst.phase_command || inst.state !== "running") continue;
+    const t = byId.get(inst.transition_id);
+    const ph = t && t.phases && t.phases[inst.phase_index];
+    const cmd = ph && ph.command;
+    if (!cmd) continue;
+    busy.set(cmd.device, {
+      cmd: cmd.name,
+      pct: Math.round((inst.command_progress ?? 0) * 100),
+      error: inst.error,
+    });
+  }
+
+  body.innerHTML = devs.map(d => {
+    const act = busy.get(d.id);
+    const status = d.bound
+      ? `<span class="dev-status bound">● bound</span>`
+      : `<span class="dev-status unbound">○ unbound</span>`;
+    const caps = (d.commands || []).map(c =>
+      `<span class="cap">${escapeHTML(c)}</span>`).join("");
+    const activity = act
+      ? `<div class="dev-activity"><span class="cmd">${escapeHTML(act.cmd)}</span>`
+        + `<span class="muted pct">${act.pct}%</span>`
+        + `<div class="progress"><div class="bar" style="width:${act.pct}%"></div></div>`
+        + (act.error ? `<div class="device-error">${escapeHTML(act.error)}</div>` : "")
+        + `</div>`
+      : `<div class="dev-activity muted">idle</div>`;
+    return `<div class="device-row">`
+      + `<div class="device-head">`
+      + `<span class="tag">${escapeHTML(d.id)}</span>`
+      + `<span class="provider">${escapeHTML(d.provider)}</span>`
+      + status
+      + `</div>`
+      + (caps ? `<div class="caps">${caps}</div>` : "")
+      + activity
+      + `</div>`;
+  }).join("");
 }
 
 function renderResources(s) {
