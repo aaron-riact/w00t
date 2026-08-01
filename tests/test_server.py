@@ -628,6 +628,25 @@ def test_world_phase_driver_completes_cycle(app):
     assert len(w.source) == 3
 
 
+@pytest.mark.parametrize("scenario_id", ["torquestation_goals", "torquestation_condensed"])
+def test_executor_resolver_handles_unified_load(scenario_id):
+    """The executor maps the unified `load` transition (goals/condensed) to
+    a Shuttle — the same physical move as load_V1/load_V2 in the macro net."""
+    from petri.scenarios import list_scenarios, load_scenario
+    from world import CNC, Part, Vise, World
+    from world.petri_driver import ExecutorResolver
+
+    net = load_scenario(list_scenarios()[scenario_id])
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=[Part(f"p{i+1}") for i in range(4)],
+    )
+    phases = ExecutorResolver().get_phases(net.transitions["load"], w, {})
+    prims = [type(p.primitives[0]).__name__ for p in phases]
+    assert prims == ["MoveTo", "PickVise", "MoveTo", "PlaceVise"]
+
+
 def test_world_phase_driver_tick_does_not_fire(app):
     """/api/tick advances world primitives without firing new transitions."""
     w = _make_world_app(app)

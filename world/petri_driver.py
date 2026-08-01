@@ -19,6 +19,7 @@ TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] =
     "unload_V1": lambda w, b: FetchVise(vise_id="vA"),
     "unload_V2": lambda w, b: FetchVise(vise_id="vB"),
     "pick":       lambda w, b: LoadRaw(),
+    "load":       lambda w, b: Shuttle(),
     "load_V1":    lambda w, b: Shuttle(),
     "load_V2":    lambda w, b: Shuttle(),
     "do_machine": lambda w, b: Process(),
