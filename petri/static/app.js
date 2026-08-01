@@ -990,6 +990,7 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
 function tokenColourClass(tok) {
   if (!tok) return "";
   if (tok.resource_type) return `resource kind-resource-${tok.resource_type}`;
+  if (tok.data && tok.data.state) return `state-${tok.data.state}`;
   return `kind-${(tok.kind || "token").replace(":", "-")}`;
 }
 
@@ -999,10 +1000,14 @@ function tokenShortLabel(tok) {
 }
 
 function tokenTooltip(tok) {
-  const head = `${tok.kind || "token"} · ${tok.resource_id || tok.data?.label || tok.id}`;
+  const state = tok.data && tok.data.state ? ` · state:${tok.data.state}` : "";
+  const head = `${tok.kind || "token"} · ${tok.resource_id || tok.data?.label || tok.id}${state}`;
   if (!tok.parts) return head;
   const sub = Object.entries(tok.parts)
-    .map(([role, p]) => `  ${role}: ${p.resource_id || p.data?.label || p.id} (${p.kind})`);
+    .map(([role, p]) => {
+      const ps = p.data && p.data.state ? ` (${p.kind}, ${p.data.state})` : ` (${p.kind})`;
+      return `  ${role}: ${p.resource_id || p.data?.label || p.id}${ps}`;
+    });
   return `${head}\n${sub.join("\n")}`;
 }
 

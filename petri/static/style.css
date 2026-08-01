@@ -285,6 +285,9 @@ body {
 .token.kind-resource-cnc     { fill: var(--info); }
 .token.kind-resource-washer  { fill: var(--pink); }
 .token.kind-resource-robot   { fill: var(--warn); }
+.token.state-raw             { fill: var(--ok); }
+.token.state-semi            { fill: var(--warn); }
+.token.state-done            { fill: var(--info); }
 .token.composite { stroke: #000; stroke-width: 1.2; }
 .token-label {
   font-size: 8px; fill: #08231a; text-anchor: middle;
