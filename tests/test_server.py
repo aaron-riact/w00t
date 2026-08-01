@@ -918,6 +918,27 @@ def test_session_provisions_world_driver_registry():
     assert phases[0].command is not None
 
 
+def test_snapshot_lists_devices_with_provider():
+    """The snapshot exposes provisioned devices (id, provider, bound,
+    commands) so the UI can label simulated vs real adapters."""
+    from petri.scenarios import list_scenarios
+    from petri.server import Session, SessionConfig
+    from world import CNC, Part, Vise, World
+    from world.server_driver import WorldPhaseDriver
+
+    scenarios = dict(list_scenarios())
+    config = SessionConfig(scenarios=scenarios, initial_scenario="torquestation_condensed")
+    w = World(cnc=CNC(bay1=None, bay2=Vise("vB")), station=Vise("vA"), source=[Part("p1")])
+    session = Session(config, phase_driver=WorldPhaseDriver(w))
+
+    devs = {d["id"]: d for d in session.snapshot()["devices"]}
+    assert set(devs) == {"arm", "gripper1", "gripper2", "machine"}
+    assert devs["machine"]["provider"] == "world model (simulated)"
+    assert devs["machine"]["bound"] is True
+    assert "run" in devs["machine"]["commands"]
+    assert devs["gripper1"]["bound"] is True
+
+
 def _minimal_command_net():
     from petri.net import (
         DeviceCommand, InputArc, OutputArc, PetriNet, Phase, Place, Ref, Transition,

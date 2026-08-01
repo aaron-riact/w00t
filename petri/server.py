@@ -388,6 +388,16 @@ class Session:
                     prog = self.device_monitor.progress(inst["id"])
                     if prog is not None:
                         inst["command_progress"] = prog
+        if self.device_registry is not None:
+            s["devices"] = [
+                {
+                    "id": d.id,
+                    "provider": d.provider,
+                    "bound": self.device_registry.is_bound(d.id),
+                    "commands": sorted(d.supported_commands()),
+                }
+                for d in sorted(self.device_registry.devices(), key=lambda d: d.id)
+            ]
         return s
 
     # ------------------------------------------------------------------ #

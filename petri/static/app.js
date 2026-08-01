@@ -944,6 +944,48 @@ function instFrac(inst) {
     : progressFraction(inst.total_elapsed, inst.total_duration);
 }
 
+// --- drill-in: phase stepper + device command card ---------------------
+function phaseStripHtml(t, inst) {
+  if (!t.phases.length) return "";
+  const total = t.phases.reduce((a, p) => a + Math.max(0, p.duration), 0);
+  const segs = t.phases.map((p, i) => {
+    const w = total > 0
+      ? (Math.max(0, p.duration) / total) * 100
+      : 100 / t.phases.length;
+    const kind = p.manual ? "manual" : (p.command ? "device" : "normal");
+    const active = inst && inst.phase_index === i;
+    const hint = p.name + (p.manual ? " · manual"
+                  : p.command ? ` · ${p.command.device}.${p.command.name}` : "");
+    return `<div class="phase-seg ${kind}${active ? " active" : ""}"`
+      + ` style="width:${w}%" title="${escapeHTML(hint)}">${escapeHTML(p.name)}</div>`;
+  }).join("");
+  const state = inst
+    ? `<div class="phase-state">▸ ${instPhaseLabel(inst)}</div>`
+    : `<div class="phase-state muted">${t.phases.map(p => p.name).join(" → ")}</div>`;
+  return `<div class="phase-strip">${segs}</div>${state}`;
+}
+
+function deviceCardHtml(s, inst, t) {
+  const ph = t.phases[inst.phase_index];
+  const cmd = ph && ph.command;
+  if (!cmd) return "";
+  const dev = (s.devices || []).find(d => d.id === cmd.device);
+  const pct = Math.round((inst.command_progress ?? 0) * 100);
+  const bound = dev ? (dev.bound ? "bound" : "unbound") : "not provisioned";
+  return `<div class="device-card">`
+    + `<div class="device-head">`
+    + `<span class="tag">${escapeHTML(cmd.device)}</span>`
+    + `<span class="cmd">${escapeHTML(cmd.name)}</span>`
+    + `<span class="provider">${dev ? escapeHTML(dev.provider) : "device"}</span>`
+    + `</div>`
+    + (Object.keys(cmd.args || {}).length
+        ? `<pre class="device-args">${escapeHTML(JSON.stringify(cmd.args))}</pre>` : "")
+    + `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>`
+    + `<div class="device-status">${inst.state} · ${pct}% · ${bound}</div>`
+    + (inst.error ? `<div class="device-error">${escapeHTML(inst.error)}</div>` : "")
+    + `</div>`;
+}
+
 function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
   const parts = tok.parts ? Object.values(tok.parts) : null;
   if (parts && parts.length > 1) {
@@ -1419,17 +1461,14 @@ function renderDetails(s) {
     const inst = (s.instances || []).find(
       i => i.transition_id === t.id && i.state === "running");
     title.textContent = `Transition — ${t.label}`;
-    const phases = t.phases.map(p =>
-      `${p.name}${p.manual ? " ⏸" : ` (${p.duration})`}`).join(" → ");
     body.innerHTML =
       `<dl>` +
       `<dt>id</dt><dd>${t.id}</dd>` +
-      `<dt>phases</dt><dd>${phases}</dd>` +
-      (inst
-        ? `<dt>state</dt><dd>${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : inst.phase_remaining}</dd>`
-        : "") +
-      `</dl>`;
-    if (inst && inst.phase_remaining < 0) {
+      (inst ? `<dt>instance</dt><dd>${inst.id}</dd>` : "") +
+      `</dl>` +
+      phaseStripHtml(t, inst) +
+      (inst && inst.phase_command ? deviceCardHtml(s, inst, t) : "");
+    if (inst && instManual(inst)) {
       const btn = document.createElement("button");
       btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
       btn.dataset.action = "complete"; btn.dataset.iid = inst.id;
