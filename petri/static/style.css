@@ -329,6 +329,7 @@ body {
 .tr-progress-bg  { fill: rgba(255,255,255,0.10); pointer-events: none; }
 .tr-progress-bar { fill: var(--info); pointer-events: none; }
 .tr-progress-bar.manual { fill: var(--warn); }
+.tr-progress-bar.device { fill: var(--accent); }
 
 .arc {
   stroke: var(--muted); stroke-width: 1.5; fill: none;
@@ -393,6 +394,7 @@ body {
   fill: var(--info); pointer-events: none;
 }
 .macro-bar-fill.manual { fill: var(--warn); }
+.macro-bar-fill.device { fill: var(--accent); }
 
 /* world panel */
 #worldPanel.hidden { display: none; }

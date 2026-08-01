@@ -36,6 +36,15 @@ description: |
     → unload_V2 → place_done → (repeat until holding empty)
     → load (V2 empty)
 # ---------------------------------------------------------------- #
+# Device requirements                                              #
+# ---------------------------------------------------------------- #
+devices:
+  machine:   [run]
+  arm:       [moveJ, moveL]
+  gripper1:  [grasp]
+  gripper2:  [grasp]
+
+# ---------------------------------------------------------------- #
 # Places                                                           #
 # ---------------------------------------------------------------- #
 places:

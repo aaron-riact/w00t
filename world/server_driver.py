@@ -8,6 +8,8 @@ from petri.engine import PetriEngine, TransitionInstance
 from petri.net import Phase, Transition
 from petri.server import PhaseDriver
 from petri.tokens import Token
+from device.base import DeviceRegistry
+from device.world import ArmDevice, GripperDevice, MachineDevice
 from world import MoveTo, step
 from world.petri_driver import PhaseResolver, ExecutorResolver
 
@@ -21,7 +23,13 @@ if not logger.handlers:
 
 
 class WorldPhaseDriver(PhaseDriver):
-    """PhaseDriver that resolves and executes world-model primitives."""
+    """PhaseDriver that resolves and executes world-model primitives.
+
+    Also builds a device registry of simulated adapters over its World, so
+    a Session can provision device requirements and drive device-command
+    phases. The registry is rebuilt on reset (devices hold a reference to
+    the (fresh) world).
+    """
 
     def __init__(
         self,
@@ -30,10 +38,24 @@ class WorldPhaseDriver(PhaseDriver):
     ) -> None:
         self.world = world
         self._clean_world = copy.deepcopy(world)
-        self.resolver = resolver or ExecutorResolver()
+        self.registry = self._build_registry()
+        self.resolver = resolver or ExecutorResolver(self.registry)
+        if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is None:
+            self.resolver.registry = self.registry
+
+    def _build_registry(self) -> DeviceRegistry:
+        reg = DeviceRegistry()
+        reg.register(MachineDevice(self.world))
+        reg.register(ArmDevice(self.world))
+        reg.register(GripperDevice("gripper1", self.world))
+        reg.register(GripperDevice("gripper2", self.world))
+        return reg
 
     def reset(self) -> None:
         self.world = copy.deepcopy(self._clean_world)
+        self.registry = self._build_registry()
+        if isinstance(self.resolver, ExecutorResolver):
+            self.resolver.registry = self.registry
 
     def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
         binding = self._binding(t, consumed)

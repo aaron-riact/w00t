@@ -606,7 +606,7 @@ function _updateTransitions(s) {
     const inst = insts[0];
     const enabled = enabledIds.has(t.id) && !inst;
     const failed  = failedByTr.has(t.id);
-    const manualPending = inst && inst.phase_manual && inst.phase_remaining < 0;
+    const manualPending = inst && instManual(inst) && inst.phase_remaining < 0;
 
     const cls = ["transition"];
     if (enabled)        cls.push("enabled");
@@ -621,7 +621,7 @@ function _updateTransitions(s) {
 
     g.querySelector(".transition-label").textContent = t.label;
     g.querySelector(".transition-phase").textContent = inst
-      ? `▸ ${inst.phase_name} ${inst.phase_remaining < 0 ? "(manual)" : `${inst.phase_elapsed}/${inst.phase_duration}`}`
+      ? `▸ ${inst.phase_name} ${instPhaseLabel(inst)}`
             + (insts.length > 1 ? ` ×${insts.length}` : "")
       : t.phases.map(p => p.name).join(" → ");
 
@@ -634,15 +634,15 @@ function _updateTransitions(s) {
       const totalH = insts.length * (barH + gap) - gap;
       const baseY = TR_H / 2 - totalH - 3;
       insts.forEach((i, idx) => {
-        const isManual = i.phase_remaining < 0;
-        const frac = progressFraction(i.total_elapsed, i.total_duration);
+        const isManual = instManual(i);
+        const frac = instFrac(i);
         const yOff = baseY + idx * (barH + gap);
         dyn.appendChild(el("rect", {
           class: "tr-progress-bg",
           x: -barW / 2, y: yOff, width: barW, height: barH, rx: 1,
         }));
         dyn.appendChild(el("rect", {
-          class: "tr-progress-bar" + (isManual ? " manual" : ""),
+          class: "tr-progress-bar" + (isManual ? " manual" : "") + (i.phase_command ? " device" : ""),
           x: -barW / 2, y: yOff, width: barW * frac, height: barH, rx: 1,
         }));
       });
@@ -867,16 +867,15 @@ function _updateMacroTransitions(s) {
     const runningChild = m.children.map(cid => ({cid, inst: (runningByTr.get(cid) || [])[0]})).find(x => x.inst);
     if (runningChild) {
       const { inst } = runningChild;
-      const isManual = inst.phase_remaining < 0;
+      const isManual = instManual(inst);
       phaseEl.textContent = `▸ ${inst.phase_name}`
-        + (isManual ? " (manual)" : ` ${inst.phase_elapsed}/${inst.phase_duration}`);
+        + (isManual ? " (manual)" : ` ${instPhaseLabel(inst)}`);
       phaseEl.removeAttribute("display");
       barBg.removeAttribute("display");
-      const frac = inst.total_duration > 0
-        ? Math.min(1, inst.total_elapsed / inst.total_duration) : 0;
+      const frac = instFrac(inst);
       const barW = MACRO_W - 12;
       barFg.setAttribute("width", barW * frac);
-      barFg.setAttribute("class", "macro-bar-fill" + (isManual ? " manual" : ""));
+      barFg.setAttribute("class", "macro-bar-fill" + (isManual ? " manual" : "") + (inst.phase_command ? " device" : ""));
       barFg.removeAttribute("display");
     } else {
       phaseEl.setAttribute("display", "none");
@@ -926,6 +925,23 @@ function computeGroupBounds(g, s, seen = new Set()) {
 function progressFraction(elapsed, duration) {
   if (!duration) return 0;
   return Math.max(0, Math.min(1, elapsed / duration));
+}
+
+// --- device-command phase helpers --------------------------------------
+// A command-backed phase runs on the device, not the tick clock: it is not
+// "manual" (no operator confirm) and its progress comes from the device.
+function instManual(inst) {
+  return inst.phase_manual && !inst.phase_command;
+}
+function instPhaseLabel(inst) {
+  if (instManual(inst)) return "(manual)";
+  if (inst.phase_command) return `device ${Math.round((inst.command_progress ?? 0) * 100)}%`;
+  return `${inst.phase_elapsed}/${inst.phase_duration}`;
+}
+function instFrac(inst) {
+  return inst.phase_command
+    ? (inst.command_progress ?? 0)
+    : progressFraction(inst.total_elapsed, inst.total_duration);
 }
 
 function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
@@ -1210,19 +1226,27 @@ function updateEnabledItem(li, e, s) {
 
 function updateRunningItem(li, inst, s) {
   const t = s.net.transitions.find(t => t.id === inst.transition_id);
-  const isManual = inst.phase_remaining < 0;
-  const pct = Math.round(progressFraction(inst.total_elapsed, inst.total_duration) * 100);
+  const isManual = instManual(inst);
+  const pct = Math.round(instFrac(inst) * 100);
   const phaseText = isManual
     ? `${escapeHTML(inst.phase_name)} manual`
-    : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
+    : inst.phase_command
+      ? `${escapeHTML(inst.phase_name)} device ${pct}%`
+      : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
   const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
   li.className = "running" + (isManual ? " manual" : "");
   li.querySelector(".label").textContent = t?.label || inst.transition_id;
   li.querySelector(".meta").textContent =
     `total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}`;
   const btn = li.querySelector("button");
-  btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
-  btn.className = "btn small" + (isManual ? " primary" : "");
+  if (inst.phase_command) {
+    btn.textContent = "device ▸";
+    btn.disabled = true;
+    btn.className = "btn small";
+  } else {
+    btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
+    btn.className = "btn small" + (isManual ? " primary" : "");
+  }
   li.querySelector(".bar").style.width = `${pct}%`;
 }
 

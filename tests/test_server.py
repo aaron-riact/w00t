@@ -851,3 +851,254 @@ def test_goal_override_persists_across_reset(client):
     assert r["goal_override"] is True
     enabled = {e["transition_id"] for e in r["enabled"]}
     assert "load" in enabled
+
+
+# --------------------------------------------------------------------------- #
+# Device-command phases (Increment 2)                                         #
+# --------------------------------------------------------------------------- #
+
+def test_executor_resolver_emits_command_phase_with_registry():
+    """With a device registry, do_machine resolves to a machine.run command
+    phase; without one it falls back to world-model primitives."""
+    from petri.scenarios import list_scenarios, load_scenario
+    from world import CNC, Part, Vise, World
+    from world.petri_driver import ExecutorResolver
+    from world.server_driver import WorldPhaseDriver
+
+    net = load_scenario(list_scenarios()["torquestation_condensed"])
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=[Part(f"p{i+1}") for i in range(4)],
+    )
+    driver = WorldPhaseDriver(w)
+
+    phases = ExecutorResolver(driver.registry).get_phases(net.transitions["do_machine"], w, {})
+    assert len(phases) == 1
+    cmd = phases[0].command
+    assert cmd is not None and cmd.device_id == "machine" and cmd.name == "run"
+    assert phases[0].duration == net.transitions["do_machine"].phases[0].duration
+
+    prims = ExecutorResolver().get_phases(net.transitions["do_machine"], w, {})
+    assert prims[0].command is None
+    assert prims[0].primitives  # Process() primitives
+
+
+def test_world_driver_builds_device_registry():
+    from world import CNC, Part, Vise, World
+    from world.server_driver import WorldPhaseDriver
+
+    w = World(cnc=CNC(bay1=None, bay2=Vise("vB")), station=Vise("vA"), source=[])
+    driver = WorldPhaseDriver(w)
+    reg = driver.registry
+    assert sorted(d.id for d in reg.devices()) == ["arm", "gripper1", "gripper2", "machine"]
+    assert reg.get("machine").supported_commands() == {"run", "door", "chuck"}
+    assert driver.resolver.registry is reg  # default resolver is registry-aware
+
+
+def test_session_provisions_world_driver_registry():
+    """Session provisions the net's declared devices against the driver's
+    registry — loudly, before anything moves."""
+    from petri.scenarios import list_scenarios
+    from petri.server import Session, SessionConfig
+    from world import CNC, Part, Vise, World
+    from world.server_driver import WorldPhaseDriver
+
+    scenarios = dict(list_scenarios())
+    config = SessionConfig(scenarios=scenarios, initial_scenario="torquestation_condensed")
+    w = World(cnc=CNC(bay1=None, bay2=Vise("vB")), station=Vise("vA"), source=[Part("p1")])
+    session = Session(config, phase_driver=WorldPhaseDriver(w))
+
+    assert session.device_monitor is not None
+    for device_id in ("machine", "arm", "gripper1", "gripper2"):
+        assert session.device_registry.is_bound(device_id)
+    # do_machine resolves through the session's driver to a command phase.
+    t = session.engine.net.transitions["do_machine"]
+    phases = session.phase_driver.before_fire(t, [])
+    assert phases[0].command is not None
+
+
+def _minimal_command_net():
+    from petri.net import (
+        DeviceCommand, InputArc, OutputArc, PetriNet, Phase, Place, Ref, Transition,
+    )
+    from petri.tokens import Token
+
+    net = PetriNet(name="mach")
+    net.add_place(Place("a"))
+    net.add_place(Place("b"))
+    net.add_transition(Transition(
+        "mach",
+        consume=[InputArc("a", "x")],
+        produce=[OutputArc("b", Ref("x"))],
+        phases=[Phase("cut", 2, command=DeviceCommand("machine", "run"))],
+    ))
+    net.places["a"].add(Token(kind="part"))
+    return net
+
+
+class _FakeSession:
+    """Stand-in for Session exposing just what DeviceMonitor touches."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self._lock = asyncio.Lock()
+        self.publishes = 0
+
+    def _publish(self):
+        self.publishes += 1
+
+
+def test_device_monitor_issues_command_and_completes_phase():
+    from device.base import DeviceRegistry
+    from device.world import MachineDevice
+    from petri.engine import PetriEngine
+    from petri.server import DeviceMonitor
+    from world import CNC, Part, PartState, Vise, World
+
+    w = World(
+        cnc=CNC(
+            bay1=Vise("vA", Part("p1", PartState.RAW)),
+            bay2=Vise("vB", Part("p2", PartState.SEMI)),
+            chuck=True,
+        ),
+        station=Vise("vA"),
+    )
+    reg = DeviceRegistry()
+    reg.register(MachineDevice(w))
+    session = _FakeSession(PetriEngine(_minimal_command_net()))
+    mon = DeviceMonitor(session, reg)
+
+    async def run():
+        session.engine.fire("mach")
+        mon.dispatch()
+        inst = session.engine.instances[list(session.engine.instances)[0]]
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if inst.state.value != "running":
+                break
+        return inst
+
+    inst = asyncio.run(run())
+    assert inst.state.value == "done"
+    assert len(session.engine.net.places["b"].tokens) == 1
+    # the command's world effect ran: parts advanced, machining stopped
+    assert w.cnc.machining is False
+    assert w.cnc.bay1.part.state is PartState.SEMI  # RAW -> SEMI
+    assert w.cnc.bay2.part.state is PartState.DONE  # SEMI -> DONE
+    assert session.publishes > 0
+
+
+def test_device_monitor_fails_phase_when_command_refused():
+    from device.base import DeviceRegistry
+    from device.world import MachineDevice
+    from petri.engine import PetriEngine
+    from petri.server import DeviceMonitor
+    from world import CNC, Part, Vise, World
+
+    # Chuck released → run's precondition refuses the command.
+    w = World(
+        cnc=CNC(bay1=Vise("vA", Part("p1")), bay2=Vise("vB", Part("p2")), chuck=False),
+        station=Vise("vA"),
+    )
+    reg = DeviceRegistry()
+    reg.register(MachineDevice(w))
+    session = _FakeSession(PetriEngine(_minimal_command_net()))
+    mon = DeviceMonitor(session, reg)
+
+    async def run():
+        session.engine.fire("mach")
+        mon.dispatch()
+        inst = session.engine.instances[list(session.engine.instances)[0]]
+        for _ in range(100):
+            await asyncio.sleep(0.02)
+            if inst.state.value != "running":
+                break
+        return inst
+
+    inst = asyncio.run(run())
+    assert inst.state.value == "failed"
+    assert "chuck" in inst.error
+    # failed instance compensates its consumed token back to place "a"
+    assert len(session.engine.net.places["a"].tokens) == 1
+
+
+MINIMAL_COMMAND_SCENARIO = """\
+name: demo
+devices:
+  machine: [run]
+places:
+  a:        {label: "in",  x: 100, y: 100}
+  b:        {label: "out", x: 300, y: 100}
+transitions:
+  do_machine:
+    label: "machine"
+    phases: [{name: cut, duration: 2}]
+    consume:
+      - {place: a, bind: x}
+    produce:
+      - {place: b, ref: x}
+"""
+
+
+def test_session_device_monitor_runs_command_with_live_progress(tmp_path):
+    """End-to-end: a Session with a world driver + registry runs do_machine
+    as a machine.run device command, surfaces live progress in the snapshot,
+    and completes the phase when the device finishes."""
+    from device.base import DeviceRegistry
+    from device.world import ArmDevice, GripperDevice, MachineDevice
+    from petri.engine import InstanceState
+    from petri.server import Session, SessionConfig
+    from petri.tokens import Token
+    from world import CNC, Part, Vise, World
+    from world.server_driver import WorldPhaseDriver
+
+    scenario = tmp_path / "demo.yaml"
+    scenario.write_text(MINIMAL_COMMAND_SCENARIO)
+    config = SessionConfig(scenarios={"demo": scenario}, initial_scenario="demo")
+
+    w = World(
+        cnc=CNC(
+            bay1=Vise("vA", Part("p1")),
+            bay2=Vise("vB", Part("p2")),
+            chuck=True,
+        ),
+        station=Vise("vA"),
+    )
+    driver = WorldPhaseDriver(w)
+    # Slower machine so the snapshot can catch intermediate progress.
+    reg = DeviceRegistry()
+    reg.register(MachineDevice(w, duration=0.3))
+    reg.register(ArmDevice(w))
+    reg.register(GripperDevice("gripper1", w))
+    reg.register(GripperDevice("gripper2", w))
+    driver.registry = reg
+    driver.resolver.registry = reg
+    session = Session(config, phase_driver=driver)
+
+    t = session.engine.net.transitions["do_machine"]
+    session.engine.net.places["a"].add(Token(kind="part"))
+    tok = session.engine.net.places["a"].tokens[0]
+
+    async def run():
+        async with session._lock:
+            inst = session._fire_phased(t, [tok])
+            session.device_monitor.dispatch()
+        progress_seen = []
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            snap = session.snapshot()
+            i = next(x for x in snap["instances"] if x["id"] == inst.id)
+            if i["state"] != "running":
+                return inst, progress_seen, i
+            if "command_progress" in i:
+                progress_seen.append(i["command_progress"])
+        raise RuntimeError("command phase never completed")
+
+    inst, progress_seen, final = asyncio.run(run())
+    assert final["state"] == "done"
+    assert final.get("phase_command") is True
+    assert len(progress_seen) > 0
+    assert any(0.0 < p < 1.0 for p in progress_seen)  # live intermediate progress
+    assert len(session.engine.net.places["b"].tokens) == 1
+    assert w.cnc.machining is False

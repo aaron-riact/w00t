@@ -47,6 +47,15 @@ description: |
   loaded.  REFILL_V1 ranks last so bringing out an empty V1 can never
   starve done-part output or a V2 feed.
 # ---------------------------------------------------------------- #
+# Device requirements                                              #
+# ---------------------------------------------------------------- #
+devices:
+  machine:   [run]
+  arm:       [moveJ, moveL]
+  gripper1:  [grasp]
+  gripper2:  [grasp]
+
+# ---------------------------------------------------------------- #
 # Places                                                           #
 # ---------------------------------------------------------------- #
 places:

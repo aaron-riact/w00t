@@ -2,10 +2,10 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from petri.engine import PetriEngine
-from petri.net import Phase, Transition
+from petri.net import DeviceCommand, Phase, Transition
 from petri.scheduler import Choice, FirstAvailable, Scheduler
 from petri.scenarios import load_scenario
 from petri.tokens import Token
@@ -28,6 +28,13 @@ TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] =
     "place_done": lambda w, b: ExtractOutput(),
 }
 
+# Transitions that issue a device command when a device registry is
+# provisioned (device_id, command_name, args). Without a registry the
+# fallback above (world-model primitives) runs instead.
+TRANSITION_COMMAND: Dict[str, Tuple[str, str, Dict[str, Any]]] = {
+    "do_machine": ("machine", "run", {}),
+}
+
 
 class PhaseResolver(ABC):
     @abstractmethod
@@ -43,7 +50,21 @@ class NoopResolver(PhaseResolver):
 
 
 class ExecutorResolver(PhaseResolver):
+    """Resolves phases from world-model actions, or device commands when a
+    device registry is provisioned (see TRANSITION_COMMAND)."""
+
+    def __init__(self, registry=None) -> None:
+        self.registry = registry
+
     def get_phases(self, t, w, binding):
+        spec = TRANSITION_COMMAND.get(t.id)
+        if spec is not None and self.registry is not None:
+            device_id, name, args = spec
+            duration = t.phases[0].duration if t.phases else 1
+            return [Phase(
+                f"{device_id}.{name}", duration=duration,
+                command=DeviceCommand(device_id, name, args),
+            )]
         builder = TRANSITION_CMD.get(t.id)
         if builder is None:
             return t.phases

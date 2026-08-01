@@ -26,11 +26,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
-from .engine import PetriEngine, TransitionInstance
+from .engine import InstanceState, PetriEngine, TransitionInstance
 from .net import Phase, Transition
 from .scenarios import dump_scenario, list_scenarios, load_scenario
 from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
 from .tokens import Token
+from device.base import (
+    Command, CommandHandle, CommandStatus, DeviceError, DeviceRegistry, provision,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -112,6 +115,77 @@ class DefaultPhaseDriver(PhaseDriver):
 
     def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
         return t.phases
+
+
+class DeviceMonitor:
+    """Issues and awaits device commands for command-backed phases.
+
+    For every running instance whose current phase carries a `Phase.command`,
+    issues the command through the device registry and spawns a watcher that
+    completes (or fails) the phase when the command terminates. Live command
+    progress is surfaced to the snapshot.
+
+    `dispatch()` must be called with `session._lock` held whenever the engine
+    state may have started a new command phase (after a fire, after a pump
+    tick that fired via the scheduler, after a phase completion, after reset).
+    """
+
+    def __init__(self, session: "Session", registry: DeviceRegistry) -> None:
+        self.session = session
+        self.registry = registry
+        self._in_flight: Dict[str, "CommandHandle"] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def dispatch(self) -> None:
+        engine = self.session.engine
+        for inst in engine.instances.values():
+            if inst.id in self._in_flight:
+                continue
+            if inst.state is not InstanceState.RUNNING:
+                continue
+            t = engine.net.transitions[inst.transition_id]
+            if inst.phase_index >= len(t.phases):
+                continue
+            phase = t.phases[inst.phase_index]
+            if phase.command is None:
+                continue
+            try:
+                device = self.registry.get(phase.command.device_id)
+                handle = device.issue(Command(phase.command.name, phase.command.args))
+            except DeviceError as e:
+                engine.fail(inst.id, str(e))
+                continue
+            self._in_flight[inst.id] = handle
+            task = asyncio.create_task(self._watch(inst.id, handle))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _watch(self, instance_id: str, handle: "CommandHandle") -> None:
+        result = await handle.wait()
+        async with self.session._lock:
+            self._in_flight.pop(instance_id, None)
+            inst = self.session.engine.instances.get(instance_id)
+            if inst is None or inst.state is not InstanceState.RUNNING:
+                return
+            if result.status is CommandStatus.SUCCEEDED:
+                self.session.engine.complete_phase(instance_id)
+            else:
+                self.session.engine.fail(
+                    instance_id, result.message or "command failed"
+                )
+            self.dispatch()
+            self.session._publish()
+
+    def progress(self, instance_id: str) -> Optional[float]:
+        handle = self._in_flight.get(instance_id)
+        return handle.progress() if handle is not None else None
+
+    def cancel_all(self) -> None:
+        for handle in self._in_flight.values():
+            handle.cancel()
+        self._in_flight.clear()
+        for task in list(self._tasks):
+            task.cancel()
 
 
 # --------------------------------------------------------------------------- #
@@ -212,6 +286,16 @@ class Session:
         self.goal_override: bool = bool(goal_override)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
+        # Device registry + monitor: present only when the phase driver
+        # provides a registry (e.g. WorldPhaseDriver's simulated adapters).
+        self.device_registry: Optional[DeviceRegistry] = getattr(
+            self.phase_driver, "registry", None
+        )
+        self.device_monitor: Optional[DeviceMonitor] = (
+            DeviceMonitor(self, self.device_registry)
+            if self.device_registry is not None else None
+        )
+        self._provision_devices()
         self.scheduler_name = "round_robin"
         self.scheduler: Scheduler = SCHEDULERS[self.scheduler_name]()
         # Pump (server-side timer) is orthogonal across two booleans:
@@ -240,6 +324,12 @@ class Session:
         if layouts:
             net = net.with_layout(layouts)
         return PetriEngine(net)
+
+    def _provision_devices(self) -> None:
+        """Validate and bind the net's declared device requirements."""
+        if self.device_registry is None or not self.engine.net.devices:
+            return
+        provision(self.device_registry, self.engine.net.devices)
 
     # ------------------------------------------------------------------ #
     # Firing helpers with phase resolution                                #
@@ -292,17 +382,34 @@ class Session:
         # see it iff a full simulation pump is running.
         s["auto"] = self.running and self.with_scheduler
         s["tick_ms"] = self.tick_ms
+        if self.device_monitor is not None:
+            for inst in s.get("instances", []):
+                if inst.get("phase_command"):
+                    prog = self.device_monitor.progress(inst["id"])
+                    if prog is not None:
+                        inst["command_progress"] = prog
         return s
 
     # ------------------------------------------------------------------ #
     # Mutation API (called from FastAPI route handlers under self._lock)  #
     # ------------------------------------------------------------------ #
     def reset(self, scenario_id: Optional[str] = None) -> None:
+        if self.device_monitor is not None:
+            self.device_monitor.cancel_all()
+        self.phase_driver.reset()
         if scenario_id is not None:
             self.scenario_id = scenario_id
         self.engine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
-        self.phase_driver.reset()
+        # The driver rebuilt its world; re-read its (fresh) registry.
+        self.device_registry = getattr(self.phase_driver, "registry", None)
+        if self.device_registry is None:
+            self.device_monitor = None
+        elif self.device_monitor is None:
+            self.device_monitor = DeviceMonitor(self, self.device_registry)
+        else:
+            self.device_monitor.registry = self.device_registry
+        self._provision_devices()
 
     def set_scheduler(self, name: str) -> None:
         if name not in SCHEDULERS:
@@ -340,6 +447,8 @@ def _step_once(session: "Session") -> None:
     session.phase_driver.before_tick(session.engine)
     session.engine.tick()
     session.phase_driver.log_state(session.engine)
+    if session.device_monitor is not None:
+        session.device_monitor.dispatch()
 
 
 def _is_idle(session: "Session") -> bool:
@@ -512,6 +621,8 @@ def create_app(
             t = session.engine.net.transitions[req.transition_id]
             consumed, _ = _resolve_binding(session.engine, t, req.token_ids)
             inst = session._fire_phased(t, consumed)
+            if session.device_monitor is not None:
+                session.device_monitor.dispatch()
             session._publish()
             return {"status": "accepted", "instance_id": inst.id}
 

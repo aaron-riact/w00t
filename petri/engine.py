@@ -55,8 +55,9 @@ class TransitionInstance:
     Inputs are consumed at fire time (held in `binding`); outputs are
     produced on completion (assembled from `binding` per output arc).
     Phases run sequentially and `phase_remaining` ticks down to 0.
-    A `manual` phase has `phase_remaining = -1` and is advanced only by
-    explicit `complete_phase` calls.
+    A `manual` phase (or a phase backed by a device `command`) has
+    `phase_remaining = -1` and is advanced only by explicit
+    `complete_phase` calls.
     """
     id: str
     transition_id: str
@@ -95,6 +96,7 @@ class TransitionInstance:
             "total_duration": total_duration,
             "total_elapsed": min(total_elapsed, total_duration),
             "phase_manual": phase.manual,
+            "phase_command": phase.command is not None,
             "binding": {k: PetriEngine._token_dict(v, clock) for k, v in self.binding.items()},
             "consumed": [PetriEngine._token_dict(t, clock) for t in self.consumed],
             "started_at": self.started_at,
@@ -507,12 +509,15 @@ class PetriEngine:
                 "phase": t.phases[0].name,
             },
         ))
-        if t.total_duration() == 0 and not t.phases[0].manual:
+        if (t.total_duration() == 0 and not t.phases[0].manual
+                and t.phases[0].command is None):
             self._complete(inst)
         return inst
 
     def _initial_remaining(self, phase: Phase) -> int:
-        return -1 if phase.manual else phase.duration
+        if phase.manual or phase.command is not None:
+            return -1
+        return phase.duration
 
     # ------------------------------------------------------------------ #
     # Phase advancement                                                   #
@@ -533,8 +538,10 @@ class PetriEngine:
                 continue
             t = self.net.transitions[inst.transition_id]
             phase = t.phases[inst.phase_index]
-            # Manual phases (or operator-gated resources) stall on tick.
-            if phase.manual or self._is_resource_gated(inst):
+            # Manual phases, device-command phases, and operator-gated
+            # resources stall on tick.
+            if (phase.manual or phase.command is not None
+                    or self._is_resource_gated(inst)):
                 continue
             inst.phase_remaining -= 1
             if inst.phase_remaining > 0:

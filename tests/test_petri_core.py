@@ -4,9 +4,9 @@ from __future__ import annotations
 import pytest
 
 from petri import (
-    Flow, GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc,
-    Pack, PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken, StateTransition,
-    Token, Transition, FirstAvailable, RandomChoice, RoundRobin,
+    DeviceCommand, Flow, GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout,
+    OutputArc, Pack, PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken,
+    StateTransition, Token, Transition, FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
 )
 
@@ -728,6 +728,68 @@ def test_manual_phase_blocks_until_complete_phase_call() -> None:
     assert inst.phase_index == 2
     eng.tick()
     assert inst.state.value == "done"
+
+
+def test_command_phase_stalls_on_tick_and_completes_via_complete_phase() -> None:
+    """A device-command phase stalls on tick (like manual) and advances
+    only via an explicit complete_phase call (the DeviceMonitor's job)."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        phases=[Phase("cut", 2, command=DeviceCommand("machine", "run"))],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("machine")
+    assert inst.state.value == "running"
+    for _ in range(20):
+        eng.tick()                      # ticks do nothing — device gate
+    assert inst.state.value == "running"
+    assert inst.phase_remaining == -1
+    eng.complete_phase(inst.id)         # device finished
+    assert inst.state.value == "done"
+    assert len(f.net.places["b"].tokens) == 1
+
+
+def test_command_phase_is_not_instant_completed() -> None:
+    """A command phase must never auto-complete at fire time, even at
+    duration 0 — the device decides when it is done."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        phases=[Phase("cut", 0, command=DeviceCommand("machine", "run"))],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("machine")
+    assert inst.state.value == "running"
+    assert len(f.net.places["b"].tokens) == 0
+    eng.complete_phase(inst.id)
+    assert inst.state.value == "done"
+
+
+def test_phase_serializes_command_in_to_dict() -> None:
+    f = Flow()
+    f.place("a"); f.place("b")
+    t = f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        phases=[Phase("cut", 2, command=DeviceCommand("machine", "run", {"speed": 1}))],
+    )
+    assert t.to_dict()["phases"][0]["command"] == {
+        "device": "machine", "name": "run", "args": {"speed": 1},
+    }
+    plain_t = f.transition(
+        "plain", consume=[consume("a", "x")], produce=[emit("b", "x")],
+    )
+    assert "command" not in plain_t.to_dict()["phases"][0]
 
 
 def test_merge_consumption_appears_in_snapshot_immediately() -> None:
