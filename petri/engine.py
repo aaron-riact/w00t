@@ -421,7 +421,13 @@ class PetriEngine:
         if t.startswith("!"):
             return len(self._place_tokens(t[1:])) == 0
         if t.startswith("$"):
-            parts = t[1:].split(maxsplit=1)
+            body = t[1:]
+            var_part, sep, value = body.partition("=")
+            if sep and "." in var_part:
+                var, attr = var_part.split(".", 1)
+                tok = binding.get(var)
+                return tok is not None and tok.data.get(attr) == value
+            parts = body.split(maxsplit=1)
             if len(parts) == 2:
                 var_name, resource_id = parts[0].strip(), parts[1].strip()
                 tok = binding.get(var_name)

@@ -1969,6 +1969,102 @@ def test_condition_attr_negated_generic() -> None:
     assert len(eng2.enabled_transitions()) == 1
 
 
+def _held_parts_net(*parts: dict) -> PetriEngine:
+    """`holding` holds one composite {gripper, part} per part spec; a single
+    transition consumes one holding token plus the robot."""
+    f = Flow()
+    f.place("holding")
+    f.place("output")
+    f.place("robot_free", resource_pool="robot")
+    for i, data in enumerate(parts, 1):
+        f.net.places["holding"].add(pack({
+            "gripper": ResourceToken(resource_type="gripper", resource_id=f"G{i}"),
+            "part": Token(kind="part", data=data),
+        }))
+    ResourcePool(f.net.places["robot_free"], "robot").create(["R1"])
+    f.net.add_transition(Transition(
+        id="t",
+        consume=[
+            InputArc(place="holding", bind="held",
+                     unpack={"gripper": "gripper", "part": "part"}),
+            InputArc(place="robot_free", bind="robot"),
+        ],
+        produce=[
+            OutputArc(place="output", expr=Ref("part")),
+            OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
+        ],
+        phases=[Phase("out", 1)],
+    ))
+    return PetriEngine(f.build())
+
+
+def test_binding_attr_state_restricts_consumed_token() -> None:
+    """$part.state=done binds only the done holding token, never the semi."""
+    eng = _held_parts_net({"state": "semi"}, {"state": "done"})
+    eng.net.transitions["t"].condition = "$part.state=done"
+    enabled = eng.enabled_transitions()
+    assert len(enabled) == 1
+    (consumed, binding) = enabled[0][1][0]
+    assert binding["part"].data["state"] == "done"
+    eng.fire("t", [tok.id for tok in consumed]); eng.tick()
+    assert [p.data["state"] for p in eng.net.places["output"].tokens] == ["done"]
+    assert [p.parts["part"].data["state"]
+            for p in eng.net.places["holding"].tokens] == ["semi"]
+
+
+def test_binding_attr_state_fire_rejects_wrong_token() -> None:
+    """fire() refuses to consume the semi token under a done gate."""
+    eng = _held_parts_net({"state": "semi"}, {"state": "done"})
+    eng.net.transitions["t"].condition = "$part.state=done"
+    semi = next(t for t in eng.net.places["holding"].tokens
+                if t.parts["part"].data["state"] == "semi")
+    robot = eng.net.places["robot_free"].tokens[0]
+    with pytest.raises(RuntimeError, match="not enabled"):
+        eng.fire("t", [semi.id, robot.id])
+
+
+def test_binding_attr_state_unbound_var_disables() -> None:
+    eng = _held_parts_net({"state": "semi"})
+    eng.net.transitions["t"].condition = "$missing.state=semi"
+    assert len(eng.enabled_transitions()) == 0
+
+
+def test_binding_attr_generic_not_hardcoded_to_state() -> None:
+    eng = _held_parts_net({"tolerance": "0.5"}, {"tolerance": "0.1"})
+    eng.net.transitions["t"].condition = "$part.tolerance=0.5"
+    enabled = eng.enabled_transitions()
+    assert len(enabled) == 1
+    assert enabled[0][1][0][1]["part"].data["tolerance"] == "0.5"
+
+
+def test_binding_attr_state_vs_place_level_existential() -> None:
+    """The ? place form stays existential: with [semi, done] both holding
+    tokens bind; only $part.state pins the check to the consumed token."""
+    eng = _held_parts_net({"state": "semi"}, {"state": "done"})
+    eng.net.transitions["t"].condition = "?holding.part.state=done"
+    assert len(eng.enabled_transitions()[0][1]) == 2
+
+
+def test_binding_attr_identity_form_still_works() -> None:
+    """$var ID keeps its resource-identity meaning."""
+    f = Flow()
+    f.place("machine")
+    f.net.places["machine"].add(pack({
+        "vise": ResourceToken(resource_type="vise", resource_id="V2"),
+    }))
+    f.net.add_transition(Transition(
+        id="t",
+        consume=[InputArc(place="machine", bind="m",
+                          unpack={"vise": "vise"})],
+        produce=[OutputArc(place="machine", expr=Ref("m"))],
+    ))
+    eng = PetriEngine(f.build())
+    eng.net.transitions["t"].condition = "$vise V2"
+    assert len(eng.enabled_transitions()) == 1
+    eng.net.transitions["t"].condition = "$vise V1"
+    assert len(eng.enabled_transitions()) == 0
+
+
 def test_place_done_requires_donepart_in_holding() -> None:
     """place_done only fires when holding has a donepart role."""
     f = Flow()
