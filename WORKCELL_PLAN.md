@@ -14,6 +14,9 @@ The trust barrier refuses a real command whose preconditions touch unobserved
 
 ## Prior art & grounding
 
+Research notes with sources, examples, and per-section implications for this
+codebase: see **`INDUSTRY_FINDINGS.md`**. Highlights:
+
 ### Coherence groups
 
 The "dependency grouping" question resolves to a *coherence group*: a set of
@@ -86,25 +89,56 @@ hard-coded list.
 ### How we show devices
 
 Each row: identity tag, the *provider* (adapter label — "world model
-(simulated)" today, transport/peer later), a status chip (`● bound` /
-`○ unbound`; `⚠ disconnected` once Layer 2 has health), capability chips, and a
-live activity line while a command phase runs. Two growth paths are anticipated
-and the row markup reserves them without forcing them: a per-device *internal
-state* block (a future `Device.describe_state()` — CNC door/chuck, arm pose,
-gripper width) and *command issuance* from the row (enumerated capabilities are,
-after all, buttons). Neither ships in the live-view increment.
+(simulated)" today, transport/peer later), the bound/provisioned status, a
+capability chip per `supported_commands()`, and a live activity line while a
+command phase runs. Per-device *internal state* (a future
+`Device.describe_state()` — CNC door/chuck, arm pose, gripper width) is the
+next increment, shown as a collapsible block in the row. Two things are
+deliberately absent, per industry research: **no boolean connectivity badge on
+the device** — connectivity is an open per-device *statement* from the
+transport layer on a spectrum, reported honestly ("not connection oriented" for
+wired IO, "round trips validated" for an active peer), and absent entirely
+where there is no transport (simulated); see `INDUSTRY_FINDINGS.md`. No command
+issuance from the row either, for now.
 
 ### How we manage connectivity
 
-Connectivity is a device attribute surfaced in the panel, not logic inside the
-trust barrier: a disconnected real device is *unavailable* (transport blocks
-`issue` → `DeviceUnavailable`, command FAILED), which is distinct from
-*untrustworthy* (barrier blocks on unobserved state). Layer 2's `Transport`
-owns connect / send / recv / reconnect / health; the panel's status chip is
-where that health lands. Provisioning stays the bind step: `is_bound` =
-declared requirement satisfied. Until a real transport exists every device is
-trivially connected; the chip and the `s.devices[]` schema already anticipate
-the `⚠` state.
+The industry finding (see `INDUSTRY_FINDINGS.md`) is that **connectivity is not
+a device attribute** — it belongs to the transport/binding layer. In WoT, a
+Thing's connection state lives in its `forms`/protocol bindings, not on the
+Thing; in OPC UA, lost contact surfaces as *quality on the value*
+(`Bad_NoCommunication` → data goes stale, the device doesn't "disconnect"); an
+IO device's "connection" is its fieldbus segment, and its state is its I/O
+values. But "no bit" is too coarse — some states are knowable for certain. So
+we model connectivity as an **open per-device statement** on a spectrum, not a
+boolean:
+
+- wired IO → "impossible to tell, communication is not connection oriented"
+  (best later: a timeout error when "IO did not go high within expected time");
+- field bus → transport connected but values unverified;
+- active peer → "round trips actively working, field data validated, all
+  systems expected to respond to active commands."
+
+The statement is produced by the transport/binding layer and reported honestly;
+where the concept doesn't exist (simulated devices, wired IO) we say so rather
+than inventing a badge. Two axes stay separate and are about the *runtime*, not
+the transport:
+
+- **declared ↔ provisioned** (`is_bound`) — a net requirement matched to a
+  device whose capabilities satisfy it. This is our existing `provision()`,
+  kept **fail-fast** (a declared-but-unsatisfied requirement raises at startup;
+  the panel just reflects it).
+- **reachability** — the connectedness statement above, surfaced only where a
+  real transport exists, manifesting later as *stale values* (quality), not as
+  a badge with one meaning. Simulated devices report nothing (there is no
+  transport).
+
+Layer 2's `Transport` owns connect / send / recv / reconnect / health when it
+arrives and supplies the statement; until then the panel says nothing about
+connectivity. The Devices panel gains a **Requirements section**: each
+`net.devices` requirement (id + required commands) marked `satisfied` or
+`unbound`, making a declared-but-unsatisfied requirement visible *without*
+changing failure semantics (session still refuses to start).
 
 ---
 
@@ -119,6 +153,17 @@ the `⚠` state.
 | — | CLI: `--parts` world/net sync fix; `--machine-duration` demo knob | `00fce9c` |
 
 Full suite: **354 passing**. Branch: `dsl`.
+
+### Next increments (device panel — landed after row 4, before Layer 1)
+
+| # | What | Status |
+|---|------|--------|
+| 5 | Per-device **internal state** in the panel: `Device.describe_state()` hook → `s.devices[].state`, collapsible row block (CNC door/chuck, arm pose, gripper width) | not started |
+| 6 | **Requirements section** in the panel: `net.devices` declared id + required capabilities, marked `satisfied` / `unbound` — reflects fail-fast provisioning, never changes it. Declared side already arrives via `s.net.devices` (`net.to_dict`); the panel joins it against `s.devices` | not started |
+
+Both confirmed against the industry model in `INDUSTRY_FINDINGS.md`: state is
+device-owned (no central ledger; §1), and connectivity is transport-level so
+devices get **no** connected/disconnected badge (§2).
 
 ### The gap
 
