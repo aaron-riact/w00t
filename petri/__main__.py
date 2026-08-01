@@ -1,16 +1,13 @@
 """`python -m petri` — start the web server."""
 from __future__ import annotations
-
 import argparse
 import sys
-from types import MappingProxyType
 
 import uvicorn
 import yaml
 
 from .scenarios import list_scenarios, load_scenario
 from .server import PhaseDriver, create_app
-from .tokens import Token
 
 
 def _describe(path) -> str:
@@ -24,6 +21,7 @@ def _describe(path) -> str:
 
 def _build_world_phase_driver(
     scenario_id: str, resolver_name: str, parts: int | None,
+    machine_duration: float | None = None,
     ) -> PhaseDriver:
     """Create a WorldPhaseDriver from a scenario file and CLI flags."""
     from world import CNC, Part, Vise, World
@@ -31,16 +29,8 @@ def _build_world_phase_driver(
     from world.server_driver import WorldPhaseDriver
 
     net = load_scenario(list_scenarios()[scenario_id])
-
-    # Sync source token count to --parts if given.
     src_place = net.places.get("source")
-    if src_place is not None and parts is not None:
-        src_place.tokens = [
-            Token(data=MappingProxyType({"label": f"P{i+1}"}))
-            for i in range(parts)
-        ]
-
-    n_parts = len(src_place.tokens) if src_place else (parts or 4)
+    n_parts = parts if parts is not None else (len(src_place.tokens) if src_place else 4)
     raw_parts = [Part(f"p{i+1}") for i in range(n_parts)]
     w = World(
         # The scenario abstracts door/chuck operations: the CNC is ready to
@@ -50,7 +40,7 @@ def _build_world_phase_driver(
         source=raw_parts,
     )
     resolver = None if resolver_name == "executor" else NoopResolver()
-    return WorldPhaseDriver(w, resolver=resolver)
+    return WorldPhaseDriver(w, resolver=resolver, machine_duration=machine_duration)
 
 
 def main() -> None:
@@ -82,6 +72,11 @@ def main() -> None:
         help="override source token count (used with --resolver)",
     )
     parser.add_argument(
+        "--machine-duration", type=float, default=None,
+        help="seconds for a machine.run device command, so machining is "
+             "visible in the UI (used with --resolver; default ~instant)",
+    )
+    parser.add_argument(
         "--no-goals", action="store_true",
         help="lift every @goal gate: the decision table is still consulted, "
              "but no transition is blocked by it (equivalent to clicking the "
@@ -102,13 +97,14 @@ def main() -> None:
     phase_driver = None
     if args.resolver:
         phase_driver = _build_world_phase_driver(
-            args.scenario, args.resolver, args.parts,
+            args.scenario, args.resolver, args.parts, args.machine_duration,
         )
 
     app = create_app(
         scenario=args.scenario,
         phase_driver=phase_driver,
         goal_override=args.no_goals,
+        parts=args.parts,
     )
     print(f"\n  petri ready → http://{args.host}:{args.port}  (scenario: {args.scenario})\n")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")

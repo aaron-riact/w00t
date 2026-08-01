@@ -939,6 +939,41 @@ def test_snapshot_lists_devices_with_provider():
     assert devs["gripper1"]["bound"] is True
 
 
+def test_parts_override_syncs_engine_and_world():
+    """`parts=` must reach both the engine's initial marking and the world
+    model. A mismatch (engine keeps the YAML's 4 tokens while the world has
+    N parts) crashes the run when the world runs out of raw stock."""
+    import petri.__main__ as petri_main
+    from petri.scenarios import list_scenarios
+    from petri.server import Session, SessionConfig
+
+    scenarios = dict(list_scenarios())
+    config = SessionConfig(scenarios=scenarios, initial_scenario="torquestation_condensed")
+    driver = petri_main._build_world_phase_driver("torquestation_condensed", "executor", 2)
+    session = Session(config, phase_driver=driver, parts=2)
+
+    assert len(session.phase_driver.world.source) == 2
+    assert len(session.engine.net.places["source"].tokens) == 2
+    # Override tokens stay raw stock, so `?place.part.state=raw` conditions hold.
+    assert all(t.data["state"] == "raw" for t in session.engine.net.places["source"].tokens)
+
+    session.reset()
+    assert len(session.engine.net.places["source"].tokens) == 2
+    assert len(session.phase_driver.world.source) == 2
+
+
+def test_world_driver_machine_duration_knob():
+    """The driver forwards a machine duration so a CLI flag can slow the
+    (otherwise ~instant) machine.run command for a visible demo."""
+    from world import CNC, Part, Vise, World
+    from world.server_driver import WorldPhaseDriver
+
+    w = World(cnc=CNC(bay1=None, bay2=Vise("vB")), station=Vise("vA"), source=[])
+    assert WorldPhaseDriver(w).registry.get("machine")._duration == 0.05
+    slow = WorldPhaseDriver(w, machine_duration=1.5)
+    assert slow.registry.get("machine")._duration == 1.5
+
+
 def _minimal_command_net():
     from petri.net import (
         DeviceCommand, InputArc, OutputArc, PetriNet, Phase, Place, Ref, Transition,

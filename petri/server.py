@@ -28,7 +28,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .net import Phase, Transition
-from .scenarios import dump_scenario, list_scenarios, load_scenario
+from .scenarios import dump_scenario, list_scenarios, load_scenario, override_source_parts
 from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
 from .tokens import Token
 from device.base import (
@@ -279,9 +279,11 @@ class Session:
         config: SessionConfig,
         phase_driver: Optional[PhaseDriver] = None,
         goal_override: bool = False,
+        parts: Optional[int] = None,
     ) -> None:
         self.config = config
         self.scenario_id: str = config.initial_scenario
+        self.parts: Optional[int] = parts
         self.phase_driver: PhaseDriver = phase_driver or DefaultPhaseDriver()
         self.goal_override: bool = bool(goal_override)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
@@ -320,6 +322,7 @@ class Session:
         if scenario_id not in self.config.scenarios:
             raise HTTPException(404, f"unknown scenario: {scenario_id}")
         net = load_scenario(self.config.scenarios[scenario_id])
+        override_source_parts(net, self.parts)
         layouts = load_layout(scenario_id)
         if layouts:
             net = net.with_layout(layouts)
@@ -558,6 +561,7 @@ def create_app(
     scenario: str = "machine_tending",
     phase_driver: Optional[PhaseDriver] = None,
     goal_override: bool = False,
+    parts: Optional[int] = None,
 ) -> FastAPI:
     scenarios = list_scenarios()
     if scenario not in scenarios:
@@ -572,7 +576,9 @@ def create_app(
         await stop_pump(app.state.session)
 
     app = FastAPI(title="petri", version="0.2", lifespan=lifespan)
-    app.state.session = Session(config, phase_driver=phase_driver, goal_override=goal_override)
+    app.state.session = Session(
+        config, phase_driver=phase_driver, goal_override=goal_override, parts=parts,
+    )
 
     # ------------------------------------------------------------------ #
     # Read API                                                            #

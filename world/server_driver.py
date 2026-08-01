@@ -35,9 +35,11 @@ class WorldPhaseDriver(PhaseDriver):
         self,
         world,
         resolver: Optional[PhaseResolver] = None,
+        machine_duration: Optional[float] = None,
     ) -> None:
         self.world = world
         self._clean_world = copy.deepcopy(world)
+        self._machine_duration = machine_duration
         self.registry = self._build_registry()
         self.resolver = resolver or ExecutorResolver(self.registry)
         if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is None:
@@ -45,7 +47,8 @@ class WorldPhaseDriver(PhaseDriver):
 
     def _build_registry(self) -> DeviceRegistry:
         reg = DeviceRegistry()
-        reg.register(MachineDevice(self.world))
+        kwargs = {} if self._machine_duration is None else {"duration": self._machine_duration}
+        reg.register(MachineDevice(self.world, **kwargs))
         reg.register(ArmDevice(self.world))
         reg.register(GripperDevice("gripper1", self.world))
         reg.register(GripperDevice("gripper2", self.world))

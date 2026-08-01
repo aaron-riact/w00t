@@ -124,6 +124,25 @@ def list_scenarios(directory: Path = SCENARIO_DIR) -> Dict[str, Path]:
     return {p.stem: p for p in sorted(directory.glob(SCENARIO_GLOB))}
 
 
+def override_source_parts(net: PetriNet, parts: Optional[int]) -> None:
+    """Replace the `source` place's initial tokens with `parts` raw parts.
+
+    Lets the CLI scale a scenario's raw stock without editing the YAML.
+    No-op when `parts` is None (or the net has no `source` place). Call on
+    every net the world model and the engine are built from so the two never
+    diverge on raw-stock count.
+    """
+    if parts is None:
+        return
+    src = net.places.get("source")
+    if src is None:
+        return
+    src.tokens = [
+        Token(data=MappingProxyType({"label": f"P{i+1}", "state": "raw"}))
+        for i in range(parts)
+    ]
+
+
 # --------------------------------------------------------------------------- #
 # Builders (one per node kind — small, focused, testable)                     #
 # --------------------------------------------------------------------------- #
