@@ -11,6 +11,22 @@ class PartState(Enum):
     DONE = auto()
 
 
+# State provenance. A value the simulator computed is DERIVED; a value fed
+# back from real hardware (or set up by the operator) is OBSERVED. Missing
+# provenance means OBSERVED. The trust barrier (see `trust_error`) refuses
+# to let a real device depend on DERIVED state.
+DERIVED = "derived"
+OBSERVED = "observed"
+
+
+class CommandBlocked(Exception):
+    """A real command was refused: its preconditions touch derived state.
+
+    Unlock paths: observe the state (mark it observed), simulate the
+    interacting effect, or a logged override.
+    """
+
+
 class ArmPos(Enum):
     STATION = auto()
     CNC = auto()
@@ -48,6 +64,8 @@ class CNC:
     machining: bool = False
     bay1: Vise | None = None
     bay2: Vise | None = None
+    door: bool = False  # True = open, False = closed
+    chuck: bool = False  # True = clamped, False = released
 
     @property
     def bays_occupied(self) -> bool:
@@ -97,6 +115,91 @@ class World:
     source: list[Part] = field(default_factory=list)
     output: list[Part] = field(default_factory=list)
     arm: Arm = field(default_factory=Arm)
+    # Provenance per state path (e.g. ("cnc", "door") -> DERIVED/OBSERVED).
+    # Missing entry = OBSERVED. Maintained by the device layer: simulated
+    # adapters mark DERIVED, real device feedback marks OBSERVED.
+    provenance: dict[tuple, str] = field(default_factory=dict)
+    # Logged overrides: path -> reason. A DERIVED path with an override is
+    # allowed to gate a real command (explicit, auditable).
+    overrides: dict[tuple, str] = field(default_factory=dict)
+
+
+def mark_derived(w: World, *path: str) -> None:
+    w.provenance[path] = DERIVED
+
+
+def mark_observed(w: World, *path: str) -> None:
+    """Operator verified the state physically; clear any override."""
+    w.provenance[path] = OBSERVED
+    w.overrides.pop(path, None)
+
+
+def provenance_of(w: World, *path: str) -> str:
+    return w.provenance.get(path, OBSERVED)
+
+
+def override(w: World, *path: str, reason: str) -> None:
+    """Explicitly allow a real command to depend on this derived state."""
+    w.overrides[path] = reason
+
+
+def precondition_paths(command_name: str) -> tuple:
+    """State paths a command's preconditions consult, for the trust barrier."""
+    if command_name == "run":
+        return (("cnc", "machining"), ("cnc", "door"), ("cnc", "chuck"),
+                ("cnc", "bay1"), ("cnc", "bay2"))
+    if command_name in ("door", "chuck"):
+        return (("cnc", "machining"),)
+    if command_name in ("moveJ", "moveL"):
+        return (("arm", "state"), ("arm", "position"))
+    if command_name == "grasp":
+        return (("arm", "state"), ("arm", "position"), ("station",),
+                ("source",), ("output",), ("arm", "gripper1"),
+                ("arm", "gripper2"))
+    return ()
+
+
+def trust_error(w: World, *, real: bool, command_name: str) -> str | None:
+    """Why a *real* command may not proceed, or None if it may.
+
+    Simulated commands are never blocked. A real command is blocked if any
+    of its precondition paths is derived and not overridden. Unlock: observe
+    the state (`mark_observed`), or override it explicitly (`override`).
+    """
+    if not real:
+        return None
+    for path in precondition_paths(command_name):
+        if provenance_of(w, *path) is DERIVED and path not in w.overrides:
+            return (
+                f"{command_name} depends on derived state "
+                f"{'.'.join(path)} — observe it, simulate the interacting "
+                f"effect, or override"
+            )
+    return None
+
+
+def advance_parts(w: World) -> None:
+    """Machine every part in an occupied CNC bay one step."""
+    for bay in (w.cnc.bay1, w.cnc.bay2):
+        if bay is not None and bay.part is not None:
+            p = bay.part
+            if p.state is PartState.RAW:
+                p.state = PartState.SEMI
+            elif p.state is PartState.SEMI:
+                p.state = PartState.DONE
+
+
+def run_precondition_error(w: World) -> str | None:
+    """Why `machine.run` may not proceed, or None if it may."""
+    if w.cnc.machining:
+        return "CNC is already machining"
+    if w.cnc.door:
+        return "CNC door is open"
+    if not w.cnc.chuck:
+        return "CNC chuck is released"
+    if not w.cnc.bays_occupied:
+        return "both CNC bays must be occupied"
+    return None
 
 
 @dataclass
@@ -239,13 +342,7 @@ def step(w: World, a: Action) -> World:
     elif isinstance(a, Process):
         assert not w.cnc.machining, "CNC is already machining"
         assert w.cnc.bays_occupied, "both CNC bays must be occupied"
-        for bay in (w.cnc.bay1, w.cnc.bay2):
-            if bay is not None and bay.part is not None:
-                p = bay.part
-                if p.state is PartState.RAW:
-                    p.state = PartState.SEMI
-                elif p.state is PartState.SEMI:
-                    p.state = PartState.DONE
+        advance_parts(w)
 
     else:
         raise TypeError(f"unknown action {a!r}")

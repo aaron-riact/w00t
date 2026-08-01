@@ -1,7 +1,9 @@
 from world import (
-    World, CNC, Vise, Part, PartState, ArmPos,
+    DERIVED, OBSERVED, World, CNC, Vise, Part, PartState, ArmPos,
     step, MoveTo, PickPart, PlacePart, PickSource, PlaceOutput,
     PickVise, PlaceVise, Process,
+    advance_parts, mark_derived, mark_observed, override, provenance_of,
+    run_precondition_error, trust_error,
 )
 import pytest
 
@@ -302,3 +304,69 @@ def test_full_cycle_one_part():
     step(w, PlaceOutput(1))
     assert w.output == [raw1]
     assert w.arm.gripper1 is None
+
+
+def test_provenance_defaults_to_observed():
+    w = World(cnc=CNC())
+    assert provenance_of(w, "arm", "position") == OBSERVED
+    assert provenance_of(w, "cnc", "door") == OBSERVED
+    assert provenance_of(w, "cnc", "machining") == OBSERVED
+
+
+def test_mark_derived_observed_and_override():
+    w = World(cnc=CNC())
+    mark_derived(w, "cnc", "door")
+    assert provenance_of(w, "cnc", "door") == DERIVED
+    mark_observed(w, "cnc", "door")
+    assert provenance_of(w, "cnc", "door") == OBSERVED
+    assert w.overrides == {}
+    override(w, "cnc", "door", reason="sensor read")
+    assert provenance_of(w, "cnc", "door") == OBSERVED
+    assert w.overrides[("cnc", "door")] == "sensor read"
+
+
+def test_run_precondition_error_reports_blocking_path():
+    w = World(cnc=CNC(machining=True))
+    err = run_precondition_error(w)
+    assert err is not None and "machining" in err
+    w = World(cnc=CNC(door=True))
+    err = run_precondition_error(w)
+    assert err is not None and "door" in err
+    w = World(cnc=CNC(chuck=False))
+    err = run_precondition_error(w)
+    assert err is not None and "chuck" in err
+    w = World(cnc=CNC(bay1=Vise("v1", Part("r", PartState.RAW)),
+                      bay2=Vise("v2", Part("r2", PartState.RAW)),
+                      chuck=True))
+    assert run_precondition_error(w) is None
+
+
+def test_trust_error_only_blocks_real_devices():
+    w = World(cnc=CNC())
+    mark_derived(w, "cnc", "door")
+    msg = trust_error(w, real=True, command_name="run")
+    assert msg is not None
+    assert trust_error(w, real=False, command_name="run") is None
+    mark_observed(w, "cnc", "door")
+    assert trust_error(w, real=True, command_name="run") is None
+    mark_derived(w, "cnc", "door")
+    override(w, "cnc", "door", reason="verified by sight")
+    assert trust_error(w, real=True, command_name="run") is None
+
+
+def test_trust_error_ignores_paths_not_in_preconditions():
+    w = World(cnc=CNC())
+    mark_derived(w, "cnc", "part_count")
+    assert trust_error(w, real=True, command_name="run") is None
+
+
+def test_advance_parts_ages_bay_parts():
+    p1 = Part("r1", PartState.RAW)
+    p2 = Part("r2", PartState.SEMI)
+    w = World(cnc=CNC(bay1=Vise("vA", p1), bay2=Vise("vB", p2)))
+    advance_parts(w)
+    assert p1.state == PartState.SEMI
+    assert p2.state == PartState.DONE
+    advance_parts(w)
+    assert p1.state == PartState.DONE
+    assert p2.state == PartState.DONE
