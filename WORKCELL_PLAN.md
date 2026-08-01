@@ -1,0 +1,288 @@
+# Workcell control layer — plan (device → world model → UI)
+
+The seam the whole layer converges on:
+
+> `Device.issue(command) → CommandHandle`, with a provenance-based trust
+> barrier protecting **real** commands.
+
+The world model is the abstraction for **both** real and simulated devices.
+Simulated adapters mark state `DERIVED`; real feedback marks it `OBSERVED`.
+The trust barrier refuses a real command whose preconditions touch unobserved
+(`DERIVED`) state, unless an operator explicitly overrides it.
+
+---
+
+## Prior art & grounding
+
+### Coherence groups
+
+The "dependency grouping" question resolves to a *coherence group*: a set of
+world state that must stay mutually consistent. The codebase already encodes it
+in two places — `Group` (`petri/net.py:133`, visual) and `MacroTransition`
+(`petri/net.py:106`, presentational; children fire independently) — and its
+deepest form is the AGENTS.md model rule: *a token is "evidence of presence in a
+place"; it cannot be in two places at once*. A device is *coherent* when (1) its
+capabilities match what the net *declares* (the scenario `devices:` requirement
+block), i.e. `is_bound`; and (2) the state it reports agrees with what the world
+model believes. The Device panel is where a coherence group becomes visible:
+`● bound` / `○ unbound` is exactly *declared ↔ provisioned* coherence. Later,
+`mark_observed` from real feedback is how coherence between device-reported and
+derived state gets *repaired*.
+
+### Provenance
+
+The trust barrier is provenance-based authorization, not a magic "trusted
+device" flag. Prior art: W3C PROV-O (entities / activities / agents with
+`wasDerivedFrom` / `wasAttributedTo`) — our `DERIVED`/`OBSERVED`/`override` is a
+three-kind PROV slice; data-lineage tooling (OpenLineage, Marquez) that tags
+facts with their producing pipeline; and signed-supply-chain provenance
+(SLSA / in-toto), where a fact is trusted only if its *chain* is trusted. We
+side-step chains: one world model, one writer per fact, and a tiny explicit
+override that is *itself* provenance (logged with a reason). A real command
+whose preconditions touch `DERIVED` state is refused not because the device is
+untrusted, but because the *fact it would rely on* is unverified — the barrier
+names the path (`precondition_paths`, `world/__init__.py:162`).
+
+### OPC UA
+
+Closest industrial prior art. UA's Information Model (AddressSpace: objects,
+variables, methods) maps almost one-to-one onto our port: *methods* →
+`supported_commands()`, *variables* → world state, *object nodes* → `Device`,
+and the UA *session / SecureChannel* with re-establishment is exactly the
+`Transport` health layer (Layer 2). Companion specs are the precedent for
+standard vocabularies: OPC UA for Machinery defines states (INIT / IDLE /
+EXECUTE / COMPLETED / ABORTED) that mirror our command phases, and OPC UA for
+Robots models an operation-mode stack like our `machine`/`arm` capability split.
+A future real adapter is most naturally an OPC UA client; the Device panel is
+its AddressSpace browser.
+
+### ROS 2 Actions
+
+`Device.issue(command) → CommandHandle` with `wait()/events()/progress()/
+cancel()` is structurally a ROS 2 Action: a goal accepted, a handle that streams
+`feedback` and resolves with a terminal `result`. Prior art: the action
+server/client lifecycle (accept → execute → succeed/abort), MoveIt motion
+requests, and the monitoring UIs (`rqt`, `roslibjs`, foxglove) that show live
+goals with progress. `DeviceMonitor` awaiting `handle.wait()` then completing /
+failing the phase is the action client standing on the net side
+(`petri/server.py:133`). The panel reuses the shape foxglove/rqt use for those
+goal lists: identity, active goal + progress bar, last status.
+
+---
+
+## Device treatment, display & connectivity
+
+### How we treat devices
+
+Devices are first-class members of the world model, not sidecars: the net
+*declares* capability requirements, the registry *provisions* matching devices,
+and the panel is a *view over* `s.devices` + running instances — never a second
+source of truth (single-writer rule; the panel cannot drift because it holds no
+state). The activity line is derived from the same instances the drill-in card
+uses (`phase.command.device_id`), so the two displays cannot disagree.
+Capability enumeration is the device's own `supported_commands()`, not a
+hard-coded list.
+
+### How we show devices
+
+Each row: identity tag, the *provider* (adapter label — "world model
+(simulated)" today, transport/peer later), a status chip (`● bound` /
+`○ unbound`; `⚠ disconnected` once Layer 2 has health), capability chips, and a
+live activity line while a command phase runs. Two growth paths are anticipated
+and the row markup reserves them without forcing them: a per-device *internal
+state* block (a future `Device.describe_state()` — CNC door/chuck, arm pose,
+gripper width) and *command issuance* from the row (enumerated capabilities are,
+after all, buttons). Neither ships in the live-view increment.
+
+### How we manage connectivity
+
+Connectivity is a device attribute surfaced in the panel, not logic inside the
+trust barrier: a disconnected real device is *unavailable* (transport blocks
+`issue` → `DeviceUnavailable`, command FAILED), which is distinct from
+*untrustworthy* (barrier blocks on unobserved state). Layer 2's `Transport`
+owns connect / send / recv / reconnect / health; the panel's status chip is
+where that health lands. Provisioning stays the bind step: `is_bound` =
+declared requirement satisfied. Until a real transport exists every device is
+trivially connected; the chip and the `s.devices[]` schema already anticipate
+the `⚠` state.
+
+---
+
+## Status — delivered
+
+| # | What | Commit |
+|---|------|--------|
+| 1 | Device port (`Command`/`CommandHandle`/`Device`/`Registry`/`provision`), mock + world adapters, net device requirements | `5a98e72`, `2c2007e`, `8e83178`, `98a5412` |
+| 2 | Event-driven device execution: command phases, `DeviceMonitor`, session provisioning/dispatch | `6768341` |
+| 3 | Drill-in overlay: phase stepper + live device command card | `fff3b1a` |
+| 4 | Live Device view panel (client-only: `s.devices` + instance scan) | `5ca7240` |
+| — | CLI: `--parts` world/net sync fix; `--machine-duration` demo knob | `00fce9c` |
+
+Full suite: **354 passing**. Branch: `dsl`.
+
+### The gap
+
+The stated target — *real commands behind the trust barrier* — is **not built**.
+`world/__init__.py:162` defines `trust_error` and the provenance machinery
+(`mark_derived` / `mark_observed` / `override`), unit-tested, but with **zero
+call sites** in the runtime. `device/base.py` has no `real` concept and no
+transport; there is no real adapter to refuse. The barrier is dormant until a
+`real=True` adapter exists. Everything below is that convergence.
+
+---
+
+## Layer 1 — Wire the trust barrier into the device port
+
+**Goal:** the provenance/trust logic actually gates command issuance; a real
+adapter refuses on unobserved state and can be unblocked by observing or
+overriding.
+
+**Files:**
+- `device/base.py`
+- `device/world.py`
+- `world/__init__.py` (no change expected; check)
+- `tests/test_device_world.py`, `tests/test_server.py`
+
+**Changes:**
+1. `Device.__init__` gains `is_real: bool = False`, stored as `self.is_real`,
+   and surfaced as `provider` stays a label; add `real` to the snapshot device
+   entry in `petri/server.py::snapshot()`.
+2. Add a `_trust_error(self, command) -> Optional[str]` hook on `Device`
+   (default `None`). `issue()` runs it after `_check_command`; a non-`None`
+   result fails the handle immediately via the existing `handle._fail(msg)`
+   path (same shape as `WorldDevice`'s precondition rejection — a refused
+   command is a `FAILED` command, visible as `inst.error` in the UI).
+3. `WorldDevice` (subclass of `Device`) implements `_trust_error` only when
+   `is_real`: `return trust_error(self.world, real=True, command_name=command.name)`.
+   Simulated adapters stay `is_real=False` → never blocked (current behaviour,
+   guaranteed by the existing `if not real: return None` in `trust_error`).
+4. Real adapters are `WorldDevice(..., is_real=True)` — the precondition +
+   provenance gates both live in one path.
+
+**Tests:**
+- A `real=True` world adapter refuses `machine.run` while `cnc.machining` is
+  `DERIVED` (handle FAILED, message mentions the derived path).
+- Same adapter succeeds after `mark_observed(w, "cnc", "machining")`.
+- Same adapter succeeds after `override(w, "cnc", "machining", reason=...)`.
+- A simulated adapter is never refused under identical state.
+- `snapshot()["devices"]` includes `real: bool`.
+
+**Demo:** unit test only (no real transport yet) — refusal is proven in the
+runtime, not just as a pure function.
+
+---
+
+## Layer 2 — Transport-backed real adapter
+
+**Goal:** a device that issues commands through an actual I/O channel and
+streams feedback that marks world state `OBSERVED` — the first concrete
+`real=True` device. Starts as a network/mock-transport so it is runnable with
+no hardware, while exercising auth/retry/reconnect (the `base.py` docstring's
+"host owns transport connections").
+
+**Files (new unless noted):**
+- `device/transport.py` — `Transport` abstraction: `connect()`,
+  `send(payload)`, `recv() -> asyncio stream`, reconnect/retry policy,
+  health state.
+- `device/network.py` — `NetworkDevice(WorldDevice, is_real=True)`:
+  maps a command → transport message, waits for ack/feedback, publishes
+  progress, and on completion calls `mark_observed(w, ...)` for the paths the
+  feedback verifies (e.g. `("cnc", "machining")`, `("arm", "position")`).
+- `tests/test_device_network.py` — in-process fake peer (asyncio server)
+  asserting: command round-trip, progress events, OBSERVED marking on ack,
+  and refusal on unobserved state (Layer 1) before any byte leaves the host.
+
+**Changes:**
+1. `NetworkDevice._do_issue` becomes async over the transport (like
+   `WorldDevice._drive`), publishing progress and marking observed on
+   completion.
+2. A `--device transport` CLI/driver mode: `_build_world_phase_driver` swaps
+   the simulated registry for a registry whose `machine`/`arm`/`gripper` are
+   `NetworkDevice`s pointed at a demo peer (uvicorn-side asyncio task or a
+   `--fake-peer` subcommand). `torquestation_condensed` runs to completion
+   over the network path with `real=True` enforced.
+
+**Tests / demo:** full scenario completion over the fake transport; a kill-the-
+peer mid-run shows reconnect + `FAILED` surfaced via `inst.error`.
+
+---
+
+## Layer 3 — Devices panel: operator verification
+
+**Goal:** (the live Device view from the delivered table is done) operators can
+unlock the trust barrier by confirming physical state (`mark_observed`) — the
+barrier's human-in-the-loop path.
+
+**Files:**
+- `petri/server.py` — `POST /api/observe {path: [..]}`.
+- `world/server_driver.py` — `WorldPhaseDriver.observe(*path)` →
+  `mark_observed(self.world, *path)`; base `PhaseDriver.observe` no-op.
+
+**Changes:**
+1. Observe endpoint resolves a driver hook; world driver marks observed and
+   clears any override (`mark_observed` already does both). The refusal state
+   then clears live (snapshot re-push).
+2. Wire the button through the existing click-delegation pattern; keep the
+   confirm-in-details button (manual phases) untouched.
+
+**Tests:** endpoint marks observed on the driver's world; snapshot reflects it;
+the drill-in device card / refused error clears on the next run.
+
+**Demo:** with a `--sim-trust` (Layer 5) mode, run machining, watch the command
+refused, click "Observe", re-run, it succeeds — the full barrier UX without
+hardware.
+
+---
+
+## Layer 4 — Provenance visualization
+
+**Goal:** show *why* a real command is allowed or refused: which world state is
+DERIVED vs OBSERVED vs overridden.
+
+**Files:**
+- `world/server_driver.py` — `enrich_snapshot` adds `world.provenance` (list
+  of `{path, kind, override_reason?}`) from `w.provenance`/`w.overrides`.
+- `petri/static/app.js` / `style.css` — small badges per world row
+  (vises/machining/arm): DERIVED (amber), OBSERVED (green), overridden (blue).
+- Tooltip/row in the device card shows the paths the active command consults
+  (`precondition_paths`) and their current provenance.
+
+**Tests:** snapshot carries the provenance map; UI renders badges (node
+`--check` + a smoke render assertion if present).
+
+---
+
+## Layer 5 — Sim-side trust testing mode
+
+**Goal:** exercise the refusal/observe UX end-to-end before any hardware.
+
+**Changes:**
+- `WorldPhaseDriver(..., trust_sim: bool = False)`: when set, simulated
+  adapters behave as `real=True` for the barrier only (report or block;
+  default report → log a `TRUST` line so a demo can show refusals without
+  blocking a headless run).
+- CLI `--sim-trust` flag threads into `_build_world_phase_driver`.
+
+**Tests / demo:** `torquestation_condensed --sim-trust` refuses `machine.run`
+until observed; combined with Layer 3 + 4 this is the full demo.
+
+---
+
+## Verification
+
+- `node --check petri/static/app.js`
+- `.venv/bin/python -m pytest tests/ -q`
+- Headless demo: `python -m petri --scenario torquestation_condensed
+  --resolver executor --parts 2 --machine-duration 2` completes (2 → output).
+- Layer 5 demo doubles as the operator-facing trust demo.
+
+## Out of scope (separate threads, not this plan)
+
+- `asm/` planner/repair, `dsl/` checker/oracle, `beyond/` async transitions.
+- Physical hardware drivers beyond the mock transport.
+
+## Ordering
+
+Layers build in order; each is independently testable and demoable. 1 is the
+prerequisite for 2–5. 3 and 4 are pure UI/endpoint work that can land with 1.
+5 is the demo glue.
