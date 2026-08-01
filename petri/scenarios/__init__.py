@@ -37,8 +37,8 @@ import yaml
 from ruamel.yaml import YAML
 
 from ..net import (
-    GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, Pack,
-    PetriNet, Phase, Place, Ref, Transition,
+    GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, OutputExpr,
+    Pack, PetriNet, Phase, Place, Ref, StateTransition, Transition,
 )
 from ..tokens import ResourceToken, Token
 
@@ -202,9 +202,34 @@ def _build_input_arc(spec: Mapping[str, Any]) -> InputArc:
     )
 
 
+def _parse_transition(spec: Mapping[str, Any]) -> StateTransition:
+    """Parse `{ref: p, state: {raw: semi, ...}}` — a ref plus exactly one
+    attribute-transition table."""
+    attrs = [k for k, v in spec.items() if k != "ref" and isinstance(v, dict)]
+    if len(attrs) != 1:
+        raise ScenarioLoadError(
+            f"state transition must have a ref and exactly one attribute "
+            f"table, got {dict(spec)}")
+    attr = str(attrs[0])
+    table = spec[attr]
+    if not isinstance(table, dict):
+        raise ScenarioLoadError(
+            f"state transition table for {attr!r} must be a dict, "
+            f"got {type(table).__name__}: {table}")
+    return StateTransition(
+        ref=str(spec.get("ref", "")),
+        attr=attr,
+        table={str(k): str(v) for k, v in table.items()},
+    )
+
+
 def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
     if "ref" in spec:
-        expr = Ref(str(spec["ref"]))
+        expr: OutputExpr
+        if any(isinstance(v, dict) for k, v in spec.items() if k != "ref"):
+            expr = _parse_transition(spec)
+        else:
+            expr = Ref(str(spec["ref"]))
     elif "pack" in spec:
         raw = spec["pack"]
         if isinstance(raw, list):
@@ -220,6 +245,8 @@ def _build_output_arc(spec: Mapping[str, Any]) -> OutputArc:
             for k, v in raw.items():
                 if isinstance(v, list):
                     roles[str(k)] = tuple(str(x) for x in v)
+                elif isinstance(v, dict):
+                    roles[str(k)] = _parse_transition(v)
                 else:
                     roles[str(k)] = str(v)
         else:

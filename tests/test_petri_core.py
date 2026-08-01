@@ -5,8 +5,8 @@ import pytest
 
 from petri import (
     Flow, GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc,
-    Pack, PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken, Token,
-    Transition, FirstAvailable, RandomChoice, RoundRobin,
+    Pack, PetriNet, PetriEngine, Phase, Place, Ref, ResourcePool, ResourceToken, StateTransition,
+    Token, Transition, FirstAvailable, RandomChoice, RoundRobin,
     consume, emit, emit_pack, pack,
 )
 
@@ -424,6 +424,119 @@ def test_pack_fallback_serialises_as_list() -> None:
     net = _machine_process_net()
     d = net.transitions["process"].produce[0].to_dict()
     assert d["expr"]["pack"]["donepart"] == ["semipart", "donepart"]
+
+
+# --------------------------------------------------------------------------- #
+# State transition — attribute transition table on a pack role                #
+# --------------------------------------------------------------------------- #
+
+def _machine_state_net() -> PetriNet:
+    """process re-packs {vise, part} advancing part's state raw→semi→done."""
+    f = Flow()
+    f.place("machine", capacity=1)
+    f.transition(
+        "process",
+        consume=[InputArc(
+            "machine", "v",
+            unpack={"vise": "vise", "part": "part"},
+            optional_roles={"part"},
+        )],
+        produce=[OutputArc(
+            "machine",
+            Pack(roles={
+                "vise": "vise",
+                "part": StateTransition(
+                    "part", table={"raw": "semi", "semi": "done", "done": "done"}),
+            }),
+        )],
+    )
+    return f.build()
+
+
+def test_state_transition_advances_raw_to_semi() -> None:
+    net = _machine_state_net()
+    raw = Token(kind="part", data={"label": "R", "state": "raw"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"), "part": raw}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    tok = net.places["machine"].tokens[0]
+    assert tok.parts["part"].data["state"] == "semi"
+    assert tok.parts["part"].id == raw.id  # same part, advanced in place
+
+
+def test_state_transition_advances_semi_to_done() -> None:
+    net = _machine_state_net()
+    semi = Token(kind="part", data={"label": "S", "state": "semi"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"), "part": semi}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    assert net.places["machine"].tokens[0].parts["part"].data["state"] == "done"
+
+
+def test_state_transition_keeps_done_done() -> None:
+    net = _machine_state_net()
+    done = Token(kind="part", data={"label": "D", "state": "done"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"), "part": done}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    assert net.places["machine"].tokens[0].parts["part"].data["state"] == "done"
+
+
+def test_state_transition_leaves_unknown_state_as_is() -> None:
+    net = _machine_state_net()
+    odd = Token(kind="part", data={"label": "O", "state": "polished"})
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1"), "part": odd}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    assert net.places["machine"].tokens[0].parts["part"].data["state"] == "polished"
+
+
+def test_state_transition_omits_role_when_part_absent() -> None:
+    net = _machine_state_net()
+    net.places["machine"].add(pack({"vise": ResourceToken("vise", "V1")}))
+    eng = PetriEngine(net)
+    eng.fire("process"); eng.tick()
+    tok = net.places["machine"].tokens[0]
+    assert set(tok.parts) == {"vise"}
+
+
+def test_state_transition_serialises_nested_in_pack() -> None:
+    net = _machine_state_net()
+    d = net.transitions["process"].produce[0].to_dict()
+    assert d["expr"]["pack"]["part"] == {
+        "ref": "part", "state": {"raw": "semi", "semi": "done", "done": "done"}}
+
+
+def test_state_transition_validate_unbound_ref() -> None:
+    f = Flow()
+    f.place("machine")
+    with pytest.raises(ValueError):
+        f.transition(
+            "process",
+            consume=[InputArc("machine", "v", unpack={"vise": "vise"})],
+            produce=[OutputArc(
+                "machine", Pack(roles={"part": StateTransition("ghost", table={"a": "b"})}))],
+        )
+
+
+def test_state_transition_custom_attr() -> None:
+    f = Flow()
+    f.place("machine", capacity=1)
+    f.transition(
+        "process",
+        consume=[InputArc("machine", "v", unpack={"part": "part"},
+                          optional_roles={"part"})],
+        produce=[OutputArc(
+            "machine",
+            Pack(roles={"part": StateTransition("part", attr="tolerance",
+                                                table={"0.5": "0.1"})}),
+        )],
+    )
+    f.net.places["machine"].add(
+        pack({"part": Token(kind="part", data={"tolerance": "0.5"})}))
+    eng = PetriEngine(f.build())
+    eng.fire("process"); eng.tick()
+    assert f.net.places["machine"].tokens[0].parts["part"].data["tolerance"] == "0.1"
 
 
 # --------------------------------------------------------------------------- #

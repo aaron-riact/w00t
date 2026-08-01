@@ -14,7 +14,7 @@ Layers:
 from .tokens import Token, ResourceToken, pack
 from .net import (
     GoalRule, Group, MacroTransition, MergeNode, Place, Transition, PetriNet, Phase,
-    NodeLayout, InputArc, OutputArc, Ref, Pack,
+    NodeLayout, InputArc, OutputArc, Ref, Pack, StateTransition,
 )
 from .engine import PetriEngine, TransitionInstance, InstanceState
 from .events import Event, EventLog
@@ -24,7 +24,7 @@ from .scheduler import Scheduler, FirstAvailable, RandomChoice, RoundRobin
 __all__ = [
     "Token", "ResourceToken", "pack",
     "GoalRule", "Group", "MacroTransition", "MergeNode", "Place", "Transition", "PetriNet", "Phase", "NodeLayout",
-    "InputArc", "OutputArc", "Ref", "Pack",
+    "InputArc", "OutputArc", "Ref", "Pack", "StateTransition",
     "PetriEngine", "TransitionInstance", "InstanceState",
     "Event", "EventLog",
     "Flow", "ResourcePool", "consume", "emit", "emit_pack",

@@ -266,6 +266,46 @@ marking:
     assert set(tok.parts) == {"vise"}
 
 
+def test_state_transition_loads_from_yaml(tmp_path: Path) -> None:
+    yaml_text = """
+name: state_transition
+places:
+  machine: {capacity: 1}
+transitions:
+  process:
+    consume:
+      - {place: machine, bind: v, unpack: {vise: vise, "?part": part}}
+    produce:
+      - {place: machine,
+         pack: {vise: vise, part: {ref: part, state: {raw: semi, semi: done, done: done}}}}
+marking:
+  machine:
+    - parts:
+        vise: {resource: vise, id: V1}
+        part: {label: P1, state: raw}
+"""
+    dst = tmp_path / "state_transition.yaml"
+    dst.write_text(yaml_text)
+    from petri import Pack, StateTransition
+    net = load_scenario(dst)
+    expr = net.transitions["process"].produce[0].expr
+    assert isinstance(expr, Pack)
+    role = expr.roles["part"]
+    assert isinstance(role, StateTransition)
+    assert role.table == {"raw": "semi", "semi": "done", "done": "done"}
+
+    eng = PetriEngine(net)
+    inst = eng.fire("process")
+    eng.tick()
+    assert inst.state.value == "done"
+    tok = net.places["machine"].tokens[0]
+    assert tok.parts["part"].data["state"] == "semi"  # raw advanced to semi
+
+    d = net.to_dict()
+    assert d["transitions"][0]["produce"][0]["expr"]["pack"]["part"] == {
+        "ref": "part", "state": {"raw": "semi", "semi": "done", "done": "done"}}
+
+
 def test_macro_transitions_load_from_yaml(tmp_path: Path) -> None:
     yaml_text = """
 name: macro_test

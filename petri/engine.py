@@ -16,7 +16,7 @@ import uuid
 from .events import Event, EventLog
 from .net import (
     InputArc, MergeNode, OutputArc, Pack, PetriNet, Phase, Place, Ref,
-    Transition,
+    StateTransition, Transition,
 )
 from .tokens import ResourceToken, Token, pack as pack_tokens
 
@@ -662,15 +662,41 @@ class PetriEngine:
         return tok
 
     @staticmethod
+    def _apply_transition(
+        expr: StateTransition, binding: Mapping[str, Token],
+    ) -> Optional[Token]:
+        """Advance the bound token's attribute through the transition table.
+        Absent attribute or unknown current value leaves it untouched."""
+        if expr.ref.split(".")[0] not in binding:
+            return None  # optional role was absent — skip the role
+        tok = PetriEngine._resolve_var(expr.ref, binding)
+        current = tok.data.get(expr.attr)
+        nxt = expr.table.get(current) if current is not None else None
+        if nxt is None:
+            return tok
+        return tok.with_data(**{expr.attr: nxt})
+
+    @staticmethod
     def _materialise(arc: OutputArc, binding: Mapping[str, Token]) -> Token:
         if isinstance(arc.expr, Ref):
             return PetriEngine._resolve_var(arc.expr.name, binding)
+        if isinstance(arc.expr, StateTransition):
+            tok = PetriEngine._apply_transition(arc.expr, binding)
+            if tok is None:
+                raise KeyError(f"state transition {arc.expr.ref!r} is not bound")
+            return tok
         # Pack: build a composite from bound variables.  Skip roles whose
         # variable is absent (e.g. an optional unpack role was missing).
         # A tuple of variables means "first one that is bound wins" — the
         # pass-through fallback keeps prior content when nothing advanced.
+        # A StateTransition advances one attribute of the bound token.
         items: Dict[str, Token] = {}
         for role, var in arc.expr.roles.items():
+            if isinstance(var, StateTransition):
+                tok = PetriEngine._apply_transition(var, binding)
+                if tok is not None:
+                    items[role] = tok
+                continue
             candidates = var if isinstance(var, tuple) else (var,)
             for cand in candidates:
                 if cand.split(".")[0] in binding:

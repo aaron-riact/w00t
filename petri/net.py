@@ -152,17 +152,33 @@ class Ref:
 class Pack:
     """Emit a composite token whose roles map to bound variable names.
 
-    `roles` is a dict mapping role name → variable name, or → a tuple of
+    `roles` is a dict mapping role name → variable name, → a tuple of
     variable names meaning "first one that is bound wins" (pass-through
-    fallback: the role keeps its previous value if nothing advanced).
+    fallback: the role keeps its previous value if nothing advanced), or
+    → a `StateTransition` advancing one attribute of the bound token.
     When the role and variable names are identical, serialise as a
     list for readability (backward-compatible YAML).
     """
-    roles: Dict[str, Union[str, Tuple[str, ...]]] = field(default_factory=dict)
+    roles: Dict[str, Union[str, Tuple[str, ...], "StateTransition"]] = field(default_factory=dict)
     kind: str = "composite"
 
 
-OutputExpr = Union[Ref, Pack]
+@dataclass(frozen=True)
+class StateTransition:
+    """Emit the token bound to `ref` with an attribute advanced through a
+    transition table: table[current] → next; a missing key (or absent
+    attribute) leaves the value untouched.
+
+    `attr` defaults to "state". Rides either as a top-level output
+    expression or as a pack-role value, e.g.
+    `part: {ref: p, state: {raw: semi, semi: done, done: done}}`.
+    """
+    ref: str
+    attr: str = "state"
+    table: Mapping[str, str] = field(default_factory=dict)
+
+
+OutputExpr = Union[Ref, Pack, StateTransition]
 
 
 # --------------------------------------------------------------------------- #
@@ -233,6 +249,8 @@ class OutputArc:
     def to_dict(self) -> Dict[str, Any]:
         if isinstance(self.expr, Ref):
             e: Dict[str, Any] = {"ref": self.expr.name}
+        elif isinstance(self.expr, StateTransition):
+            e = {**{"ref": self.expr.ref}, self.expr.attr: dict(self.expr.table)}
         else:
             roles = self.expr.roles
             if all(k == v for k, v in roles.items()):
@@ -240,7 +258,9 @@ class OutputArc:
             else:
                 e = {
                     "pack": {
-                        k: (list(v) if isinstance(v, tuple) else v)
+                        k: ({"ref": v.ref, v.attr: dict(v.table)}
+                            if isinstance(v, StateTransition)
+                            else (list(v) if isinstance(v, tuple) else v))
                         for k, v in roles.items()
                     },
                     "kind": self.expr.kind,
@@ -355,10 +375,20 @@ class Transition:
                         f"transition {self.id!r}: output ref {a.expr.name!r} "
                         f"is not bound by any input arc"
                     )
+            elif isinstance(a.expr, StateTransition):
+                base = a.expr.ref.split(".")[0]
+                if base not in bound:
+                    raise ValueError(
+                        f"transition {self.id!r}: state transition {a.expr.ref!r} "
+                        f"is not bound by any input arc"
+                    )
             else:
                 candidates: List[str] = []
                 for var in a.expr.roles.values():
-                    candidates.extend(var if isinstance(var, tuple) else (var,))
+                    if isinstance(var, StateTransition):
+                        candidates.append(var.ref)
+                    else:
+                        candidates.extend(var if isinstance(var, tuple) else (var,))
                 missing = [
                     var for var in candidates
                     if var.split(".")[0] not in bound
