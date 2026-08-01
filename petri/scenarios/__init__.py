@@ -99,6 +99,16 @@ def load_scenario(path: Path) -> PetriNet:
             raise ScenarioLoadError(f"goal rule must have 'when' and 'goal': {rule}")
         net.goals.append(GoalRule(when=str(rule["when"]), goal=str(rule["goal"])))
 
+    raw_devices = raw.get("devices")
+    if raw_devices is None:
+        raw_devices = {}
+    if not isinstance(raw_devices, Mapping):
+        raise ScenarioLoadError(
+            f"devices must be a mapping of device id to command list, "
+            f"got {type(raw_devices).__name__}: {raw_devices}")
+    for did, commands in raw_devices.items():
+        net.devices[str(did)] = {str(c) for c in commands}
+
     # Apply initial marking after structure is in place.
     for pid, tokens in (raw.get("marking") or {}).items():
         if pid not in net.places:
