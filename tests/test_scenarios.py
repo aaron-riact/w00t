@@ -478,5 +478,43 @@ def test_goals_net_completes_without_deadlock(sched, pose: str) -> None:
     # Every raw part that left source reaches the output bin.
     assert len(net.places["output"].tokens) == 4
     assert len(net.places["source"].tokens) == 0
+    # Only done parts may reach the output — place_done is per-token.
+    assert all(t.data.get("state") == "done"
+               for t in net.places["output"].tokens)
     # Completion is real quiescence, not a 2000-tick stall.
     assert eng.clock < 2000
+
+
+def test_goals_net_executor_driver_output_only_done() -> None:
+    """Driven through the executor world, the goals net completes and only
+    done parts reach the output (no semi placement, no desync/hang)."""
+    from world import CNC, Part, Vise, World
+    from world.petri_driver import ExecutorResolver, PetriWorldDriver
+
+    net = load_scenario(SCENARIOS["torquestation_goals"])
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=[Part(f"p{i+1}") for i in range(4)],
+    )
+    driver = PetriWorldDriver(net, w, resolver=ExecutorResolver(),
+                              scheduler=FirstAvailable())
+    quiet = 0
+    for _ in range(2000):
+        fired = driver.step()
+        running = any(i.state.value == "running"
+                      for i in driver.engine.instances.values())
+        if fired is None and not running:
+            quiet += 1
+            if quiet >= 8:
+                break
+        else:
+            quiet = 0
+    else:
+        raise RuntimeError("scenario did not finish in time")
+
+    assert len(net.places["output"].tokens) == 4
+    assert all(t.data.get("state") == "done"
+               for t in net.places["output"].tokens)
+    assert len(w.output) == 4
+    assert all(p.state.name == "DONE" for p in w.output)

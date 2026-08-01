@@ -6,7 +6,8 @@ description: |
   Part state rides on the token attribute `state` (raw / semi / done):
   raw stock enters as `state: raw`, do_machine advances it through the
   transition table {raw: semi, semi: done, done: done}, and conditions
-  query it with ?place.part.state=<value>.
+  query it with ?place.part.state=<value> (any token in the place) or
+  $part.state=<value> (the part token being consumed).
 
   Transitions carry only PHYSICAL conditions — what the robot and machine
   can physically do in the current state, allowing all sane possibilities:
@@ -153,7 +154,7 @@ transitions:
     x: 340
     y: -10
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
-    condition: "?station.vise=V2, ?!station.part, ?holding.part.state=semi, @goal V2_IN"
+    condition: "?station.vise=V2, ?!station.part, $part.state=semi, @goal V2_IN"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
       - {place: station,      bind: base, unpack: {vise: vise, "?part": part}}
@@ -168,7 +169,7 @@ transitions:
     x: 750
     y: 320
     phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
-    condition: "?holding.part.state=done, @goal V2_OUT"
+    condition: "$part.state=done, @goal V2_OUT"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
       - {place: robot_free,   bind: robot}
