@@ -1,10 +1,27 @@
 # Goal-based scheduler
 
+Part state in the goal nets is a per-scenario convention: parts carry a
+`state` attribute (`raw` / `semi` / `done`) on their token `data`.  Raw
+stock enters as `state: raw`; `do_machine` advances the attribute through
+a transition table on its output arc —
+
+```yaml
+produce:
+  - {place: machine_v1,
+     pack: {vise: vise1, part: {ref: part1, state: {raw: semi, semi: done, done: done}}}}
+```
+
+— and conditions query it with `?place.part.state=<value>`.  The engine
+treats `state` as any other attribute: it never interprets the values,
+so the vocabulary is entirely the scenario's.  The `done: done` row makes
+re-processing a finished part idempotent (previously the `donepart:
+[semipart, donepart]` pack fallback).
+
 The torquestation choreography was originally enforced by conditions that
 had drifted into "must be true at any time" global predicates
-(`holding, !gripper_free`, `?!machine_v1.semipart`, `!source`,
-`?!station.*`).  Every transition encoded "is this the right moment for me
-to fire?" — a scheduling decision dressed up as a resource check.
+(`holding, !gripper_free`, `?!machine_v1.part.state=semi`, `!source`,
+`?!station.part`).  Every transition encoded "is this the right moment for
+me to fire?" — a scheduling decision dressed up as a resource check.
 
 The fix: **split the two questions a transition asks.**
 
@@ -23,11 +40,11 @@ The fix: **split the two questions a transition asks.**
 
 `unload_V1`/`unload_V2` — the vise can leave the CNC whenever the station is
 free (`!station`).  `pick` — a raw part can enter any empty vise at the
-station (`?station.vise, ?!station.part, ?!station.semipart,
-?!station.donepart`).  `load` — a vise at the station can move into its free
-spindle (`?station.vise=V1, ?!machine_v1.vise=V1 | …`).  `pick_part` — any
-part can be lifted off a vise.  `place_held`/`place_done` — a held part can
-be placed.  `do_machine` — the CNC cuts whenever both spindles hold a vise.
+station (`?station.vise, ?!station.part`).  `load` — a vise at the station
+can move into its free spindle (`?station.vise=V1, ?!machine_v1.vise=V1 |
+…`).  `pick_part` — any part can be lifted off a vise.  `place_held`/
+`place_done` — a held part can be placed.  `do_machine` — the CNC cuts
+whenever both spindles hold a vise.
 
 No strategic cross-lane predicates survive here.
 
@@ -38,9 +55,9 @@ predicate (`when`) producing a goal value:
 
 ```yaml
 goals:
-  - when: "?machine_v2.donepart, !station | ?station.donepart, ?station.vise=V2, gripper_free | ?holding.donepart"
+  - when: "?machine_v2.part.state=done, !station | ?station.part.state=done, ?station.vise=V2, gripper_free | ?holding.part.state=done"
     goal: V2_OUT
-  - when: "?holding.semipart, ?station.vise=V2, ?!station.part, ?!station.semipart, ?!station.donepart | …"
+  - when: "?holding.part.state=semi, ?station.vise=V2, ?!station.part | …"
     goal: V2_IN
   - …
 ```
@@ -68,6 +85,9 @@ Rules may only inspect *places*, never binding variables.  Terms:
   under `role`.
 - `?place.role=ID` / `?!place.role=ID` — the part under `role` is / is not a
   specific resource (`?station.vise=V1`) or a labelled part.
+- `?place.role.attr=value` / `?!place.role.attr=value` — the part under
+  `role` has `data[attr] == value` (`?machine_v1.part.state=semi`).  `attr`
+  is any token attribute; state is just the first, most-used one.
 
 ## Tending choreography in `torquestation_goals`
 
@@ -98,9 +118,9 @@ is unavoidable (the station must clear so V2 can be fed).
 The `MACHINE` gate is essential: an ungated `do_machine` fires on empty
 vises forever after the run completes.  Requiring "V1 carries no semi"
 keeps lane discipline — V1's semi is extracted and fed to V2 rather than
-cut to done in place — while the pack fallback (`donepart: [semipart,
-donepart]`) preserves an existing done part on V2 when a cut advances
-nothing there.
+cut to done in place — while the state transition table
+(`{raw: semi, semi: done, done: done}`) advances whatever a spindle holds
+and leaves an existing done part done.
 
 ## Validation
 
