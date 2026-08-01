@@ -89,6 +89,14 @@ Rules may only inspect *places*, never binding variables.  Terms:
   `role` has `data[attr] == value` (`?machine_v1.part.state=semi`).  `attr`
   is any token attribute; state is just the first, most-used one.
 
+Transition conditions may also reference *binding variables* — the tokens
+a transition is about to consume.  `$` always means "the bound token":
+`$var ID` matches the resource identity, and `$var.attr=value` requires
+`data[attr] == value` on that exact token.  This is **per-token**, unlike
+the `?place.role.attr=value` form which is existential over the whole
+place.  It is what lets `place_done` (condition `$part.state=done`)
+consume only a done part even when `holding` holds a semi alongside it.
+
 ## Tending choreography in `torquestation_goals`
 
 V1 is the first-pass lane (raw→semi), V2 the second-pass lane (semi→done).
