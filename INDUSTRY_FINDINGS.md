@@ -147,19 +147,23 @@ change is only the stamp-at-write reframing of the existing `mark_derived` /
 
 ## 4. Capabilities vs skills vs services (the AAS Capability-Skill-Service model)
 
-How Industry 4.0 decomposes "a device can do X":
+How Industry 4.0 decomposes "a device can do X" (the IDTA submodels, DFKI/KIT;
+the formal CSS/CaSkMan ontology):
 
-- **Capability** — *what* the device can do, independent of how (a reusable
-  description: e.g. "pick and place", "machining"). This is the WoT `Action`
-  and ros_control's **command interface**.
-- **Skill** — *how* the capability is realized (a procedure/recipe, possibly
-  data-driven, e.g. a MoveIt motion plan or a PLCopen motion command).
-- **Service** — the *instantiated execution* of a skill on a concrete asset
-  (a running command, with progress and result).
+- **Capability** — *what* a resource can do: declarative, reusable, with typed
+  inputs/outputs and preconditions/effects (VDI 3682 process flows). This is the
+  WoT `Action` and ros_control's **command interface**.
+- **Skill** — the *executable realization* of a capability: exposes a state
+  machine and parameters, possibly data-driven (a MoveIt motion plan, a PLCopen
+  motion command, a recipe).
+- **Service** — the *concrete endpoint/operation* where a skill runs on a
+  specific asset (a running command, with progress and result).
 
 This is the C/S/S work from Köcher, Hildebrandt & Ruskowski (IEEE ETFA 2024,
-"Mapping of OPC UA FX to AAS and the Capability/Skill/Service Model") and the
-W3C WoT Action Affordance (input/output data schemas, time-consuming invocation).
+"Mapping of OPC UA FX to AAS and the Capability/Skill/Service Model"), the W3C
+WoT Action Affordance (input/output data schemas, time-consuming invocation),
+and the newer "Toward a Mapping of Capability and Skill Models using AAS"
+(arxiv) bridging OPC UA skills, AAS submodels, and the ontology.
 
 ## 5. Effects are world primitives, not scenario predicates
 
@@ -199,16 +203,21 @@ the *skill*, the `CommandHandle` is the *service*.
   joint-space motion; the planner is a separate layer from the device's
   capability. The net asks for an effect; the *how* (trajectory, joint state) is
   the device/skill layer — not the net's concern.
-- **PLCopen motion** (`MC_MoveDirect`, `MC_MoveLinear`, `MC_GearIn`…) is the
-  canonical command vocabulary a real motion device would expose, and the
-  precedent for "commands differ by constraint kind, not by effect."
+- **PLCopen motion** (`MC_MoveDirect`, `MC_MoveLinear`, `MC_MoveAbsolute`,
+  `MC_GearIn`…) is the canonical command vocabulary a real motion device would
+  expose, with standard inputs/outputs per verb (`Position`/`Velocity` →
+  `Done`/`Busy`/`ErrorID`), and the precedent for "commands differ by
+  constraint kind, not by effect."
 
 ## 7. State machines that look like ours
 
 - **OPC UA for Machinery** defines device states INIT / IDLE / EXECUTE /
   COMPLETED / ABORTED — a mirror of our command phases (ACCEPTED / RUNNING /
   SUCCEEDED / FAILED / CANCELED), and OPC UA for Robots models an operation-mode
-  stack like our `machine`/`arm` capability split.
+  stack like our `machine`/`arm` capability split. Companion specs include the
+  newer Skills (VDMA) — skills as executable capability instances with
+  parameters and a state machine — and UA for AAS, which maps the AAS
+  Capability/Skill/Service model onto the UA address space.
 - **ROS 2 Actions** are the protocol twin of `Device.issue(command) →
   CommandHandle`: goal accepted → feedback stream → terminal result, with
   cancel. Our `DeviceMonitor` awaiting `handle.wait()` is the action client.
@@ -247,7 +256,8 @@ is a view, never a second source of truth.
 - OPC UA Part 81 (UAFX Connecting Devices), Part 82 (Machinery), Part 85
   (Robots), OPC UA for WoT Binding (OPC-10101) — reference.opcfoundation.org
 - Köcher, Hildebrandt, Ruskowski, "Mapping of OPC UA FX to AAS and the
-  Capability/Skill/Service Model", IEEE ETFA 2024
+  Capability/Skill/Service Model", IEEE ETFA 2024; "Toward a Mapping of
+  Capability and Skill Models using AAS" (arxiv)
 - ros_control (command/state interfaces), MoveIt, PLCopen motion control
 - ROS 2 Actions — docs.ros.org
 - Zigbee2MQTT device availability — zigbee2mqtt.io
