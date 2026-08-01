@@ -1790,6 +1790,72 @@ def test_place_held_blocked_when_only_donepart_in_holding() -> None:
     assert len(eng.enabled_transitions()) == 0  # no semipart in holding
 
 
+def _attribute_gate_net(state: str | None = None, extra: dict | None = None) -> PetriEngine:
+    """A single machine place holding a composite {part} with the given
+    state/extra data, gated by a condition. Returns (engine, transition)."""
+    data = {}
+    if state is not None:
+        data["state"] = state
+    if extra:
+        data.update(extra)
+    f = Flow()
+    f.place("machine")
+    f.net.places["machine"].add(pack({"part": Token(kind="part", data=data)}))
+    f.net.add_transition(Transition(
+        id="t",
+        consume=[InputArc(place="machine", bind="m",
+                          unpack={"part": "part"},
+                          optional_roles={"part"})],
+        produce=[OutputArc(place="machine", expr=Pack(roles={"part": "part"}))],
+    ))
+    return PetriEngine(f.build())
+
+
+def test_condition_attr_state_matches_semi() -> None:
+    eng = _attribute_gate_net(state="semi")
+    eng.net.transitions["t"].condition = "?machine.part.state=semi"
+    assert len(eng.enabled_transitions()) == 1
+
+
+def test_condition_attr_state_rejects_other_state() -> None:
+    eng = _attribute_gate_net(state="semi")
+    eng.net.transitions["t"].condition = "?machine.part.state=done"
+    assert len(eng.enabled_transitions()) == 0
+
+
+def test_condition_attr_state_negated() -> None:
+    eng = _attribute_gate_net(state="raw")
+    eng.net.transitions["t"].condition = "?!machine.part.state=semi"
+    assert len(eng.enabled_transitions()) == 1
+    eng2 = _attribute_gate_net(state="semi")
+    eng2.net.transitions["t"].condition = "?!machine.part.state=semi"
+    assert len(eng2.enabled_transitions()) == 0
+
+
+def test_condition_attr_state_false_when_part_absent() -> None:
+    eng = _attribute_gate_net(state=None)
+    eng.net.transitions["t"].condition = "?machine.part.state=semi"
+    assert len(eng.enabled_transitions()) == 0
+
+
+def test_condition_attr_generic_not_hardcoded_to_state() -> None:
+    eng = _attribute_gate_net(extra={"tolerance": "0.5"})
+    eng.net.transitions["t"].condition = "?machine.part.tolerance=0.5"
+    assert len(eng.enabled_transitions()) == 1
+    eng2 = _attribute_gate_net(extra={"tolerance": "0.1"})
+    eng2.net.transitions["t"].condition = "?machine.part.tolerance=0.5"
+    assert len(eng2.enabled_transitions()) == 0
+
+
+def test_condition_attr_negated_generic() -> None:
+    eng = _attribute_gate_net(extra={"machine": "CNC_A"})
+    eng.net.transitions["t"].condition = "?!machine.part.machine=CNC_A"
+    assert len(eng.enabled_transitions()) == 0
+    eng2 = _attribute_gate_net(extra={"machine": "CNC_B"})
+    eng2.net.transitions["t"].condition = "?!machine.part.machine=CNC_A"
+    assert len(eng2.enabled_transitions()) == 1
+
+
 def test_place_done_requires_donepart_in_holding() -> None:
     """place_done only fires when holding has a donepart role."""
     f = Flow()

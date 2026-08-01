@@ -360,17 +360,33 @@ class PetriEngine:
             return part.resource_id == identity
         return part.data.get("label") == identity
 
+    @staticmethod
+    def _split_role_term(body: str) -> Tuple[str, str, Optional[str], str]:
+        """Split `place.role`, `place.role=id`, or `place.role.attr=value`
+        into (place, role, attr, value). `attr` is None for the first two."""
+        role_part, _, value = body.partition("=")
+        segs = role_part.split(".")
+        place = segs[0]
+        role = segs[1] if len(segs) > 1 else ""
+        attr = ".".join(segs[2:]) if len(segs) > 2 else None
+        return place, role, attr, value
+
     def _any_place_role(
         self, place: str, role: str, identity: Optional[str] = None,
+        attr: Optional[str] = None, value: Optional[Any] = None,
     ) -> bool:
         """True if some token in *place* has a part under *role* — optionally
-        whose identity (resource_id / label) equals *identity*."""
+        whose identity (resource_id / label) equals *identity* or whose
+        data[attr] equals *value*."""
         for tok in self._place_tokens(place):
             part = tok.parts.get(role)
             if part is None:
                 continue
-            if identity is None or self._part_matches_identity(part, identity):
-                return True
+            if identity is not None and not self._part_matches_identity(part, identity):
+                continue
+            if attr is not None and part.data.get(attr) != value:
+                continue
+            return True
         return False
 
     def _eval_condition_term(self, term: str, binding: Mapping[str, Token]) -> bool:
@@ -383,21 +399,23 @@ class PetriEngine:
         if t.startswith("?!"):
             body = t[2:]
             if "." in body:
-                role_part, _, identity = body.partition("=")
-                place, role = role_part.split(".", 1)
+                place, role, attr, value = self._split_role_term(body)
                 if place in self.net.places or place in self.net.merges:
-                    if identity:
-                        return not self._any_place_role(place, role, identity)
+                    if attr is not None:
+                        return not self._any_place_role(place, role, attr=attr, value=value)
+                    if value:
+                        return not self._any_place_role(place, role, identity=value)
                     return not self._any_place_role(place, role)
             return body not in binding
         if t.startswith("?"):
             body = t[1:]
             if "." in body:
-                role_part, _, identity = body.partition("=")
-                place, role = role_part.split(".", 1)
+                place, role, attr, value = self._split_role_term(body)
                 if place in self.net.places or place in self.net.merges:
-                    if identity:
-                        return self._any_place_role(place, role, identity)
+                    if attr is not None:
+                        return self._any_place_role(place, role, attr=attr, value=value)
+                    if value:
+                        return self._any_place_role(place, role, identity=value)
                     return self._any_place_role(place, role)
             return body in binding
         if t.startswith("!"):
