@@ -568,14 +568,17 @@ def test_world_phase_driver_enrich_snapshot(app):
 
 
 def test_world_phase_driver_preview_without_registry(app):
-    """Without a device registry the pre-fire display keeps the declared
-    YAML phases — no resolved command chain."""
+    """Without a device registry the pre-fire display shows the primitive
+    shape the executor will run (MoveTo/PickSource/...), not device commands
+    and not the shorter YAML phases."""
     w = _make_world_app(app)
     with TestClient(app) as client:
         state = client.get("/api/state").json()
     pick = next(t for t in state["net"]["transitions"] if t["id"] == "pick")
-    assert "resolved_phases" not in pick
-    assert [p["name"] for p in pick["phases"]] == ["approach", "grasp", "retreat"]
+    assert [p["name"] for p in pick["phases"]] == [
+        "MoveTo", "PickSource", "MoveTo", "PlacePart",
+    ]
+    assert state["phases_from"] == "executor"
 
 
 def test_snapshot_reports_phase_source(app):
@@ -1440,13 +1443,14 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
     driver.resolver.registry = reg
     session = Session(config, phase_driver=driver)
 
-    # Pre-fire, the snapshot shows the resolved command chain, not the
+    # Pre-fire, the snapshot shows the projected command chain, not the
     # declared YAML phases (approach/grasp/retreat).
     snap = session.snapshot()
     pick = next(t for t in snap["net"]["transitions"] if t["id"] == "pick")
-    assert pick["resolved_phases"] == [
+    assert [p["name"] for p in pick["phases"]] == [
         "arm.moveL", "gripper1.grasp", "arm.moveL", "gripper1.grasp",
     ]
+    assert snap["phases_from"] == "executor"
 
     t = session.engine.net.transitions["pick"]
     bindings = session.engine.enabled_bindings(t)

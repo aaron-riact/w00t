@@ -88,6 +88,7 @@ class TransitionInstance:
             "phase_index": self.phase_index,
             "phase_name": phase.name,
             "phase_count": len(phases),
+            "phases": [p.to_dict() for p in phases],
             "phase_remaining": self.phase_remaining,
             "phase_duration": phase_duration,
             "phase_elapsed": phase_elapsed,

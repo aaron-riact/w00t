@@ -12,7 +12,7 @@ from device.base import DeviceRegistry
 from world import MoveTo, step
 from world.factory import DEFAULT_WORLD_SPEC, build_registry
 from world.petri_driver import (
-    PhaseResolver, ExecutorResolver, preview_transition,
+    PhaseResolver, ExecutorResolver,
 )
 
 
@@ -112,19 +112,17 @@ class WorldPhaseDriver(PhaseDriver):
             "cnc_bay1": self._vise_state(w.cnc.bay1),
             "cnc_bay2": self._vise_state(w.cnc.bay2),
         }
-        # Truthful pre-fire display: with an ExecutorResolver + registry,
-        # attach the device-command phases each transition would resolve to
-        # (what before_fire will actually run). Best-effort — when the plan
-        # can't be built in the current world, the YAML phases stand.
+        # Truthful pre-fire display: with an ExecutorResolver, show the
+        # world-free phase shape each transition will actually run (canonical
+        # gripper, device-command projection when a registry is provisioned).
+        # Deterministic — never consults the live world, so it cannot flicker.
         if isinstance(self.resolver, ExecutorResolver):
             for tdict in snapshot["net"]["transitions"]:
                 phases = tdict.get("phases") or []
                 duration = phases[0].get("duration", 1) if phases else 1
-                projected = preview_transition(
-                    tdict["id"], self.world, self.resolver.registry, duration
-                )
+                projected = self.resolver.phases_for(tdict["id"], duration)
                 if projected is not None:
-                    tdict["resolved_phases"] = [p.name for p in projected]
+                    tdict["phases"] = [p.to_dict() for p in projected]
         return snapshot
 
     @staticmethod

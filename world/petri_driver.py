@@ -15,7 +15,7 @@ from world import (
 )
 from world.executor import (
     CompoundAction, Extract, ExtractOutput, FetchVise, LoadRaw, LoadSemi,
-    Output, Process, Shuttle, plan,
+    Output, Process, Shuttle, _gripper_prims, plan,
 )
 
 TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] = {
@@ -61,22 +61,6 @@ def _project_commands(prims, duration):
     return phases
 
 
-def preview_transition(t_id, w, registry, duration):
-    """Project a transition to device command phases for a truthful pre-fire
-    display, or None when it cannot be projected (no registry, no device
-    equivalent, or the plan is unavailable in the current world)."""
-    if registry is None:
-        return None
-    builder = TRANSITION_CMD.get(t_id)
-    if builder is None:
-        return None
-    try:
-        prims = plan(w, builder(w, {}))
-    except Exception:
-        return None
-    return _project_commands(prims, duration)
-
-
 class PhaseResolver(ABC):
     @abstractmethod
     def get_phases(
@@ -109,6 +93,22 @@ class ExecutorResolver(PhaseResolver):
         prims = plan(w, builder(w, binding))
         if self.registry is not None:
             duration = t.static_phases[0].duration if t.static_phases else 1
+            projected = _project_commands(prims, duration)
+            if projected is not None:
+                return projected
+        return [Phase(type(p).__name__, 1, primitives=(p,)) for p in prims]
+
+    def phases_for(self, t_id: str, duration: int):
+        """World-free shape of the phases transition `t_id` will run: canonical
+        gripper 1, device-command projection when a registry is provisioned,
+        else primitive names. Returns None for transitions not mapped here
+        (they run their declared phases). The shape never depends on world
+        state, so a pre-fire preview cannot flicker."""
+        builder = TRANSITION_CMD.get(t_id)
+        if builder is None:
+            return None
+        prims = _gripper_prims(builder(None, {}), 1)
+        if self.registry is not None:
             projected = _project_commands(prims, duration)
             if projected is not None:
                 return projected

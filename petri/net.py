@@ -62,6 +62,18 @@ class Phase:
     command: Optional[DeviceCommand] = None
     primitives: tuple = ()
 
+    def to_dict(self) -> Dict[str, Any]:
+        d: Dict[str, Any] = {
+            "name": self.name, "duration": self.duration, "manual": self.manual,
+        }
+        if self.command is not None:
+            d["command"] = {
+                "device": self.command.device_id,
+                "name": self.command.name,
+                "args": dict(self.command.args),
+            }
+        return d
+
 
 # --------------------------------------------------------------------------- #
 # Merge node (virtual place)                                                  #
@@ -349,17 +361,6 @@ def _truthy(_b: Mapping[str, Token]) -> bool:
     return True
 
 
-def _phase_dict(p: Phase) -> Dict[str, Any]:
-    d: Dict[str, Any] = {"name": p.name, "duration": p.duration, "manual": p.manual}
-    if p.command is not None:
-        d["command"] = {
-            "device": p.command.device_id,
-            "name": p.command.name,
-            "args": dict(p.command.args),
-        }
-    return d
-
-
 @dataclass
 class Transition:
     id: str
@@ -440,7 +441,7 @@ class Transition:
             "label": self.label,
             "consume": [a.to_dict() for a in self.consume],
             "produce": [a.to_dict() for a in self.produce],
-            "phases": [_phase_dict(p) for p in self.static_phases],
+            "phases": [p.to_dict() for p in self.static_phases],
             "layout": {"x": self.layout.x, "y": self.layout.y},
             "metadata": dict(self.metadata),
         }

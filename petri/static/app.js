@@ -640,7 +640,7 @@ function _updateTransitions(s) {
     g.querySelector(".transition-phase").textContent = inst
       ? `▸ ${inst.phase_name} ${instPhaseLabel(inst)}`
             + (insts.length > 1 ? ` ×${insts.length}` : "")
-      : phaseChain(t);
+      : phaseChain(t, s);
 
     // Replace dynamic content (progress bars + held tokens).
     const dyn = g.querySelector(".transition-dynamic");
@@ -961,26 +961,22 @@ function instFrac(inst) {
     : progressFraction(inst.total_elapsed, inst.total_duration);
 }
 
-// Pre-fire phase summary for a transition: how many phases it has and
-// where they come from — the executor resolver's device commands when
-// the backend previewed them, else the declared YAML phases.
-function phaseChain(t) {
-  const names = t.resolved_phases || t.phases.map(p => p.name);
-  const from = t.resolved_phases ? "executor" : "yaml";
-  return `${names.length} phase${names.length === 1 ? "" : "s"} · ${from}`;
+// Pre-fire phase summary for a transition: how many phases it will run
+// and which entity resolves them (s.phases_from is the driver's source).
+function phaseChain(t, s) {
+  const n = (t.phases || []).length;
+  const from = s && s.phases_from;
+  return `${n} phase${n === 1 ? "" : "s"}${from ? ` · ${from}` : ""}`;
 }
 
 // --- drill-in: phase stepper + device command card ---------------------
-function phaseStripHtml(t, inst) {
-  const preview = !inst && t.resolved_phases;
-  const phases = preview
-    ? t.resolved_phases.map(name => ({ name, duration: 1, command: true }))
-    : t.phases;
+function phaseStripHtml(t, inst, s) {
+  const phases = inst ? inst.phases : (t.phases || []);
   if (!phases.length) return "";
-  const total = phases.reduce((a, p) => a + Math.max(0, p.duration), 0);
+  const total = phases.reduce((a, p) => a + Math.max(0, p.duration || 0), 0);
   const segs = phases.map((p, i) => {
     const w = total > 0
-      ? (Math.max(0, p.duration) / total) * 100
+      ? (Math.max(0, p.duration || 0) / total) * 100
       : 100 / phases.length;
     const kind = p.manual ? "manual" : (p.command ? "device" : "normal");
     const active = inst && inst.phase_index === i;
@@ -992,12 +988,12 @@ function phaseStripHtml(t, inst) {
   }).join("");
   const state = inst
     ? `<div class="phase-state">▸ ${instPhaseLabel(inst)}</div>`
-    : `<div class="phase-state muted">${phaseChain(t)}</div>`;
+    : `<div class="phase-state muted">${phaseChain(t, s)}</div>`;
   return `<div class="phase-strip">${segs}</div>${state}`;
 }
 
-function deviceCardHtml(s, inst, t) {
-  const ph = t.phases[inst.phase_index];
+function deviceCardHtml(s, inst) {
+  const ph = inst.phases && inst.phases[inst.phase_index];
   const cmd = ph && ph.command;
   if (!cmd) return "";
   const dev = (s.devices || []).find(d => d.id === cmd.device);
@@ -1376,13 +1372,11 @@ function renderDevices(s) {
 
   // Active command per device — read from the same instances the drill-in card
   // uses, so the two displays cannot disagree. `phase_command` is a bool flag;
-  // the command itself lives in the transition's phases.
+  // the command itself lives in the instance's resolved phases.
   const busy = new Map(); // device_id -> {cmd, pct, error}
-  const byId = new Map((s.net && s.net.transitions || []).map(t => [t.id, t]));
   for (const inst of (s.instances || [])) {
     if (!inst.phase_command || inst.state !== "running") continue;
-    const t = byId.get(inst.transition_id);
-    const ph = t && t.phases && t.phases[inst.phase_index];
+    const ph = inst.phases && inst.phases[inst.phase_index];
     const cmd = ph && ph.command;
     if (!cmd) continue;
     busy.set(cmd.device, {
@@ -1556,8 +1550,8 @@ function renderDetails(s) {
       `<dt>id</dt><dd>${t.id}</dd>` +
       (inst ? `<dt>instance</dt><dd>${inst.id}</dd>` : "") +
       `</dl>` +
-      phaseStripHtml(t, inst) +
-      (inst && inst.phase_command ? deviceCardHtml(s, inst, t) : "");
+      phaseStripHtml(t, inst, s) +
+      (inst && inst.phase_command ? deviceCardHtml(s, inst) : "");
     if (inst && instManual(inst)) {
       const btn = document.createElement("button");
       btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
