@@ -22,17 +22,18 @@ def _describe(path) -> str:
 def _build_world_phase_driver(
     scenario_id: str, resolver_name: str, parts: int | None,
     machine_duration: float | None = None,
-    ) -> PhaseDriver:
-    """Create a WorldPhaseDriver from a scenario file and CLI flags."""
+    ) -> PhaseDriver | None:
+    """Create a WorldPhaseDriver from a scenario file and CLI flags.
+
+    A net with no `world:` block has no world model, so it runs engine-only:
+    return None and --resolver is a no-op for it.
+    """
     from world import Part
     from world.factory import build_driver
 
     net = load_scenario(list_scenarios()[scenario_id])
     if not net.world_spec:
-        raise ValueError(
-            f"scenario {scenario_id!r} has no world: block — "
-            f"--resolver needs a declared world"
-        )
+        return None
     src_place = net.places.get("source")
     n_parts = parts if parts is not None else (len(src_place.tokens) if src_place else 4)
     raw_parts = [Part(f"p{i+1}") for i in range(n_parts)]
@@ -100,6 +101,11 @@ def main() -> None:
         phase_driver = _build_world_phase_driver(
             args.scenario, args.resolver, args.parts, args.machine_duration,
         )
+        if phase_driver is None:
+            print(
+                f"  note: scenario {args.scenario!r} has no world: block — "
+                f"ignoring --resolver (running engine-only)"
+            )
 
     app = create_app(
         scenario=args.scenario,

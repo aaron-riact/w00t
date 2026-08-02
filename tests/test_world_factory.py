@@ -117,9 +117,8 @@ def test_build_driver_noop_resolver_without_executor():
     assert type(driver.resolver).__name__ == "NoopResolver"
 
 
-def test_resolver_without_world_errors():
-    with pytest.raises(ValueError, match="has no world: block"):
-        _build_world_phase_driver("machine_tending", "executor", None)
+def test_resolver_without_world_returns_none():
+    assert _build_world_phase_driver("machine_tending", "executor", None) is None
 
 
 def test_cli_uses_scenario_world_spec():
