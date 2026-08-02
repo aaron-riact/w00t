@@ -151,8 +151,23 @@ changing failure semantics (session still refuses to start).
 | 3 | Drill-in overlay: phase stepper + live device command card | `fff3b1a` |
 | 4 | Live Device view panel (client-only: `s.devices` + instance scan) | `5ca7240` |
 | — | CLI: `--parts` world/net sync fix; `--machine-duration` demo knob | `00fce9c` |
+| 5 | Pick-family device-command projection: `pick`/`pick_part`/`place_held`/`place_done` resolve to `arm.moveL` + `gripperN.grasp` command chains (the world-model plan stays the single source of truth); truthful pre-fire phase display in the graph label and drill-in strip | `965f440`, `250fc50`, `c7b6c1d` |
 
-Full suite: **354 passing**. Branch: `dsl`.
+Full suite: **379 passing**. Branch: `dsl`.
+
+### Follow-ups from the pick projection (documented, not started)
+
+- **Waypoint / sub-pose scene service.** `arm.moveL` currently approximates
+  approach + moveLinear + retreat in one command. A real trajectory wants a
+  scene service that yields the exact waypoint poses per pickup/placement
+  (station/source/output) so a command can carry `{via, target}` poses instead
+  of a bare target id. `device/world.py::ARM_TARGETS` and the resolver's
+  `MoveTo → arm.moveL` mapping are the seams.
+- **Parallel "prepare gripper".** The ideal pick pre-grips with a second gripper
+  while the first moves; today the chain is strictly sequential. This needs the
+  engine to run concurrent phases (multi-handle), `DeviceMonitor` to track more
+  than one in-flight handle per instance, and gripper *jaw-width* state so
+  "prepared but not loaded" is a real, displayable state.
 
 ### Next increments (device panel — landed after row 4, before Layer 1)
 
