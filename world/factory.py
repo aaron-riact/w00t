@@ -49,6 +49,8 @@ def build_registry(
     world: World,
     *,
     machine_duration: Optional[float] = None,
+    arm_duration: Optional[float] = None,
+    gripper_duration: Optional[float] = None,
 ) -> DeviceRegistry:
     """Build the driver registry for a `world:` declaration.
 
@@ -63,9 +65,9 @@ def build_registry(
             kwargs = {} if machine_duration is None else {"duration": machine_duration}
             dev = MachineDevice(world, **kwargs)
         elif kind == "robot":
-            dev = ArmDevice(world, duration=MOTION_DURATION)
+            dev = ArmDevice(world, duration=arm_duration or MOTION_DURATION)
         elif kind == "gripper":
-            dev = GripperDevice(device_id, world, duration=MOTION_DURATION)
+            dev = GripperDevice(device_id, world, duration=gripper_duration or MOTION_DURATION)
         else:
             raise ValueError(f"unknown world device kind {kind!r} for {device_id!r}")
         if dev.id != device_id:
@@ -83,6 +85,8 @@ def build_driver(
     resolver_name: str,
     parts: List[Part],
     machine_duration: Optional[float] = None,
+    arm_duration: Optional[float] = None,
+    gripper_duration: Optional[float] = None,
 ) -> Any:
     """Compose build_world + build_registry into a WorldPhaseDriver.
 
@@ -96,4 +100,6 @@ def build_driver(
     w = build_world(world_spec, parts=parts)
     resolver = None if resolver_name == "executor" else NoopResolver()
     return WorldPhaseDriver(w, world_spec=world_spec, resolver=resolver,
-                            machine_duration=machine_duration)
+                            machine_duration=machine_duration,
+                            arm_duration=arm_duration,
+                            gripper_duration=gripper_duration)

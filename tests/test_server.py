@@ -1183,6 +1183,24 @@ def test_world_driver_machine_duration_knob():
     assert slow.registry.get("machine")._duration == 1.5
 
 
+def test_world_driver_motion_duration_knobs():
+    """Arm and gripper durations default to MOTION_DURATION and are
+    individually overridable, so the pick chain's steps can be slowed."""
+    from world import CNC, Part, Vise, World
+    from world.factory import MOTION_DURATION
+    from world.server_driver import WorldPhaseDriver
+
+    w = World(cnc=CNC(bay1=None, bay2=Vise("vB")), station=Vise("vA"), source=[])
+    reg = WorldPhaseDriver(w).registry
+    assert reg.get("arm")._duration == MOTION_DURATION
+    assert reg.get("gripper1")._duration == MOTION_DURATION
+    slow = WorldPhaseDriver(w, arm_duration=0.8, gripper_duration=1.2)
+    assert slow.registry.get("arm")._duration == 0.8
+    assert slow.registry.get("gripper1")._duration == 1.2
+    assert slow.registry.get("gripper2")._duration == 1.2
+    assert slow.registry.get("machine")._duration == 0
+
+
 def _minimal_command_net():
     from petri.net import (
         DeviceCommand, InputArc, OutputArc, PetriNet, Phase, Place, Ref, Transition,

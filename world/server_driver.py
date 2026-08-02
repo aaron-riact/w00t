@@ -39,18 +39,26 @@ class WorldPhaseDriver(PhaseDriver):
         world,
         resolver: Optional[PhaseResolver] = None,
         machine_duration: Optional[float] = None,
+        arm_duration: Optional[float] = None,
+        gripper_duration: Optional[float] = None,
         world_spec: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
         self.world = world
         self._clean_world = copy.deepcopy(world)
         self._machine_duration = machine_duration
+        self._arm_duration = arm_duration
+        self._gripper_duration = gripper_duration
         self.world_spec = world_spec if world_spec is not None else DEFAULT_WORLD_SPEC
         self.registry = self._build_registry()
         self.resolver = resolver or ExecutorResolver(self.registry)
 
     def _build_registry(self) -> DeviceRegistry:
-        return build_registry(self.world_spec, self.world,
-                              machine_duration=self._machine_duration)
+        return build_registry(
+            self.world_spec, self.world,
+            machine_duration=self._machine_duration,
+            arm_duration=self._arm_duration,
+            gripper_duration=self._gripper_duration,
+        )
 
     def reset(self) -> None:
         self.world = copy.deepcopy(self._clean_world)

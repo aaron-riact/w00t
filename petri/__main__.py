@@ -22,6 +22,8 @@ def _describe(path) -> str:
 def _build_world_phase_driver(
     scenario_id: str, resolver_name: str, parts: int | None,
     machine_duration: float | None = None,
+    arm_duration: float | None = None,
+    gripper_duration: float | None = None,
     ) -> PhaseDriver | None:
     """Create a WorldPhaseDriver from a scenario file and CLI flags.
 
@@ -42,6 +44,8 @@ def _build_world_phase_driver(
         resolver_name=resolver_name,
         parts=raw_parts,
         machine_duration=machine_duration,
+        arm_duration=arm_duration,
+        gripper_duration=gripper_duration,
     )
 
 
@@ -79,6 +83,16 @@ def main() -> None:
              "visible in the UI (used with --resolver; default ~instant)",
     )
     parser.add_argument(
+        "--arm-duration", type=float, default=None,
+        help="seconds for an arm moveJ/moveL device command, so the pick "
+             "chain reads as visible steps (used with --resolver; default 0.3)",
+    )
+    parser.add_argument(
+        "--gripper-duration", type=float, default=None,
+        help="seconds for a gripper grasp device command, so the pick chain "
+             "reads as visible steps (used with --resolver; default 0.3)",
+    )
+    parser.add_argument(
         "--no-goals", action="store_true",
         help="lift every @goal gate: the decision table is still consulted, "
              "but no transition is blocked by it (equivalent to clicking the "
@@ -100,6 +114,7 @@ def main() -> None:
     if args.resolver:
         phase_driver_factory = lambda sid: _build_world_phase_driver(
             sid, args.resolver, args.parts, args.machine_duration,
+            args.arm_duration, args.gripper_duration,
         )
         if phase_driver_factory(args.scenario) is None:
             print(
