@@ -64,24 +64,22 @@ class TransitionInstance:
     binding: Dict[str, Token]
     consumed: List[Token]
     state: InstanceState = InstanceState.RUNNING
+    phases: Tuple[Phase, ...] = ()
     phase_index: int = 0
     phase_remaining: int = 0
     started_at: int = 0
     finished_at: Optional[int] = None
     error: Optional[str] = None
 
-    def to_dict(self, transition: Transition, *, clock: int = 0) -> Dict[str, Any]:
-        # phase_index may be out of bounds if the transition's phases were
-        # restored after instance completion (e.g. WorldPhaseDriver replaced
-        # resolved primitives with the shorter YAML originals).  Clamp to the
-        # last phase for display so the snapshot doesn't crash.
-        idx = min(self.phase_index, len(transition.phases) - 1) if transition.phases else 0
-        phase = transition.phases[idx]
+    def to_dict(self, *, clock: int = 0) -> Dict[str, Any]:
+        phases = self.phases
+        idx = min(self.phase_index, len(phases) - 1) if phases else 0
+        phase = phases[idx]
         phase_duration = max(0, phase.duration)
         phase_elapsed = self._phase_elapsed(phase)
-        total_duration = sum(max(0, p.duration) for p in transition.phases)
+        total_duration = sum(max(0, p.duration) for p in phases)
         total_elapsed = sum(
-            max(0, p.duration) for p in transition.phases[:self.phase_index]
+            max(0, p.duration) for p in phases[:self.phase_index]
         ) + phase_elapsed
         return {
             "id": self.id,
@@ -89,7 +87,7 @@ class TransitionInstance:
             "state": self.state.value,
             "phase_index": self.phase_index,
             "phase_name": phase.name,
-            "phase_count": len(transition.phases),
+            "phase_count": len(phases),
             "phase_remaining": self.phase_remaining,
             "phase_duration": phase_duration,
             "phase_elapsed": phase_elapsed,
@@ -185,7 +183,7 @@ class PetriEngine:
             "marking": marking,
             "enabled": self._enabled_snapshot(),
             "instances": [
-                inst.to_dict(self.net.transitions[inst.transition_id], clock=self.clock)
+                inst.to_dict(clock=self.clock)
                 for inst in self.instances.values()
             ],
         }
@@ -466,8 +464,10 @@ class PetriEngine:
         self,
         transition_id: str,
         token_ids: Optional[Sequence[str]] = None,
+        phases: Optional[Sequence[Phase]] = None,
     ) -> TransitionInstance:
         t = self.net.transitions[transition_id]
+        inst_phases = tuple(phases) if phases is not None else tuple(t.phases)
         self._sync_goal()
         bindings = self.enabled_bindings(t)
         if not bindings:
@@ -493,9 +493,10 @@ class PetriEngine:
             transition_id=t.id,
             binding=dict(binding),
             consumed=list(consumed),
+            phases=inst_phases,
             started_at=self.clock,
         )
-        inst.phase_remaining = self._initial_remaining(t.phases[0])
+        inst.phase_remaining = self._initial_remaining(inst_phases[0])
         self.instances[inst.id] = inst
 
         self._record_event(Event(
@@ -506,11 +507,12 @@ class PetriEngine:
                 "transition_id": t.id,
                 "consumed": [self._token_dict(tok, self.clock) for tok in consumed],
                 "binding": {k: self._token_dict(v, self.clock) for k, v in binding.items()},
-                "phase": t.phases[0].name,
+                "phase": inst_phases[0].name,
             },
         ))
-        if (t.total_duration() == 0 and not t.phases[0].manual
-                and t.phases[0].command is None):
+        if (sum(0 if p.manual else p.duration for p in inst_phases) == 0
+                and not inst_phases[0].manual
+                and inst_phases[0].command is None):
             self._complete(inst)
         return inst
 
@@ -536,8 +538,7 @@ class PetriEngine:
         for inst in list(self.instances.values()):
             if inst.state is not InstanceState.RUNNING:
                 continue
-            t = self.net.transitions[inst.transition_id]
-            phase = t.phases[inst.phase_index]
+            phase = inst.phases[inst.phase_index]
             # Manual phases, device-command phases, and operator-gated
             # resources stall on tick.
             if (phase.manual or phase.command is not None
@@ -546,7 +547,7 @@ class PetriEngine:
             inst.phase_remaining -= 1
             if inst.phase_remaining > 0:
                 continue
-            self._advance_or_complete(inst, t)
+            self._advance_or_complete(inst)
         return self.clock
 
     def complete_phase(self, instance_id: str) -> None:
@@ -554,20 +555,19 @@ class PetriEngine:
         inst = self.instances[instance_id]
         if inst.state is not InstanceState.RUNNING:
             raise RuntimeError(f"instance '{instance_id}' is not running")
-        t = self.net.transitions[inst.transition_id]
-        self._advance_or_complete(inst, t)
+        self._advance_or_complete(inst)
 
-    def _advance_or_complete(self, inst: TransitionInstance, t: Transition) -> None:
-        if inst.phase_index + 1 < len(t.phases):
+    def _advance_or_complete(self, inst: TransitionInstance) -> None:
+        if inst.phase_index + 1 < len(inst.phases):
             inst.phase_index += 1
-            inst.phase_remaining = self._initial_remaining(t.phases[inst.phase_index])
+            inst.phase_remaining = self._initial_remaining(inst.phases[inst.phase_index])
             self._record_event(Event(
                 type="phase_advanced",
                 t=self.clock,
                 payload={
                     "instance_id": inst.id,
                     "phase_index": inst.phase_index,
-                    "phase": t.phases[inst.phase_index].name,
+                    "phase": inst.phases[inst.phase_index].name,
                 },
             ))
         else:
@@ -748,7 +748,7 @@ class PetriEngine:
             "tick": self.clock,
             "net": self.net.to_dict(),
             "instances": [
-                inst.to_dict(self.net.transitions[inst.transition_id], clock=self.clock)
+                inst.to_dict(clock=self.clock)
                 for inst in self.instances.values()
             ],
             "enabled": self._enabled_snapshot(),

@@ -670,12 +670,33 @@ def test_instance_snapshot_exposes_total_progress() -> None:
     inst = eng.fire("wash")
     eng.tick(); eng.tick(); eng.tick()
 
-    snap = inst.to_dict(f.net.transitions["wash"])
+    snap = inst.to_dict()
     assert snap["phase_index"] == 1
     assert snap["phase_elapsed"] == 0
     assert snap["phase_duration"] == 3
     assert snap["total_elapsed"] == 3
     assert snap["total_duration"] == 6
+
+
+def test_fire_phases_live_on_instance_not_transition() -> None:
+    """Resolved phases are carried by the instance; the transition's declared
+    phases are never mutated by firing."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    t = f.transition(
+        "wash",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        phases=[Phase("soak", 3), Phase("rinse", 3)],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+
+    inst = eng.fire("wash", phases=[Phase("short", duration=1)])
+
+    assert inst.phases == (Phase("short", duration=1),)
+    assert [p.name for p in t.phases] == ["soak", "rinse"]
+    assert inst.to_dict()["phase_name"] == "short"
 
 
 def test_overlapping_instances_complete_independently() -> None:
