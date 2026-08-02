@@ -467,7 +467,7 @@ class PetriEngine:
         phases: Optional[Sequence[Phase]] = None,
     ) -> TransitionInstance:
         t = self.net.transitions[transition_id]
-        inst_phases = tuple(phases) if phases is not None else tuple(t.phases)
+        inst_phases = tuple(phases) if phases is not None else tuple(t.static_phases)
         self._sync_goal()
         bindings = self.enabled_bindings(t)
         if not bindings:

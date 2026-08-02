@@ -464,8 +464,10 @@ def test_create_app_accepts_goal_override():
         assert "load" in enabled
 
 
-def test_phase_resolved_persists_after_completion(app):
-    """Resolved phases stay on the transition after the instance completes."""
+def test_phase_resolved_lives_on_instance_not_transition(app):
+    """Resolved phases are carried by the instance; the transition's declared
+    phases are never mutated (regression: _fire_phased used to overwrite
+    t.phases and leave the net in a resolved state)."""
     from petri.server import DefaultPhaseDriver
     from petri.net import Phase
 
@@ -479,14 +481,14 @@ def test_phase_resolved_persists_after_completion(app):
     )
 
     pick = app.state.session.engine.net.transitions["pick"]
-    orig_len = len(pick.phases)
+    orig = list(pick.static_phases)
 
     with TestClient(app) as client:
         r = client.post("/api/fire", json={"transition_id": "pick"}).json()
         inst_id = r["instance_id"]
 
-    # Phases are now the resolved ones (shortened)
-    assert len(pick.phases) < orig_len
+    # The transition's declared phases are untouched by firing.
+    assert list(pick.static_phases) == orig
 
     # Tick until done
     with TestClient(app) as client:
@@ -498,12 +500,15 @@ def test_phase_resolved_persists_after_completion(app):
         else:
             pytest.fail("pick never completed")
 
-    # Resolved phases persist — NOT restored to original
-    assert len(pick.phases) < orig_len
+    # The completed instance still carries its resolved phases.
+    done = next(i for i in state["instances"] if i["id"] == inst_id)
+    assert done["phase_count"] == 1
+    assert done["phase_name"] == "short"
 
 
-def test_phase_resolved_persists_across_ticks(app):
-    """Resolved phases survive tick cycles unchanged."""
+def test_phase_resolved_does_not_leak_onto_transition(app):
+    """Resolved phases stay on the instance; ticking never rewrites the
+    transition's declared phases."""
     from petri.server import DefaultPhaseDriver
     from petri.net import Phase
 
@@ -517,15 +522,15 @@ def test_phase_resolved_persists_across_ticks(app):
     )
 
     pick = app.state.session.engine.net.transitions["pick"]
-    orig_len = len(pick.phases)
+    orig = list(pick.static_phases)
 
     with TestClient(app) as client:
         client.post("/api/fire", json={"transition_id": "pick"})
-        # Tick a bunch — no restore should happen
+        # Tick a bunch — no mutation of the transition should happen
         for _ in range(10):
             client.post("/api/tick")
 
-    assert len(pick.phases) < orig_len
+    assert list(pick.static_phases) == orig
 
 
 # --------------------------------------------------------------------------- #
@@ -577,7 +582,7 @@ def test_world_phase_driver_resolves_phases(app):
     """before_fire produces primitive-level phases, not YAML phases."""
     w = _make_world_app(app)
     pick = app.state.session.engine.net.transitions["pick"]
-    orig_phase_count = len(pick.phases)
+    orig_phase_count = len(pick.static_phases)
 
     with TestClient(app) as client:
         r = client.post("/api/fire", json={"transition_id": "pick"}).json()
@@ -1018,7 +1023,7 @@ def test_executor_resolver_emits_command_phase_with_registry():
     assert len(phases) == 1
     cmd = phases[0].command
     assert cmd is not None and cmd.device_id == "machine" and cmd.name == "run"
-    assert phases[0].duration == net.transitions["do_machine"].phases[0].duration
+    assert phases[0].duration == net.transitions["do_machine"].static_phases[0].duration
 
     prims = ExecutorResolver().get_phases(net.transitions["do_machine"], w, {})
     assert prims[0].command is None
@@ -1046,7 +1051,7 @@ def test_executor_resolver_projects_pick_chain_to_device_commands():
         ("arm", "moveL", {"target": "station"}),
         ("gripper1", "grasp", {"action": "release"}),
     ]
-    assert phases[0].duration == t.phases[0].duration
+    assert phases[0].duration == t.static_phases[0].duration
 
     prims = ExecutorResolver().get_phases(t, w, {})
     assert all(p.command is None for p in prims)
@@ -1214,7 +1219,7 @@ def _minimal_command_net():
         "mach",
         consume=[InputArc("a", "x")],
         produce=[OutputArc("b", Ref("x"))],
-        phases=[Phase("cut", 2, command=DeviceCommand("machine", "run"))],
+        static_phases=(Phase("cut", 2, command=DeviceCommand("machine", "run")),),
     ))
     net.places["a"].add(Token(kind="part"))
     return net
@@ -1483,7 +1488,7 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
 
     class ExplodingDriver(PhaseDriver):
         def before_fire(self, t, consumed):
-            return t.phases
+            return list(t.static_phases)
 
         def before_tick(self, engine):
             raise AssertionError("boom: no vise at station")

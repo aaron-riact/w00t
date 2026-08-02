@@ -202,7 +202,7 @@ def test_dump_scenario_preserves_non_position_fields(tmp_path: Path) -> None:
         rt = reloaded.transitions[tid]
         assert len(rt.consume) == len(t.consume)
         assert len(rt.produce) == len(t.produce)
-        assert len(rt.phases) == len(t.phases)
+        assert len(rt.static_phases) == len(t.static_phases)
 
 
 def test_marking_composite_token(tmp_path: Path) -> None:

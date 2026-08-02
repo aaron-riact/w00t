@@ -116,7 +116,7 @@ class DefaultPhaseDriver(PhaseDriver):
     """Engine-only mode — phases come from the YAML, no extra execution."""
 
     def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
-        return t.phases
+        return list(t.static_phases)
 
 
 class DeviceMonitor:
@@ -145,10 +145,9 @@ class DeviceMonitor:
                 continue
             if inst.state is not InstanceState.RUNNING:
                 continue
-            t = engine.net.transitions[inst.transition_id]
-            if inst.phase_index >= len(t.phases):
+            if inst.phase_index >= len(inst.phases):
                 continue
-            phase = t.phases[inst.phase_index]
+            phase = inst.phases[inst.phase_index]
             if phase.command is None:
                 continue
             try:
@@ -355,8 +354,10 @@ class Session:
         self, t: Transition, consumed: List[Token]
     ) -> TransitionInstance:
         """Resolve phases via driver, then fire engine."""
-        t.phases = self.phase_driver.before_fire(t, consumed)
-        inst = self.engine.fire(t.id, [tok.id for tok in consumed])
+        inst = self.engine.fire(
+            t.id, [tok.id for tok in consumed],
+            phases=self.phase_driver.before_fire(t, consumed),
+        )
         self.phase_driver.after_fire(inst)
         return inst
 

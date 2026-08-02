@@ -74,8 +74,7 @@ class WorldPhaseDriver(PhaseDriver):
         for inst in list(engine.instances.values()):
             if inst.state != "running":
                 continue
-            t = engine.net.transitions[inst.transition_id]
-            phase = t.phases[inst.phase_index]
+            phase = inst.phases[inst.phase_index]
             for prim in phase.primitives:
                 self._exec_prim(prim)
 

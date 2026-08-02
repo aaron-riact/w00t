@@ -42,7 +42,7 @@ class Flow:
         label: Optional[str] = None,
         consume: Sequence[InputArc] = (),
         produce: Sequence[OutputArc] = (),
-        phases: Optional[Sequence[Phase]] = None,
+        static_phases: Optional[Sequence[Phase]] = None,
         guard=None,
         condition: str = "",
         x: float = 0.0,
@@ -54,8 +54,9 @@ class Flow:
             label=label or id,
             consume=list(consume),
             produce=list(produce),
-            phases=list(phases) if phases is not None else [],
-            layout=NodeLayout(x, y),
+            static_phases=(
+                tuple(static_phases) if static_phases is not None else ()
+            ),            layout=NodeLayout(x, y),
             condition=condition,
             metadata=dict(metadata),
         )

@@ -87,7 +87,7 @@ class PhaseResolver(ABC):
 
 class NoopResolver(PhaseResolver):
     def get_phases(self, t, w, binding):
-        return t.phases
+        return list(t.static_phases)
 
 
 class ExecutorResolver(PhaseResolver):
@@ -105,10 +105,10 @@ class ExecutorResolver(PhaseResolver):
     def get_phases(self, t, w, binding):
         builder = TRANSITION_CMD.get(t.id)
         if builder is None:
-            return t.phases
+            return list(t.static_phases)
         prims = plan(w, builder(w, binding))
         if self.registry is not None:
-            duration = t.phases[0].duration if t.phases else 1
+            duration = t.static_phases[0].duration if t.static_phases else 1
             projected = _project_commands(prims, duration)
             if projected is not None:
                 return projected
@@ -146,22 +146,15 @@ class PetriWorldDriver:
         t, consumed = choice
         binding = self._binding(t, consumed)
         phases = self.resolver.get_phases(t, self.world, binding)
-
-        # TODO: mutating t.phases couples driver to engine internals,
-        # but is safe here (pruned done instances, single-threaded,
-        # robot_free capacity-1). Cleaner options: pass phases_override
-        # through engine.fire() or track phases externally.
-        orig = t.phases
-        t.phases = phases
-        inst = self.engine.fire(t.id, [tok.id for tok in consumed])
+        inst = self.engine.fire(
+            t.id, [tok.id for tok in consumed], phases=phases,
+        )
 
         while inst.state == "running":
             idx = inst.phase_index
             for prim in phases[idx].primitives:
                 self._exec_prim(prim)
             self.engine.tick()
-
-        t.phases = orig
         return t.id
 
     def _binding(

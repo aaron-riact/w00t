@@ -616,7 +616,7 @@ def test_validation_rejects_dot_notation_with_unbound_base() -> None:
         "pick",
         consume=[consume("raw", "p"), consume("free", "r")],
         produce=[emit_pack("held", ["p", "r"])],
-        phases=[Phase("grasp", duration=2)],
+        static_phases=[Phase("grasp", duration=2)],
     )
     f.net.places["raw"].add(Token(kind="part", data={"label": "A"}))
     f.net.places["raw"].add(Token(kind="part", data={"label": "B"}))
@@ -641,7 +641,7 @@ def test_phases_advance_per_tick() -> None:
         "grasp",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("approach", 2), Phase("contact", 1), Phase("retreat", 2)],
+        static_phases=[Phase("approach", 2), Phase("contact", 1), Phase("retreat", 2)],
     )
     f.net.places["a"].add(Token())
 
@@ -662,7 +662,7 @@ def test_instance_snapshot_exposes_total_progress() -> None:
         "wash",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("soak", 3), Phase("rinse", 3)],
+        static_phases=[Phase("soak", 3), Phase("rinse", 3)],
     )
     f.net.places["a"].add(Token())
     eng = PetriEngine(f.build())
@@ -687,7 +687,7 @@ def test_fire_phases_live_on_instance_not_transition() -> None:
         "wash",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("soak", 3), Phase("rinse", 3)],
+        static_phases=[Phase("soak", 3), Phase("rinse", 3)],
     )
     f.net.places["a"].add(Token())
     eng = PetriEngine(f.build())
@@ -695,8 +695,24 @@ def test_fire_phases_live_on_instance_not_transition() -> None:
     inst = eng.fire("wash", phases=[Phase("short", duration=1)])
 
     assert inst.phases == (Phase("short", duration=1),)
-    assert [p.name for p in t.phases] == ["soak", "rinse"]
+    assert [p.name for p in t.static_phases] == ["soak", "rinse"]
     assert inst.to_dict()["phase_name"] == "short"
+
+
+def test_transition_static_phases_are_immutable() -> None:
+    """The declared phases tuple cannot be reassigned — resolved phases have
+    nowhere to leak back onto the transition."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    t = f.transition(
+        "wash",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("soak", 3)],
+    )
+    assert isinstance(t.static_phases, tuple)
+    with pytest.raises(TypeError):
+        t.static_phases = [Phase("hijacked", 1)]
 
 
 def test_overlapping_instances_complete_independently() -> None:
@@ -706,7 +722,7 @@ def test_overlapping_instances_complete_independently() -> None:
         "wash",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("soak", 3), Phase("rinse", 3)],
+        static_phases=[Phase("soak", 3), Phase("rinse", 3)],
     )
     for label in ("P1", "P2", "P3"):
         f.net.places["a"].add(Token(kind="part").with_data(label=label))
@@ -735,7 +751,7 @@ def test_manual_phase_blocks_until_complete_phase_call() -> None:
         "machine",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("rough", 1), Phase("confirm", manual=True), Phase("done", 1)],
+        static_phases=[Phase("rough", 1), Phase("confirm", manual=True), Phase("done", 1)],
     )
     f.net.places["a"].add(Token())
     eng = PetriEngine(f.build())
@@ -760,7 +776,7 @@ def test_command_phase_stalls_on_tick_and_completes_via_complete_phase() -> None
         "machine",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("cut", 2, command=DeviceCommand("machine", "run"))],
+        static_phases=[Phase("cut", 2, command=DeviceCommand("machine", "run"))],
     )
     f.net.places["a"].add(Token())
     eng = PetriEngine(f.build())
@@ -784,7 +800,7 @@ def test_command_phase_is_not_instant_completed() -> None:
         "machine",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("cut", 0, command=DeviceCommand("machine", "run"))],
+        static_phases=[Phase("cut", 0, command=DeviceCommand("machine", "run"))],
     )
     f.net.places["a"].add(Token())
     eng = PetriEngine(f.build())
@@ -802,7 +818,7 @@ def test_phase_serializes_command_in_to_dict() -> None:
         "machine",
         consume=[consume("a", "x")],
         produce=[emit("b", "x")],
-        phases=[Phase("cut", 2, command=DeviceCommand("machine", "run", {"speed": 1}))],
+        static_phases=[Phase("cut", 2, command=DeviceCommand("machine", "run", {"speed": 1}))],
     )
     assert t.to_dict()["phases"][0]["command"] == {
         "device": "machine", "name": "run", "args": {"speed": 1},
@@ -827,7 +843,7 @@ def test_merge_consumption_appears_in_snapshot_immediately() -> None:
         "t",
         consume=[consume("merged", "x")],
         produce=[emit("dst", "x")],
-        phases=[Phase("work", 5)],
+        static_phases=[Phase("work", 5)],
     )
     f.net.places["a"].add(Token("part", data={"label": "A"}))
     f.net.places["b"].add(Token("part", data={"label": "B"}))
@@ -869,7 +885,7 @@ def test_async_transition_does_not_drop_output_tokens_before_completion() -> Non
         "work",
         consume=[consume("src", "x")],
         produce=[emit("dst", "x")],
-        phases=[Phase("work", 5)],
+        static_phases=[Phase("work", 5)],
     )
     f.net.places["src"].add(Token())
     eng = PetriEngine(f.build())
@@ -893,7 +909,7 @@ def test_resource_gating_pauses_running_instance() -> None:
         "use",
         consume=[consume("a", "x"), consume("free", "r")],
         produce=[emit("b", "x"), emit("free", "r", is_return=True)],
-        phases=[Phase("run", duration=2)],
+        static_phases=[Phase("run", duration=2)],
     )
     f.net.places["a"].add(Token())
     ResourcePool(f.net.places["free"], "cnc").create(["CNC_A"])
@@ -922,7 +938,7 @@ def test_resource_gating_works_through_composite() -> None:
         "process",
         consume=[consume("a", "held")],
         produce=[emit("b", "held")],
-        phases=[Phase("run", duration=10)],
+        static_phases=[Phase("run", duration=10)],
     )
     # Build a composite with a ResourceToken inside, no unpack on consume.
     part = Token(kind="part")
@@ -1068,7 +1084,7 @@ def test_guard_routes_output_to_matching_place() -> None:
             OutputArc(place="dest_a", expr=Ref("x"), guard="CNC_A"),
             OutputArc(place="dest_b", expr=Ref("x"), guard="CNC_B"),
         ],
-        phases=[Phase("run", 1)],
+        static_phases=[Phase("run", 1)],
     ))
     tok = ResourceToken(resource_type="cnc", resource_id="CNC_A")
     f.net.places["src"].add(tok)
@@ -1095,7 +1111,7 @@ def test_guard_skips_non_matching_arc() -> None:
             OutputArc(place="dest_a", expr=Ref("x"), guard="CNC_A"),
             OutputArc(place="dest_b", expr=Ref("x"), guard="CNC_B"),
         ],
-        phases=[Phase("run", 1)],
+        static_phases=[Phase("run", 1)],
     ))
     f.net.places["src"].add(Token(kind="part"))
 
@@ -1121,7 +1137,7 @@ def test_guards_with_composite_binding_check_parts() -> None:
             OutputArc(place="dest_a", expr=Ref("held"), guard="CNC_A"),
             OutputArc(place="dest_b", expr=Ref("held"), guard="CNC_B"),
         ],
-        phases=[Phase("run", 1)],
+        static_phases=[Phase("run", 1)],
     )
     part = Token(kind="part")
     cnc = ResourceToken(resource_type="cnc", resource_id="CNC_B")
@@ -1421,7 +1437,7 @@ def test_step_increments_age_of_tokens_in_places() -> None:
         "t",
         consume=[consume("p", "x")],
         produce=[emit("q", "x")],
-        phases=[Phase("run", 1)],
+        static_phases=[Phase("run", 1)],
     )
     eng = PetriEngine(f.build())
     seed = Token(kind="part")
@@ -1447,7 +1463,7 @@ def test_min_age_arc_blocks_until_dwell_time_satisfied() -> None:
         "t",
         consume=[InputArc(place="p", bind="x", min_age=3)],
         produce=[emit("q", "x")],
-        phases=[Phase("run", 1)],
+        static_phases=[Phase("run", 1)],
     )
     eng = PetriEngine(f.build())
     eng.net.places["p"].add(Token(kind="part"))
@@ -1467,7 +1483,7 @@ def test_produced_token_starts_at_age_zero() -> None:
         "t",
         consume=[consume("p", "x")],
         produce=[emit("q", "x")],
-        phases=[Phase("run", 1)],
+        static_phases=[Phase("run", 1)],
     )
     eng = PetriEngine(f.build())
     old_token = Token(kind="part")
@@ -1774,7 +1790,7 @@ def test_pick_part_enabled_for_v1_semi() -> None:
             OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("grasp", 1)],
+        static_phases=[Phase("grasp", 1)],
         condition="$vise V1, ?semipart | $vise V2, ?donepart",
     ))
 
@@ -1816,7 +1832,7 @@ def test_pick_part_enabled_for_v2_done() -> None:
             OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("grasp", 1)],
+        static_phases=[Phase("grasp", 1)],
         condition="$vise V1, ?semipart | $vise V2, ?donepart",
     ))
 
@@ -1857,7 +1873,7 @@ def test_pick_part_blocked_for_v1_done() -> None:
             OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("grasp", 1)],
+        static_phases=[Phase("grasp", 1)],
         condition="$vise V1, ?semipart | $vise V2, ?donepart",
     ))
 
@@ -1894,7 +1910,7 @@ def test_pick_part_blocked_for_v2_semi() -> None:
             OutputArc(place="holding", expr=Pack(roles={"gripper": "gripper", "semipart": "semipart", "donepart": "donepart"})),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("grasp", 1)],
+        static_phases=[Phase("grasp", 1)],
         condition="$vise V1, ?semipart | $vise V2, ?donepart",
     ))
 
@@ -1935,7 +1951,7 @@ def test_place_held_requires_semipart_in_holding() -> None:
             OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("move", 1)],
+        static_phases=[Phase("move", 1)],
         condition="$vise V2",
     ))
 
@@ -1978,7 +1994,7 @@ def test_place_held_blocked_when_only_donepart_in_holding() -> None:
             OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("move", 1)],
+        static_phases=[Phase("move", 1)],
         condition="$vise V2",
     ))
 
@@ -2076,7 +2092,7 @@ def _held_parts_net(*parts: dict) -> PetriEngine:
             OutputArc(place="output", expr=Ref("part")),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("out", 1)],
+        static_phases=[Phase("out", 1)],
     ))
     return PetriEngine(f.build())
 
@@ -2174,7 +2190,7 @@ def test_place_done_requires_donepart_in_holding() -> None:
             OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("output", 1)],
+        static_phases=[Phase("output", 1)],
     ))
 
     eng = PetriEngine(f.build())
@@ -2210,7 +2226,7 @@ def test_place_done_blocked_when_only_semipart_in_holding() -> None:
             OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("output", 1)],
+        static_phases=[Phase("output", 1)],
     ))
 
     eng = PetriEngine(f.build())
@@ -2247,7 +2263,7 @@ def test_place_done_consumes_from_holding_not_station() -> None:
             OutputArc(place="gripper_free", expr=Ref("gripper"), is_return=True),
             OutputArc(place="robot_free", expr=Ref("robot"), is_return=True),
         ],
-        phases=[Phase("output", 1)],
+        static_phases=[Phase("output", 1)],
     ))
 
     eng = PetriEngine(f.build())

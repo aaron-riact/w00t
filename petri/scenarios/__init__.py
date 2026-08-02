@@ -186,7 +186,9 @@ def _build_place(pid: str, spec: Mapping[str, Any]) -> Place:
 
 
 def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
-    phases = [_build_phase(p) for p in spec.get("phases", [])] or [Phase("run", 1)]
+    static_phases = tuple(
+        _build_phase(p) for p in spec.get("phases", [])
+    ) or (Phase("run", 1),)
     consume = [_build_input_arc(a) for a in spec.get("consume", [])]
     produce = [_build_output_arc(a) for a in spec.get("produce", [])]
     kwargs = dict(
@@ -194,7 +196,7 @@ def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
         label=str(spec.get("label", tid)),
         consume=consume,
         produce=produce,
-        phases=phases,
+        static_phases=static_phases,
         layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
         metadata=dict(spec.get("metadata", {})),
     )

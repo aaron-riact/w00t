@@ -368,16 +368,24 @@ class Transition:
     produce: List[OutputArc] = field(default_factory=list)
     guard: Guard = field(default=_truthy)
     condition: str = ""  # "?var | !place" — checked after binding, before guard
-    phases: List[Phase] = field(default_factory=list)
+    static_phases: Tuple[Phase, ...] = field(
+        default_factory=lambda: (Phase("run", duration=1),)
+    )
     layout: NodeLayout = field(default_factory=NodeLayout)
     metadata: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.label:
             self.label = self.id
-        if not self.phases:
-            self.phases = [Phase("run", duration=1)]
+        # Normalize whatever the caller passed to the immutable tuple.
+        sp = self.static_phases or (Phase("run", duration=1),)
+        object.__setattr__(self, "static_phases", tuple(sp))
         self._validate()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "static_phases" and hasattr(self, name):
+            raise TypeError("Transition.static_phases is immutable")
+        super().__setattr__(name, value)
 
     def _validate(self) -> None:
         bound: set[str] = set()
@@ -426,16 +434,13 @@ class Transition:
                         f"unbound variables {missing}"
                     )
 
-    def total_duration(self) -> int:
-        return sum(0 if p.manual else p.duration for p in self.phases)
-
     def to_dict(self) -> Dict[str, Any]:
         return {
             "id": self.id,
             "label": self.label,
             "consume": [a.to_dict() for a in self.consume],
             "produce": [a.to_dict() for a in self.produce],
-            "phases": [_phase_dict(p) for p in self.phases],
+            "phases": [_phase_dict(p) for p in self.static_phases],
             "layout": {"x": self.layout.x, "y": self.layout.y},
             "metadata": dict(self.metadata),
         }
