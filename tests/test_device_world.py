@@ -1,6 +1,4 @@
 """World-model simulated adapters, provenance, and the trust barrier."""
-import asyncio
-
 import pytest
 
 from device import (
@@ -10,10 +8,6 @@ from world import (
     DERIVED, OBSERVED, ArmPos, CNC, Part, PartState, Vise, World,
     mark_observed, override, provenance_of, trust_error,
 )
-
-
-def run(coro):
-    return asyncio.run(coro)
 
 
 def ready_cnc():
@@ -34,13 +28,8 @@ def ready_cnc():
 def test_machine_run_advances_parts():
     w = ready_cnc()
     m = MachineDevice(w)
-
-    async def scenario():
-        handle = m.issue(Command("run"))
-        return await handle.wait()
-
-    result = run(scenario())
-    assert result.status is CommandStatus.SUCCEEDED
+    handle = m.issue(Command("run"))
+    assert handle.status() is CommandStatus.SUCCEEDED
     assert w.cnc.bay1.part.state is PartState.SEMI
     assert w.cnc.bay2.part.state is PartState.SEMI
     assert w.cnc.machining is False
@@ -160,13 +149,8 @@ def test_grasp_grip_empty_gripper_check():
 # provenance                                                                   #
 # --------------------------------------------------------------------------- #
 def test_simulated_effects_mark_derived():
-    async def run_machine():
-        w = ready_cnc()
-        m = MachineDevice(w)
-        await m.issue(Command("run")).wait()
-        return w
-
-    w = run(run_machine())
+    w = ready_cnc()
+    MachineDevice(w).issue(Command("run"))
     assert provenance_of(w, "cnc", "machining") is DERIVED
     assert provenance_of(w, "part", "p1", "state") is DERIVED
 
@@ -184,9 +168,7 @@ def test_untouched_state_is_observed():
 # trust barrier                                                                #
 # --------------------------------------------------------------------------- #
 def _after_run(w):
-    async def scenario():
-        await MachineDevice(w).issue(Command("run")).wait()
-    run(scenario())
+    MachineDevice(w).issue(Command("run"))
 
 
 def test_trust_blocks_real_on_derived():

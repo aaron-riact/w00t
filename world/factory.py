@@ -16,6 +16,11 @@ from world import CNC, Part, Vise, World
 # Known world device kinds: kind -> simulated adapter.
 WORLD_KINDS = frozenset({"cnc", "robot", "gripper"})
 
+# Seconds per arm move / gripper grasp, so resolved command phases read as
+# visible steps in the UI. The machine's pacing is the machine_duration knob
+# instead — machining is the long pole of the cell.
+MOTION_DURATION = 0.3
+
 # Driver manifest used when a WorldPhaseDriver is built without an explicit
 # `world:` declaration (the canonical simulated cell).
 DEFAULT_WORLD_SPEC: Dict[str, Dict[str, Any]] = {
@@ -52,15 +57,15 @@ def build_registry(
     is a declaration error — fail fast, before anything moves.
     """
     reg = DeviceRegistry()
-    kwargs = {} if machine_duration is None else {"duration": machine_duration}
     for device_id, spec in world_spec.items():
         kind = spec["kind"]
         if kind == "cnc":
+            kwargs = {} if machine_duration is None else {"duration": machine_duration}
             dev = MachineDevice(world, **kwargs)
         elif kind == "robot":
-            dev = ArmDevice(world)
+            dev = ArmDevice(world, duration=MOTION_DURATION)
         elif kind == "gripper":
-            dev = GripperDevice(device_id, world, **kwargs)
+            dev = GripperDevice(device_id, world, duration=MOTION_DURATION)
         else:
             raise ValueError(f"unknown world device kind {kind!r} for {device_id!r}")
         if dev.id != device_id:

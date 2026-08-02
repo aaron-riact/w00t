@@ -39,9 +39,12 @@ GRIPPER_CAPABILITIES: Set[str] = {"grasp"}
 class WorldDevice(Device):
     """Base for simulated devices backed by a shared World.
 
-    Instant commands apply their effect synchronously at issue time.
-    Timed commands (`_is_timed`) begin the effect, then run on the event
-    loop publishing progress, and apply their completion effect when done.
+    Every command is an async operation: issue begins the effect
+    (`begin`), the command runs on the event loop publishing progress for
+    `duration`, and the completion effect (`complete`) is applied when it
+    finishes. Preconditions are refused synchronously at issue. A zero
+    duration completes synchronously at issue — no event loop needed, so
+    tests can drive devices with plain synchronous calls.
     """
 
     def __init__(
@@ -50,7 +53,7 @@ class WorldDevice(Device):
         capabilities: Set[str],
         world: World,
         *,
-        duration: float = 0.05,
+        duration: float = 0,
         progress_steps: int = 5,
     ) -> None:
         super().__init__(device_id, capabilities)
@@ -65,17 +68,12 @@ class WorldDevice(Device):
     def precondition_error(self, command: Command) -> Optional[str]:
         return None
 
-    def is_timed(self, command: Command) -> bool:
-        return False
-
     def begin(self, command: Command) -> None:
-        """Start a timed command's effect (preconditions already checked)."""
-
-    def effect(self, command: Command) -> None:
-        raise NotImplementedError
+        """Start a command's observable effect (e.g. machining while running)."""
 
     def complete(self, command: Command) -> None:
-        """Finish a timed command's effect."""
+        """Apply the command's effect."""
+        raise NotImplementedError
 
     # ------------------------------------------------------------------ #
     # Device plumbing                                                     #
@@ -87,14 +85,14 @@ class WorldDevice(Device):
             handle._start()
             handle._fail(err)
             return handle
-        if self.is_timed(command):
-            self.begin(command)
-            task = asyncio.get_running_loop().create_task(self._drive(handle))
-            self._tasks[handle] = task
-        else:
-            self.effect(command)
+        self.begin(command)
+        if self._duration <= 0:
+            self.complete(command)
             handle._start()
             handle._succeed()
+        else:
+            task = asyncio.get_running_loop().create_task(self._drive(handle))
+            self._tasks[handle] = task
         return handle
 
     def _cancel(self, handle: CommandHandle) -> None:
@@ -118,13 +116,10 @@ class WorldDevice(Device):
 
 
 class MachineDevice(WorldDevice):
-    """The CNC. run is timed; door/chuck are instant."""
+    """The CNC. run is timed; door/chuck are trivial flips."""
 
     def __init__(self, world: World, **kwargs) -> None:
         super().__init__("machine", MACHINE_CAPABILITIES, world, **kwargs)
-
-    def is_timed(self, command: Command) -> bool:
-        return command.name == "run"
 
     def precondition_error(self, command: Command) -> Optional[str]:
         if command.name == "run":
@@ -139,7 +134,7 @@ class MachineDevice(WorldDevice):
             self.world.cnc.machining = True
             mark_derived(self.world, "cnc", "machining")
 
-    def effect(self, command: Command) -> None:
+    def complete(self, command: Command) -> None:
         w = self.world
         if command.name == "door":
             w.cnc.door = command.args.get("action") == "open"
@@ -147,9 +142,7 @@ class MachineDevice(WorldDevice):
         elif command.name == "chuck":
             w.cnc.chuck = command.args.get("action") == "clamp"
             mark_derived(w, "cnc", "chuck")
-
-    def complete(self, command: Command) -> None:
-        if command.name == "run":
+        elif command.name == "run":
             advance_parts(self.world)
             self.world.cnc.machining = False
             mark_derived(self.world, "cnc", "machining")
@@ -174,7 +167,7 @@ class ArmDevice(WorldDevice):
             return f"arm already at {target.name.lower()}"
         return None
 
-    def effect(self, command: Command) -> None:
+    def complete(self, command: Command) -> None:
         target = ARM_TARGETS.get(command.args.get("target", ""))
         if target is None:
             raise PreconditionError(self.id, command.name, "unknown target")
@@ -220,7 +213,7 @@ class GripperDevice(WorldDevice):
                 return "arm must be at station or output to release"
         return None
 
-    def effect(self, command: Command) -> None:
+    def complete(self, command: Command) -> None:
         w = self.world
         action = command.args.get("action")
         part = w.arm.gripper(self.gripper)

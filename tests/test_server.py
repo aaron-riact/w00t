@@ -1178,7 +1178,7 @@ def test_world_driver_machine_duration_knob():
     from world.server_driver import WorldPhaseDriver
 
     w = World(cnc=CNC(bay1=None, bay2=Vise("vB")), station=Vise("vA"), source=[])
-    assert WorldPhaseDriver(w).registry.get("machine")._duration == 0.05
+    assert WorldPhaseDriver(w).registry.get("machine")._duration == 0
     slow = WorldPhaseDriver(w, machine_duration=1.5)
     assert slow.registry.get("machine")._duration == 1.5
 
@@ -1423,6 +1423,15 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
         async with session._lock:
             inst = session._fire_phased(t, consumed)
             session.device_monitor.dispatch()
+        # Well inside the first command's duration (arm.moveL is 0.3s): the
+        # chain is mid-step, not applied all at once.
+        await asyncio.sleep(0.1)
+        mid = next(x for x in session.snapshot()["instances"] if x["id"] == inst.id)
+        assert mid["state"] == "running"
+        assert mid["phase_index"] == 0
+        assert mid["phase_name"] == "arm.moveL"
+        assert mid["command_progress"] is not None and mid["command_progress"] < 1.0
+        assert w.arm.position.name == "STATION"  # first move still in flight
         for _ in range(300):
             await asyncio.sleep(0.01)
             snap = session.snapshot()
