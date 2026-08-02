@@ -1158,3 +1158,34 @@ def test_session_device_monitor_runs_command_with_live_progress(tmp_path):
     assert any(0.0 < p < 1.0 for p in progress_seen)  # live intermediate progress
     assert len(session.engine.net.places["b"].tokens) == 1
     assert w.cnc.machining is False
+
+
+def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
+    """A phase-driver exception must stop the pump and surface the traceback.
+
+    Regression: an AssertionError in the world executor used to kill the
+    pump task silently — auto stayed on, nothing moved, nothing logged.
+    """
+    from petri.scenarios import list_scenarios
+    from petri.server import PhaseDriver, Session, SessionConfig, pump_loop
+
+    class ExplodingDriver(PhaseDriver):
+        def before_fire(self, t, consumed):
+            return t.phases
+
+        def before_tick(self, engine):
+            raise AssertionError("boom: no vise at station")
+
+    scenarios = dict(list_scenarios())
+    config = SessionConfig(scenarios=scenarios, initial_scenario="machine_tending")
+    session = Session(config, phase_driver=ExplodingDriver())
+    session.with_scheduler = False
+
+    session.running = True
+    asyncio.run(pump_loop(session))
+
+    assert session.running is False  # pump stopped, not spinning
+    snap = session.snapshot()
+    assert "AssertionError: boom: no vise at station" in snap["pump_error"]
+    assert "Traceback" in snap["pump_error"]
+    assert "boom: no vise at station" in caplog.text

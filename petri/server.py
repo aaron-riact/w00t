@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import traceback
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -312,6 +313,7 @@ class Session:
         self.running = False
         self.with_scheduler = True
         self.tick_ms = 250
+        self.pump_error: Optional[str] = None
         self._pump_task: Optional[asyncio.Task[None]] = None
         self._lock = asyncio.Lock()
         # Async push: each subscriber gets a queue with the latest snapshot.
@@ -381,6 +383,7 @@ class Session:
         s["scheduler"] = self.scheduler_name
         s["running"] = self.running
         s["with_scheduler"] = self.with_scheduler
+        s["pump_error"] = self.pump_error
         # Backwards-compatible alias: clients that still read `auto`
         # see it iff a full simulation pump is running.
         s["auto"] = self.running and self.with_scheduler
@@ -423,6 +426,7 @@ class Session:
         else:
             self.device_monitor.registry = self.device_registry
         self._provision_devices()
+        self.pump_error = None
 
     def set_scheduler(self, name: str) -> None:
         if name not in SCHEDULERS:
@@ -485,7 +489,15 @@ async def pump_loop(session: "Session") -> None:
     try:
         while session.running:
             async with session._lock:
-                _step_once(session)
+                try:
+                    _step_once(session)
+                except Exception:
+                    session.pump_error = traceback.format_exc()
+                    logger.error(
+                        "pump crashed at tick %d:\n%s",
+                        session.engine.clock, session.pump_error,
+                    )
+                    session.running = False
                 if _is_idle(session):
                     session.running = False
                 session._publish()
@@ -716,6 +728,7 @@ def create_app(
             session.with_scheduler = bool(req.with_scheduler)
         if req.enabled is not None:
             if req.enabled and not session.running:
+                session.pump_error = None
                 session.running = True
                 session._pump_task = asyncio.create_task(pump_loop(session))
             elif not req.enabled and session.running:

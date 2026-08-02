@@ -1762,6 +1762,9 @@ function connectSSE() {
       }
     }
     $("connStatus").className = "conn live"; $("connStatus").textContent = "live";
+    if (state.live.pump_error) {
+      flash("simulation stopped: " + state.live.pump_error.split("\n")[0], "error");
+    }
     render();
   });
   sse.onerror = () => {
