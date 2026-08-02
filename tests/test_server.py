@@ -856,6 +856,47 @@ def test_scenario_switch_to_no_world_runs_without_crash():
         assert not state.get("pump_error"), state["pump_error"]
 
 
+def test_scenario_switch_to_no_world_returns_note():
+    """Switching to a scenario without a world: block reports the note so
+    the UI can warn that --resolver is being ignored."""
+    from petri.__main__ import _build_world_phase_driver
+    from petri.server import create_app
+
+    app = create_app(
+        scenario="torquestation_condensed",
+        phase_driver_factory=lambda sid: _build_world_phase_driver(
+            sid, "executor", None,
+        ),
+    )
+    with TestClient(app) as client:
+        resp = client.post("/api/reset", json={"scenario": "torquestation"})
+        assert resp.status_code == 200
+        assert "note" in resp.json()
+        assert "no world: block" in resp.json()["note"]
+
+
+def test_reset_note_only_when_factory_drops_driver():
+    """A plain engine-only app never reports a world note; a scenario that
+    keeps the world driver reports none either."""
+    from petri.__main__ import _build_world_phase_driver
+    from petri.server import create_app
+
+    plain = create_app(scenario="machine_tending")
+    with TestClient(plain) as client:
+        resp = client.post("/api/reset", json={"scenario": "torquestation"})
+        assert "note" not in resp.json()
+
+    app = create_app(
+        scenario="machine_tending",
+        phase_driver_factory=lambda sid: _build_world_phase_driver(
+            sid, "executor", None,
+        ),
+    )
+    with TestClient(app) as client:
+        resp = client.post("/api/reset", json={"scenario": "torquestation_condensed"})
+        assert "note" not in resp.json()
+
+
 def test_compress_layout(client, tmp_path, monkeypatch):
     """Compress layout history keeps only the last entry per node."""
     # Write two entries for the same node and one for another.

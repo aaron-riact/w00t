@@ -416,13 +416,22 @@ class Session:
     # ------------------------------------------------------------------ #
     # Mutation API (called from FastAPI route handlers under self._lock)  #
     # ------------------------------------------------------------------ #
-    def reset(self, scenario_id: Optional[str] = None) -> None:
+    def reset(self, scenario_id: Optional[str] = None) -> Optional[str]:
+        """Reset the engine. Returns an optional note when a factory was
+        configured but could not build a driver for the new scenario (e.g.
+        --resolver given but the net has no `world:` block)."""
         if self.device_monitor is not None:
             self.device_monitor.cancel_all()
+        note: Optional[str] = None
         if scenario_id is not None:
             self.scenario_id = scenario_id
             if self.phase_driver_factory is not None:
                 driver = self.phase_driver_factory(self.scenario_id)
+                if driver is None:
+                    note = (
+                        f"scenario {scenario_id!r} has no world: block — "
+                        f"ignoring --resolver (running engine-only)"
+                    )
                 self.phase_driver = driver or DefaultPhaseDriver()
         self.phase_driver.reset()
         self.engine = self._build_engine(self.scenario_id)
@@ -437,6 +446,7 @@ class Session:
             self.device_monitor.registry = self.device_registry
         self._provision_devices()
         self.pump_error = None
+        return note
 
     def set_scheduler(self, name: str) -> None:
         if name not in SCHEDULERS:
@@ -713,9 +723,12 @@ def create_app(
         session: Session = app.state.session
         await stop_pump(session)
         async with session._lock:
-            session.reset(req.scenario)
+            note = session.reset(req.scenario)
             session._publish()
-            return {"status": "accepted"}
+            resp: Dict[str, Any] = {"status": "accepted"}
+            if note:
+                resp["note"] = note
+            return resp
 
     @app.post("/api/scheduler")
     async def set_scheduler(req: SchedulerRequest) -> Dict[str, Any]:

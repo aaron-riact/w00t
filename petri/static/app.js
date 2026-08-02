@@ -147,6 +147,22 @@ let _accumulatedEvents = [];        // full event log, grown from SSE deltas
 let _accumulatedMaxSeq = -1;        // highest seq we've appended
 let _bootstrapping = false;         // guard for the one-time /api/events fetch
 
+// Drop everything that derives from a specific engine generation — event
+// log, animations, SVG structure, selection. Called when the scenario
+// changes and when a backend restart is detected, so the next snapshot
+// renders fresh instead of diffing against a stale generation.
+function _resetTransientView() {
+  state.selection = null;
+  state.scrubFrame = null;
+  _accumulatedEvents = [];
+  _accumulatedMaxSeq = -1;
+  _bootstrapping = false;
+  _lastEventSeq = -1;
+  _pendingHeld.clear();
+  _pendingProduced.clear();
+  state._svgBuilt = false;
+}
+
 function _isArcHidden(arc) {
   return (state.resState >= 1 && arc.is_return)
       || (state.resState >= 2 && arc.is_resource);
@@ -1792,26 +1808,17 @@ async function init() {
     picker.appendChild(opt);
   }
   picker.addEventListener("change", async (ev) => {
-    state.selection = null;
-    state.scrubFrame = null;
-    _accumulatedEvents = []; _accumulatedMaxSeq = -1; _bootstrapping = false;
-    _lastEventSeq = -1;
-    _pendingHeld.clear();
-    _pendingProduced.clear();
-    state._svgBuilt = false;
-    await api.reset(ev.target.value);
+    _resetTransientView();
+    const r = await api.reset(ev.target.value);
+    if (r && r.note) flash(r.note, "warn");
   });
 
   $("btnTick").addEventListener("click", () => api.tick());
   $("btnStep").addEventListener("click", () => api.step());
   $("btnReset").addEventListener("click", async () => {
-    state.scrubFrame = null; state.selection = null;
-    _accumulatedEvents = []; _accumulatedMaxSeq = -1; _bootstrapping = false;
-    _lastEventSeq = -1;
-    _pendingHeld.clear();
-    _pendingProduced.clear();
-    state._svgBuilt = false;
-    await api.reset();
+    _resetTransientView();
+    const r = await api.reset();
+    if (r && r.note) flash(r.note, "warn");
   });
   // Auto = scheduler-fires + tick at interval; Run = tick only at interval.
   // Each button toggles its own mode; starting one stops the other (one
