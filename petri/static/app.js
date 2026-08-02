@@ -1335,7 +1335,11 @@ function renderDevices(s) {
   const count = $("deviceCount");
   if (!panel || !body) return;
   const devs = (s && s.devices) || [];
-  if (!devs.length) { panel.classList.add("hidden"); return; }
+  if (!devs.length) {
+    panel.classList.add("hidden");
+    body.innerHTML = "";
+    return;
+  }
   panel.classList.remove("hidden");
   if (count) count.textContent = devs.length;
 
