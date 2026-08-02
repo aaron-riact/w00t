@@ -952,7 +952,7 @@ function instManual(inst) {
 }
 function instPhaseLabel(inst) {
   if (instManual(inst)) return "(manual)";
-  if (inst.phase_command) return `device ${Math.round((inst.command_progress ?? 0) * 100)}%`;
+  if (inst.phase_command) return `${Math.round((inst.command_progress ?? 0) * 100)}%`;
   return `${inst.phase_elapsed}/${inst.phase_duration}`;
 }
 function instFrac(inst) {
@@ -961,11 +961,13 @@ function instFrac(inst) {
     : progressFraction(inst.total_elapsed, inst.total_duration);
 }
 
-// Pre-fire phase chain for a transition: the resolved device-command
-// phases when the backend previewed them (truthful), else the declared
-// YAML phases.
+// Pre-fire phase summary for a transition: how many phases it has and
+// where they come from — the executor resolver's device commands when
+// the backend previewed them, else the declared YAML phases.
 function phaseChain(t) {
-  return (t.resolved_phases || t.phases.map(p => p.name)).join(" → ");
+  const names = t.resolved_phases || t.phases.map(p => p.name);
+  const from = t.resolved_phases ? "executor" : "yaml";
+  return `${names.length} phase${names.length === 1 ? "" : "s"} · ${from}`;
 }
 
 // --- drill-in: phase stepper + device command card ---------------------
@@ -1303,7 +1305,7 @@ function updateRunningItem(li, inst, s) {
   const phaseText = isManual
     ? `${escapeHTML(inst.phase_name)} manual`
     : inst.phase_command
-      ? `${escapeHTML(inst.phase_name)} device ${pct}%`
+      ? `${escapeHTML(inst.phase_name)} ${pct}%`
       : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
   const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
   li.className = "running" + (isManual ? " manual" : "");
