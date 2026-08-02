@@ -1358,6 +1358,74 @@ def test_session_device_monitor_runs_command_with_live_progress(tmp_path):
     assert w.cnc.machining is False
 
 
+def test_session_device_monitor_drives_pick_chain(tmp_path):
+    """End-to-end: pick resolves to moveL/grasp/moveL/grasp device commands
+    that the DeviceMonitor issues in sequence, leaving the part in the
+    station vise."""
+    from device.base import Device, DeviceRegistry
+    from petri.scenarios import list_scenarios
+    from petri.server import Session, SessionConfig
+    from world import CNC, Part, Vise, World
+    from world.server_driver import WorldPhaseDriver
+
+    class RecordingDevice(Device):
+        def __init__(self, inner, log):
+            super().__init__(inner.id, inner.supported_commands(), provider=inner.provider)
+            self._inner = inner
+            self._log = log
+
+        def _do_issue(self, command):
+            self._log.append((self.id, command.name, dict(command.args)))
+            return self._inner._do_issue(command)
+
+    scenarios = dict(list_scenarios())
+    config = SessionConfig(scenarios=scenarios, initial_scenario="torquestation_condensed")
+
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=[Part(f"p{i+1}") for i in range(4)],
+    )
+    driver = WorldPhaseDriver(w)
+    log = []
+    reg = DeviceRegistry()
+    for dev in driver.registry.devices():
+        reg.register(RecordingDevice(dev, log))
+    driver.registry = reg
+    driver.resolver.registry = reg
+    session = Session(config, phase_driver=driver)
+
+    t = session.engine.net.transitions["pick"]
+    bindings = session.engine.enabled_bindings(t)
+    assert bindings, "pick should be enabled from the initial marking"
+    consumed, _ = bindings[0]
+
+    async def run():
+        async with session._lock:
+            inst = session._fire_phased(t, consumed)
+            session.device_monitor.dispatch()
+        for _ in range(300):
+            await asyncio.sleep(0.01)
+            snap = session.snapshot()
+            i = next(x for x in snap["instances"] if x["id"] == inst.id)
+            if i["state"] != "running":
+                return inst, i
+        raise RuntimeError("pick chain never completed")
+
+    inst, final = asyncio.run(run())
+    assert final["state"] == "done"
+    assert log == [
+        ("arm", "moveL", {"target": "source"}),
+        ("gripper1", "grasp", {"action": "grip"}),
+        ("arm", "moveL", {"target": "station"}),
+        ("gripper1", "grasp", {"action": "release"}),
+    ]
+    assert w.station is not None and w.station.part is not None
+    assert w.station.part.state.name == "RAW"
+    assert len(w.source) == 3
+    assert w.arm.position.name == "STATION"
+
+
 def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     """A phase-driver exception must stop the pump and surface the traceback.
 
