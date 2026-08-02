@@ -82,7 +82,7 @@ class PhaseDriver(ABC):
 
     Participates in the fire/tick lifecycle:
 
-        before_fire(t, consumed) → phases     resolve phases for this fire
+        resolve_phases(t, consumed) → phases  resolve phases for this fire
         after_fire(inst)                       post-fire notification
         before_tick(engine)                    advance current phase work
         enrich_snapshot(snapshot) → snapshot   add backend-specific state
