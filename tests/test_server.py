@@ -897,6 +897,24 @@ def test_reset_note_only_when_factory_drops_driver():
         assert "note" not in resp.json()
 
 
+def test_snapshot_session_id_stable_within_process():
+    """session_id identifies a backend generation: stable across scenario
+    switches, distinct across freshly-created apps."""
+    from petri.server import create_app
+
+    app = create_app(scenario="machine_tending")
+    with TestClient(app) as client:
+        sid1 = client.get("/api/state").json()["session_id"]
+        client.post("/api/reset", json={"scenario": "torquestation"})
+        sid2 = client.get("/api/state").json()["session_id"]
+        assert sid1 == sid2
+
+    app2 = create_app(scenario="machine_tending")
+    with TestClient(app2) as client:
+        sid3 = client.get("/api/state").json()["session_id"]
+    assert sid1 != sid3
+
+
 def test_compress_layout(client, tmp_path, monkeypatch):
     """Compress layout history keeps only the last entry per node."""
     # Write two entries for the same node and one for another.

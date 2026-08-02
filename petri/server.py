@@ -15,6 +15,7 @@ import asyncio
 import json
 import logging
 import traceback
+import uuid
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -325,6 +326,10 @@ class Session:
         self._lock = asyncio.Lock()
         # Async push: each subscriber gets a queue with the latest snapshot.
         self._subscribers: List[asyncio.Queue[Dict[str, Any]]] = []
+        # Stable per-process identity. Baked into every snapshot so a client
+        # can detect when the backend was restarted underneath it (SSE
+        # auto-reconnects; a fresh Session means counters/state were reset).
+        self.session_id: str = uuid.uuid4().hex
 
     # ------------------------------------------------------------------ #
     def _build_engine(self, scenario_id: str) -> PetriEngine:
@@ -386,6 +391,7 @@ class Session:
     def snapshot(self) -> Dict[str, Any]:
         s = self.engine.snapshot()
         s = self.phase_driver.enrich_snapshot(s)
+        s["session_id"] = self.session_id
         s["scenario"] = self.scenario_id
         s["scheduler"] = self.scheduler_name
         s["running"] = self.running

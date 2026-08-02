@@ -33,6 +33,7 @@ const state = {
   pendingLayout: null, // {[id]: {x,y}} accumulated during edit, flushed on exit
   _svgBuilt: false,   // true once the static SVG structure has been created
   _sseConnected: false,
+  sessionId: null,    // backend Session id — changes when the server restarts
   scenarios: {},
 };
 
@@ -1773,7 +1774,15 @@ function connectSSE() {
   };
   sse.addEventListener("state", (msg) => {
     state._sseConnected = true;
-    state.live = JSON.parse(msg.data);
+    const snap = JSON.parse(msg.data);
+    // Backend restarted underneath us (new process, counters reset). The
+    // event log, animations and SVG structure all derive from the old
+    // generation — drop them and render the fresh snapshot from scratch.
+    if (state.sessionId && snap.session_id !== state.sessionId) {
+      _resetTransientView();
+    }
+    state.sessionId = snap.session_id;
+    state.live = snap;
     // Re-apply any uncommitted drag positions so SSE does not snap nodes back.
     if (state.pendingLayout) {
       for (const [id, pos] of Object.entries(state.pendingLayout)) {
