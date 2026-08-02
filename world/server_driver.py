@@ -45,8 +45,6 @@ class WorldPhaseDriver(PhaseDriver):
         self.world_spec = world_spec if world_spec is not None else DEFAULT_WORLD_SPEC
         self.registry = self._build_registry()
         self.resolver = resolver or ExecutorResolver(self.registry)
-        if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is None:
-            self.resolver.registry = self.registry
 
     def _build_registry(self) -> DeviceRegistry:
         return build_registry(self.world_spec, self.world,
@@ -55,7 +53,7 @@ class WorldPhaseDriver(PhaseDriver):
     def reset(self) -> None:
         self.world = copy.deepcopy(self._clean_world)
         self.registry = self._build_registry()
-        if isinstance(self.resolver, ExecutorResolver):
+        if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is not None:
             self.resolver.registry = self.registry
 
     def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:

@@ -1014,6 +1014,74 @@ def test_executor_resolver_emits_command_phase_with_registry():
     assert prims[0].primitives  # Process() primitives
 
 
+def test_executor_resolver_projects_pick_chain_to_device_commands():
+    """With a registry, pick resolves to moveL -> grasp -> moveL -> grasp
+    phases that mirror the LoadRaw plan; without one it stays primitive."""
+    from petri.scenarios import list_scenarios, load_scenario
+    from world import CNC, Part, PartState, Vise, World
+    from world.petri_driver import ExecutorResolver
+    from world.server_driver import WorldPhaseDriver
+
+    net = load_scenario(list_scenarios()["torquestation_condensed"])
+    w = World(cnc=CNC(), station=Vise("vA"), source=[Part("p1")])
+    driver = WorldPhaseDriver(w)
+    t = net.transitions["pick"]
+
+    phases = ExecutorResolver(driver.registry).get_phases(t, w, {})
+    assert [(p.command.device_id, p.command.name, p.command.args)
+            for p in phases if p.command is not None] == [
+        ("arm", "moveL", {"target": "source"}),
+        ("gripper1", "grasp", {"action": "grip"}),
+        ("arm", "moveL", {"target": "station"}),
+        ("gripper1", "grasp", {"action": "release"}),
+    ]
+    assert phases[0].duration == t.phases[0].duration
+
+    prims = ExecutorResolver().get_phases(t, w, {})
+    assert all(p.command is None for p in prims)
+    assert [p.name for p in prims] == ["MoveTo", "PickSource", "MoveTo", "PlacePart"]
+
+
+def test_executor_resolver_pick_family_projections():
+    """pick_part / place_held / place_done project to grasp/release phases;
+    vise moves (load, unload_V1) stay primitive even with a registry."""
+    from petri.scenarios import list_scenarios, load_scenario
+    from world import CNC, Part, PartState, Vise, World
+    from world.petri_driver import ExecutorResolver
+    from world.server_driver import WorldPhaseDriver
+
+    net = load_scenario(list_scenarios()["torquestation_condensed"])
+    w = World(
+        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        station=Vise("vA"),
+        source=[Part(f"p{i+1}") for i in range(4)],
+    )
+    resolver = ExecutorResolver(WorldPhaseDriver(w).registry)
+    cmds = lambda phases: [(p.command.device_id, p.command.name, p.command.args)
+                           for p in phases if p.command is not None]
+
+    assert cmds(resolver.get_phases(net.transitions["pick_part"], w, {})) == [
+        ("gripper1", "grasp", {"action": "grip"}),
+    ]
+
+    w.arm.gripper1 = Part("held", state=PartState.SEMI)
+    assert cmds(resolver.get_phases(net.transitions["place_held"], w, {})) == [
+        ("gripper1", "grasp", {"action": "release"}),
+    ]
+
+    w.arm.gripper1 = Part("done", state=PartState.DONE)
+    assert cmds(resolver.get_phases(net.transitions["place_done"], w, {})) == [
+        ("arm", "moveL", {"target": "output"}),
+        ("gripper1", "grasp", {"action": "release"}),
+        ("arm", "moveL", {"target": "station"}),
+    ]
+
+    for tid in ("load", "unload_V1"):
+        assert all(
+            p.command is None for p in resolver.get_phases(net.transitions[tid], w, {})
+        )
+
+
 def test_world_driver_builds_device_registry():
     from world import CNC, Part, Vise, World
     from world.server_driver import WorldPhaseDriver

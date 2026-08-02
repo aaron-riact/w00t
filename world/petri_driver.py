@@ -2,14 +2,17 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 
 from petri.engine import PetriEngine
 from petri.net import DeviceCommand, Phase, Transition
 from petri.scheduler import Choice, FirstAvailable, Scheduler
 from petri.scenarios import load_scenario
 from petri.tokens import Token
-from world import MoveTo, World, step
+from world import (
+    MoveTo, PickPart, PickSource, PlaceOutput, PlacePart, Process,
+    World, step,
+)
 from world.executor import (
     CompoundAction, Extract, ExtractOutput, FetchVise, LoadRaw, LoadSemi,
     Output, Process, Shuttle, plan,
@@ -28,12 +31,34 @@ TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] =
     "place_done": lambda w, b: ExtractOutput(),
 }
 
-# Transitions that issue a device command when a device registry is
-# provisioned (device_id, command_name, args). Without a registry the
-# fallback above (world-model primitives) runs instead.
-TRANSITION_COMMAND: Dict[str, Tuple[str, str, Dict[str, Any]]] = {
-    "do_machine": ("machine", "run", {}),
-}
+def _command_spec(p):
+    """Project one world-model action to a device command, or None when it
+    has no device equivalent (that transition stays primitive)."""
+    if isinstance(p, MoveTo):
+        return "arm", "moveL", {"target": p.target.name.lower()}
+    if isinstance(p, Process):
+        return "machine", "run", {}
+    if isinstance(p, (PickPart, PickSource)):
+        return f"gripper{p.gripper}", "grasp", {"action": "grip"}
+    if isinstance(p, (PlacePart, PlaceOutput)):
+        return f"gripper{p.gripper}", "grasp", {"action": "release"}
+    return None
+
+
+def _project_commands(prims, duration):
+    """Map a world-model plan to device command phases, or None when a step
+    has no device projection (that transition stays primitive)."""
+    phases = []
+    for p in prims:
+        spec = _command_spec(p)
+        if spec is None:
+            return None
+        device_id, name, args = spec
+        phases.append(Phase(
+            f"{device_id}.{name}", duration=duration,
+            command=DeviceCommand(device_id, name, args),
+        ))
+    return phases
 
 
 class PhaseResolver(ABC):
@@ -50,25 +75,27 @@ class NoopResolver(PhaseResolver):
 
 
 class ExecutorResolver(PhaseResolver):
-    """Resolves phases from world-model actions, or device commands when a
-    device registry is provisioned (see TRANSITION_COMMAND)."""
+    """Resolves phases from world-model actions, or from device commands
+    when a device registry is provisioned.
+
+    The world-model plan stays the single source of truth (it picks the
+    free gripper and orders the moves). With a registry, each plan step is
+    projected to a device command phase; steps without a device equivalent
+    (vise moves) keep the whole transition on primitives."""
 
     def __init__(self, registry=None) -> None:
         self.registry = registry
 
     def get_phases(self, t, w, binding):
-        spec = TRANSITION_COMMAND.get(t.id)
-        if spec is not None and self.registry is not None:
-            device_id, name, args = spec
-            duration = t.phases[0].duration if t.phases else 1
-            return [Phase(
-                f"{device_id}.{name}", duration=duration,
-                command=DeviceCommand(device_id, name, args),
-            )]
         builder = TRANSITION_CMD.get(t.id)
         if builder is None:
             return t.phases
         prims = plan(w, builder(w, binding))
+        if self.registry is not None:
+            duration = t.phases[0].duration if t.phases else 1
+            projected = _project_commands(prims, duration)
+            if projected is not None:
+                return projected
         return [Phase(type(p).__name__, 1, primitives=(p,)) for p in prims]
 
 
