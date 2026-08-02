@@ -370,3 +370,17 @@ def test_advance_parts_ages_bay_parts():
     advance_parts(w)
     assert p1.state == PartState.DONE
     assert p2.state == PartState.DONE
+
+
+def test_gripper_prims_shape_is_world_free():
+    """A plan's shape (count + order) never depends on world state — only
+    the gripper number does. Canonical gripper 1 must match a fresh world."""
+    from world.executor import (
+        Extract, ExtractOutput, LoadRaw, LoadSemi, _gripper_prims, plan,
+    )
+
+    fresh = World(cnc=CNC(bay1=Vise("vA"), bay2=Vise("vB")), station=Vise("vA"))
+    assert _gripper_prims(LoadRaw(), 1) == plan(fresh, LoadRaw())
+    assert _gripper_prims(Extract(), 1) == plan(fresh, Extract())
+    assert len(_gripper_prims(ExtractOutput(), 1)) == 3
+    assert len(_gripper_prims(LoadSemi(), 1)) == 1

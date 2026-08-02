@@ -53,7 +53,7 @@ class ExtractOutput:
 CompoundAction = Union[FetchVise, LoadRaw, Shuttle, ReturnVise, Extract, LoadSemi, Output, Process, ExtractOutput]
 
 
-def _free_gripper(w) -> int:
+def _get_free_gripper(w) -> int:
     if w.arm.gripper1 is None:
         return 1
     if w.arm.gripper2 is None:
@@ -68,13 +68,17 @@ def _gripper_with_part(w, state_name) -> int:
     raise AssertionError(f"no gripper with {state_name}")
 
 
-def plan(w: World, action: CompoundAction) -> list:
+def _gripper_prims(action: CompoundAction, g: int) -> list:
+    """The primitive shape for `action` using gripper `g` — world-free.
+
+    The count and order of primitives never depend on world state; only
+    the gripper number does. This is the single source of truth for a
+    plan's shape, so a phase preview can be computed without a world."""
     match action:
         case FetchVise():
             return [MoveTo(ArmPos.CNC), PickVise(id=action.vise_id),
                     MoveTo(ArmPos.STATION), PlaceVise()]
         case LoadRaw():
-            g = _free_gripper(w)
             return [MoveTo(ArmPos.SOURCE), PickSource(g),
                     MoveTo(ArmPos.STATION), PlacePart(g)]
         case Shuttle() | ReturnVise():
@@ -83,15 +87,31 @@ def plan(w: World, action: CompoundAction) -> list:
         case Process():
             return [Process()]
         case Extract():
-            return [PickPart(_free_gripper(w))]
+            return [PickPart(g)]
         case LoadSemi():
-            return [PlacePart(_gripper_with_part(w, "SEMI"))]
+            return [PlacePart(g)]
         case Output():
-            return [MoveTo(ArmPos.OUTPUT), PlaceOutput(_gripper_with_part(w, "DONE"))]
+            return [MoveTo(ArmPos.OUTPUT), PlaceOutput(g)]
         case ExtractOutput():
-            g = _gripper_with_part(w, "DONE")
             return [MoveTo(ArmPos.OUTPUT), PlaceOutput(g),
                     MoveTo(ArmPos.STATION)]
+
+
+def _gripper_for(w: World, action: CompoundAction) -> int:
+    """Pick the gripper `action` must use in `w` — the only world-dependent
+    part of a plan. Non-gripper actions return 1 (unused)."""
+    match action:
+        case LoadRaw() | Extract():
+            return _get_free_gripper(w)
+        case LoadSemi():
+            return _gripper_with_part(w, "SEMI")
+        case Output() | ExtractOutput():
+            return _gripper_with_part(w, "DONE")
+    return 1
+
+
+def plan(w: World, action: CompoundAction) -> list:
+    return _gripper_prims(action, _gripper_for(w, action))
 
 
 def execute(w: World, action: CompoundAction) -> Generator[tuple[str, World], None, None]:
