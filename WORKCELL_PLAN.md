@@ -165,6 +165,26 @@ Both confirmed against the industry model in `INDUSTRY_FINDINGS.md`: state is
 device-owned (no central ledger; §1), and connectivity is transport-level so
 devices get **no** connected/disconnected badge (§2).
 
+### Next steps — world declaration (`world:` block)
+
+The `world:` block is a **world-model declaration** that also contains drivers —
+the part the net uses (transitions cause actions through them). Delivered so
+far: drivers-only declaration, parsed into `net.world_spec`, built via
+`world/factory.py` (`build_world` / `build_registry` / `build_driver`); the
+three torquestation scenarios carry a `world:` block; `machine_tending` stays
+engine-only (no world model yet). `devices:` (net requirements, validated by
+`provision`) remains untouched for now.
+
+1. **Add passive devices to the world**, with their **constraints** — station /
+   source / output / vises as declared world objects (kind + capacity +
+   connectivity), completing the world model the `world:` block starts; the
+   factory then builds the passive scene from the declaration instead of the
+   implied defaults.
+2. **Rethink consolidation of the `devices` and `world` blocks** — whether the
+   net-side `devices:` requirements list should collapse into `world:`
+   capabilities (or be derived from transition `command:` declarations once
+   Increment B lands), so there is a single source of truth.
+
 ### The gap
 
 The stated target — *real commands behind the trust barrier* — is **not built**.
