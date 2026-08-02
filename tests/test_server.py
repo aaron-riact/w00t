@@ -785,6 +785,77 @@ def test_cli_resolver_executor_wires_world(app):
     assert snap["world"]["source_count"] == 4
 
 
+def test_scenario_switch_to_no_world_drops_world_driver():
+    """Switching to a scenario without a world: block must drop the world
+    driver (engine-only) instead of running the stale world model."""
+    from petri.__main__ import _build_world_phase_driver
+    from petri.server import DefaultPhaseDriver, create_app
+    from world.server_driver import WorldPhaseDriver
+
+    app = create_app(
+        scenario="torquestation_condensed",
+        phase_driver_factory=lambda sid: _build_world_phase_driver(
+            sid, "executor", None,
+        ),
+    )
+    assert isinstance(app.state.session.phase_driver, WorldPhaseDriver)
+
+    with TestClient(app) as client:
+        client.post("/api/reset", json={"scenario": "torquestation"})
+        assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+        # The dropped driver must not leak world state into the snapshot.
+        snap = client.get("/api/state").json()
+        assert "world" not in snap
+
+
+def test_scenario_switch_back_to_world_rebuilds_driver():
+    """Switching back to a world-model scenario rebuilds the world driver."""
+    from petri.__main__ import _build_world_phase_driver
+    from petri.server import DefaultPhaseDriver, create_app
+    from world.server_driver import WorldPhaseDriver
+
+    app = create_app(
+        scenario="torquestation",
+        phase_driver_factory=lambda sid: _build_world_phase_driver(
+            sid, "executor", None,
+        ),
+    )
+    assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+
+    with TestClient(app) as client:
+        client.post("/api/reset", json={"scenario": "torquestation_condensed"})
+        assert isinstance(app.state.session.phase_driver, WorldPhaseDriver)
+        snap = client.get("/api/state").json()
+        assert snap["world"]["source_count"] == 4
+
+
+def test_scenario_switch_to_no_world_runs_without_crash():
+    """Full pump run on a no-world scenario after a world-driven start
+    must not crash the pump with a stale world model."""
+    from petri.__main__ import _build_world_phase_driver
+    from petri.server import DefaultPhaseDriver, create_app
+
+    app = create_app(
+        scenario="torquestation_condensed",
+        phase_driver_factory=lambda sid: _build_world_phase_driver(
+            sid, "executor", None,
+        ),
+    )
+    with TestClient(app) as client:
+        client.post("/api/reset", json={"scenario": "machine_tending"})
+        assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+        client.post("/api/auto", json={"enabled": True, "with_scheduler": True})
+        for _ in range(40):
+            state = client.get("/api/state").json()
+            if state.get("pump_error"):
+                break
+            if not state["running"]:
+                break
+        client.post("/api/auto", json={"enabled": False})
+        state = client.get("/api/state").json()
+        assert not state.get("pump_error"), state["pump_error"]
+
+
 def test_compress_layout(client, tmp_path, monkeypatch):
     """Compress layout history keeps only the last entry per node."""
     # Write two entries for the same node and one for another.

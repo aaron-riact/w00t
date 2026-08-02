@@ -96,12 +96,12 @@ def main() -> None:
             print(f"{sid:<18} {descriptions[sid]}")
         sys.exit(0)
 
-    phase_driver = None
+    phase_driver_factory = None
     if args.resolver:
-        phase_driver = _build_world_phase_driver(
-            args.scenario, args.resolver, args.parts, args.machine_duration,
+        phase_driver_factory = lambda sid: _build_world_phase_driver(
+            sid, args.resolver, args.parts, args.machine_duration,
         )
-        if phase_driver is None:
+        if phase_driver_factory(args.scenario) is None:
             print(
                 f"  note: scenario {args.scenario!r} has no world: block — "
                 f"ignoring --resolver (running engine-only)"
@@ -109,7 +109,7 @@ def main() -> None:
 
     app = create_app(
         scenario=args.scenario,
-        phase_driver=phase_driver,
+        phase_driver_factory=phase_driver_factory,
         goal_override=args.no_goals,
         parts=args.parts,
     )

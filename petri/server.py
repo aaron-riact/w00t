@@ -19,7 +19,7 @@ from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -281,10 +281,17 @@ class Session:
         phase_driver: Optional[PhaseDriver] = None,
         goal_override: bool = False,
         parts: Optional[int] = None,
+        phase_driver_factory: Optional[Callable[[str], Optional[PhaseDriver]]] = None,
     ) -> None:
         self.config = config
         self.scenario_id: str = config.initial_scenario
         self.parts: Optional[int] = parts
+        # A per-scenario driver factory rebuilds the phase driver (e.g. the
+        # world model) whenever the scenario changes. Without one, the
+        # driver given at construction is reused across resets.
+        self.phase_driver_factory = phase_driver_factory
+        if phase_driver_factory is not None:
+            phase_driver = phase_driver_factory(self.scenario_id)
         self.phase_driver: PhaseDriver = phase_driver or DefaultPhaseDriver()
         self.goal_override: bool = bool(goal_override)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
@@ -412,9 +419,12 @@ class Session:
     def reset(self, scenario_id: Optional[str] = None) -> None:
         if self.device_monitor is not None:
             self.device_monitor.cancel_all()
-        self.phase_driver.reset()
         if scenario_id is not None:
             self.scenario_id = scenario_id
+            if self.phase_driver_factory is not None:
+                driver = self.phase_driver_factory(self.scenario_id)
+                self.phase_driver = driver or DefaultPhaseDriver()
+        self.phase_driver.reset()
         self.engine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
         # The driver rebuilt its world; re-read its (fresh) registry.
@@ -574,6 +584,7 @@ def create_app(
     phase_driver: Optional[PhaseDriver] = None,
     goal_override: bool = False,
     parts: Optional[int] = None,
+    phase_driver_factory: Optional[Callable[[str], Optional[PhaseDriver]]] = None,
 ) -> FastAPI:
     scenarios = list_scenarios()
     if scenario not in scenarios:
@@ -589,7 +600,8 @@ def create_app(
 
     app = FastAPI(title="petri", version="0.2", lifespan=lifespan)
     app.state.session = Session(
-        config, phase_driver=phase_driver, goal_override=goal_override, parts=parts,
+        config, phase_driver=phase_driver, goal_override=goal_override,
+        parts=parts, phase_driver_factory=phase_driver_factory,
     )
 
     # ------------------------------------------------------------------ #
