@@ -8,6 +8,7 @@ from world import CNC, Part, World
 from world.factory import (
     DEFAULT_WORLD_SPEC, WORLD_KINDS, build_driver, build_registry, build_world,
 )
+from world.server_driver import WorldPhaseDriver
 
 SCENARIO = """
 name: test_world
@@ -117,9 +118,11 @@ def test_build_driver_noop_resolver_without_executor():
     assert type(driver.resolver).__name__ == "NoopResolver"
 
 
-def test_resolver_without_world_errors():
-    with pytest.raises(ValueError, match="has no world: block"):
-        _build_world_phase_driver("machine_tending", "executor", None)
+def test_resolver_without_world_uses_canonical_cell():
+    driver = _build_world_phase_driver("machine_tending", "executor", None)
+    assert isinstance(driver, WorldPhaseDriver)
+    assert driver.world_spec == DEFAULT_WORLD_SPEC
+    assert sorted(d.id for d in driver.registry.devices()) == ["arm", "gripper1", "gripper2", "machine"]
 
 
 def test_cli_uses_scenario_world_spec():

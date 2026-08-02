@@ -23,21 +23,21 @@ def _build_world_phase_driver(
     scenario_id: str, resolver_name: str, parts: int | None,
     machine_duration: float | None = None,
     ) -> PhaseDriver:
-    """Create a WorldPhaseDriver from a scenario file and CLI flags."""
+    """Create a WorldPhaseDriver from a scenario file and CLI flags.
+
+    A net with no `world:` block gets the canonical cell; a declared block
+    overrides it.
+    """
     from world import Part
-    from world.factory import build_driver
+    from world.factory import DEFAULT_WORLD_SPEC, build_driver
 
     net = load_scenario(list_scenarios()[scenario_id])
-    if not net.world_spec:
-        raise ValueError(
-            f"scenario {scenario_id!r} has no world: block — "
-            f"--resolver needs a declared world"
-        )
+    world_spec = net.world_spec or DEFAULT_WORLD_SPEC
     src_place = net.places.get("source")
     n_parts = parts if parts is not None else (len(src_place.tokens) if src_place else 4)
     raw_parts = [Part(f"p{i+1}") for i in range(n_parts)]
     return build_driver(
-        net.world_spec,
+        world_spec,
         resolver_name=resolver_name,
         parts=raw_parts,
         machine_duration=machine_duration,
