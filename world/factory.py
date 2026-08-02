@@ -70,3 +70,25 @@ def build_registry(
             )
         reg.register(dev)
     return reg
+
+
+def build_driver(
+    world_spec: Mapping[str, Mapping[str, Any]],
+    *,
+    resolver_name: str,
+    parts: List[Part],
+    machine_duration: Optional[float] = None,
+) -> Any:
+    """Compose build_world + build_registry into a WorldPhaseDriver.
+
+    Imported lazily: WorldPhaseDriver lives in world.server_driver, which
+    depends on petri.server, which depends on petri.scenarios, which imports
+    this module — a module-level import here would cycle.
+    """
+    from world.petri_driver import NoopResolver
+    from world.server_driver import WorldPhaseDriver
+
+    w = build_world(world_spec, parts=parts)
+    resolver = None if resolver_name == "executor" else NoopResolver()
+    return WorldPhaseDriver(w, world_spec=world_spec, resolver=resolver,
+                            machine_duration=machine_duration)

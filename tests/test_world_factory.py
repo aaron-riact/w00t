@@ -2,11 +2,12 @@
 import pytest
 
 from device import DeviceRegistry
+from petri.__main__ import _build_world_phase_driver
 from petri.scenarios import ScenarioLoadError, load_scenario, list_scenarios
-from world.factory import (
-    DEFAULT_WORLD_SPEC, WORLD_KINDS, build_registry, build_world,
-)
 from world import CNC, Part, World
+from world.factory import (
+    DEFAULT_WORLD_SPEC, WORLD_KINDS, build_driver, build_registry, build_world,
+)
 
 SCENARIO = """
 name: test_world
@@ -100,3 +101,31 @@ def test_build_registry_declared_id_must_match_adapter():
 
 def test_kind_vocabulary():
     assert WORLD_KINDS == {"cnc", "robot", "gripper"}
+
+
+def test_build_driver_returns_world_phase_driver():
+    from world.server_driver import WorldPhaseDriver
+    driver = build_driver(DEFAULT_WORLD_SPEC, resolver_name="executor",
+                          parts=[Part("p1")])
+    assert isinstance(driver, WorldPhaseDriver)
+    assert sorted(d.id for d in driver.registry.devices()) == ["arm", "gripper1", "gripper2", "machine"]
+
+
+def test_build_driver_noop_resolver_without_executor():
+    driver = build_driver(DEFAULT_WORLD_SPEC, resolver_name="foo",
+                          parts=[Part("p1")])
+    assert type(driver.resolver).__name__ == "NoopResolver"
+
+
+def test_resolver_without_world_errors():
+    with pytest.raises(ValueError, match="has no world: block"):
+        _build_world_phase_driver("machine_tending", "executor", None)
+
+
+def test_cli_uses_scenario_world_spec():
+    from world.server_driver import WorldPhaseDriver
+    driver = _build_world_phase_driver("torquestation_condensed", "executor",
+                                       parts=2, machine_duration=0.3)
+    assert isinstance(driver, WorldPhaseDriver)
+    assert driver.world_spec["machine"]["kind"] == "cnc"
+    assert [p.id for p in driver.world.source] == ["p1", "p2"]

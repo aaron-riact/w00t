@@ -24,23 +24,24 @@ def _build_world_phase_driver(
     machine_duration: float | None = None,
     ) -> PhaseDriver:
     """Create a WorldPhaseDriver from a scenario file and CLI flags."""
-    from world import CNC, Part, Vise, World
-    from world.petri_driver import NoopResolver
-    from world.server_driver import WorldPhaseDriver
+    from world import Part
+    from world.factory import build_driver
 
     net = load_scenario(list_scenarios()[scenario_id])
+    if not net.world_spec:
+        raise ValueError(
+            f"scenario {scenario_id!r} has no world: block — "
+            f"--resolver needs a declared world"
+        )
     src_place = net.places.get("source")
     n_parts = parts if parts is not None else (len(src_place.tokens) if src_place else 4)
     raw_parts = [Part(f"p{i+1}") for i in range(n_parts)]
-    w = World(
-        # The scenario abstracts door/chuck operations: the CNC is ready to
-        # machine, so the chuck is clamped from the start.
-        cnc=CNC(bay1=None, bay2=Vise("vB"), chuck=True),
-        station=Vise("vA"),
-        source=raw_parts,
+    return build_driver(
+        net.world_spec,
+        resolver_name=resolver_name,
+        parts=raw_parts,
+        machine_duration=machine_duration,
     )
-    resolver = None if resolver_name == "executor" else NoopResolver()
-    return WorldPhaseDriver(w, resolver=resolver, machine_duration=machine_duration)
 
 
 def main() -> None:

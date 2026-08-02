@@ -9,8 +9,8 @@ from petri.net import Phase, Transition
 from petri.server import PhaseDriver
 from petri.tokens import Token
 from device.base import DeviceRegistry
-from device.world import ArmDevice, GripperDevice, MachineDevice
 from world import MoveTo, step
+from world.factory import DEFAULT_WORLD_SPEC, build_registry
 from world.petri_driver import PhaseResolver, ExecutorResolver
 
 
@@ -28,7 +28,8 @@ class WorldPhaseDriver(PhaseDriver):
     Also builds a device registry of simulated adapters over its World, so
     a Session can provision device requirements and drive device-command
     phases. The registry is rebuilt on reset (devices hold a reference to
-    the (fresh) world).
+    the (fresh) world). A `world_spec` (a scenario's `world:` block) selects
+    which drivers exist; without one, the canonical cell is built.
     """
 
     def __init__(
@@ -36,23 +37,20 @@ class WorldPhaseDriver(PhaseDriver):
         world,
         resolver: Optional[PhaseResolver] = None,
         machine_duration: Optional[float] = None,
+        world_spec: Optional[Dict[str, Dict[str, Any]]] = None,
     ) -> None:
         self.world = world
         self._clean_world = copy.deepcopy(world)
         self._machine_duration = machine_duration
+        self.world_spec = world_spec if world_spec is not None else DEFAULT_WORLD_SPEC
         self.registry = self._build_registry()
         self.resolver = resolver or ExecutorResolver(self.registry)
         if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is None:
             self.resolver.registry = self.registry
 
     def _build_registry(self) -> DeviceRegistry:
-        reg = DeviceRegistry()
-        kwargs = {} if self._machine_duration is None else {"duration": self._machine_duration}
-        reg.register(MachineDevice(self.world, **kwargs))
-        reg.register(ArmDevice(self.world))
-        reg.register(GripperDevice("gripper1", self.world))
-        reg.register(GripperDevice("gripper2", self.world))
-        return reg
+        return build_registry(self.world_spec, self.world,
+                              machine_duration=self._machine_duration)
 
     def reset(self) -> None:
         self.world = copy.deepcopy(self._clean_world)
