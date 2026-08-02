@@ -341,7 +341,7 @@ def test_default_phase_driver_preserves_behaviour(client):
 
 
 def test_custom_phase_driver_before_fire_called(app):
-    """before_fire is called with the transition and consumed tokens."""
+    """resolve_phases is called with the transition and consumed tokens."""
     from petri.server import PhaseDriver, DefaultPhaseDriver
     from petri.net import Phase, Transition
     from petri.tokens import Token
@@ -349,8 +349,8 @@ def test_custom_phase_driver_before_fire_called(app):
     calls: list = []
 
     class TrackingDriver(DefaultPhaseDriver):
-        def before_fire(self, t, consumed):
-            calls.append(("before_fire", t.id, [tok.id for tok in consumed]))
+        def resolve_phases(self, t, consumed):
+            calls.append(("resolve_phases", t.id, [tok.id for tok in consumed]))
             return [Phase("work", duration=1)]
 
     app.state.session = app.state.session.__class__(
@@ -363,7 +363,7 @@ def test_custom_phase_driver_before_fire_called(app):
         inst_id = r["instance_id"]
 
     assert len(calls) == 1
-    assert calls[0][0] == "before_fire"
+    assert calls[0][0] == "resolve_phases"
     assert calls[0][1] == "pick"
 
 
@@ -472,7 +472,7 @@ def test_phase_resolved_lives_on_instance_not_transition(app):
     from petri.net import Phase
 
     class ResolveDriver(DefaultPhaseDriver):
-        def before_fire(self, t, consumed):
+        def resolve_phases(self, t, consumed):
             return [Phase("short", duration=1)]
 
     app.state.session = app.state.session.__class__(
@@ -513,7 +513,7 @@ def test_phase_resolved_does_not_leak_onto_transition(app):
     from petri.net import Phase
 
     class ResolveDriver(DefaultPhaseDriver):
-        def before_fire(self, t, consumed):
+        def resolve_phases(self, t, consumed):
             return [Phase("short", duration=1)]
 
     app.state.session = app.state.session.__class__(
@@ -578,8 +578,19 @@ def test_world_phase_driver_preview_without_registry(app):
     assert [p["name"] for p in pick["phases"]] == ["approach", "grasp", "retreat"]
 
 
+def test_snapshot_reports_phase_source(app):
+    """The snapshot names the entity that resolves phases at fire time, so
+    the UI can label the phase chain source."""
+    assert app.state.session.phase_driver.source_name == "yaml"
+    assert app.state.session.snapshot()["phases_from"] == "yaml"
+
+    _make_world_app(app)
+    assert app.state.session.phase_driver.source_name == "executor"
+    assert app.state.session.snapshot()["phases_from"] == "executor"
+
+
 def test_world_phase_driver_resolves_phases(app):
-    """before_fire produces primitive-level phases, not YAML phases."""
+    """resolve_phases produces primitive-level phases, not YAML phases."""
     w = _make_world_app(app)
     pick = app.state.session.engine.net.transitions["pick"]
     orig_phase_count = len(pick.static_phases)
@@ -1128,7 +1139,7 @@ def test_session_provisions_world_driver_registry():
         assert session.device_registry.is_bound(device_id)
     # do_machine resolves through the session's driver to a command phase.
     t = session.engine.net.transitions["do_machine"]
-    phases = session.phase_driver.before_fire(t, [])
+    phases = session.phase_driver.resolve_phases(t, [])
     assert phases[0].command is not None
 
 
@@ -1487,7 +1498,7 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     from petri.server import PhaseDriver, Session, SessionConfig, pump_loop
 
     class ExplodingDriver(PhaseDriver):
-        def before_fire(self, t, consumed):
+        def resolve_phases(self, t, consumed):
             return list(t.static_phases)
 
         def before_tick(self, engine):

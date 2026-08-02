@@ -86,10 +86,15 @@ class PhaseDriver(ABC):
         after_fire(inst)                       post-fire notification
         before_tick(engine)                    advance current phase work
         enrich_snapshot(snapshot) → snapshot   add backend-specific state
-    """
+
+    `source_name` identifies the entity consulted to resolve phases at fire
+    time; the UI shows it alongside the phase count (e.g. "yaml" vs
+    "executor")."""
+
+    source_name = "default"
 
     @abstractmethod
-    def before_fire(
+    def resolve_phases(
         self, t: Transition, consumed: List[Token]
     ) -> List[Phase]:
         ...
@@ -115,7 +120,9 @@ class PhaseDriver(ABC):
 class DefaultPhaseDriver(PhaseDriver):
     """Engine-only mode — phases come from the YAML, no extra execution."""
 
-    def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
+    source_name = "yaml"
+
+    def resolve_phases(self, t: Transition, consumed: List[Token]) -> List[Phase]:
         return list(t.static_phases)
 
 
@@ -356,7 +363,7 @@ class Session:
         """Resolve phases via driver, then fire engine."""
         inst = self.engine.fire(
             t.id, [tok.id for tok in consumed],
-            phases=self.phase_driver.before_fire(t, consumed),
+            phases=self.phase_driver.resolve_phases(t, consumed),
         )
         self.phase_driver.after_fire(inst)
         return inst
@@ -398,6 +405,7 @@ class Session:
         s["running"] = self.running
         s["with_scheduler"] = self.with_scheduler
         s["pump_error"] = self.pump_error
+        s["phases_from"] = self.phase_driver.source_name
         # Backwards-compatible alias: clients that still read `auto`
         # see it iff a full simulation pump is running.
         s["auto"] = self.running and self.with_scheduler

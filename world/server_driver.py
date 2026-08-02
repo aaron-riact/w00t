@@ -66,9 +66,13 @@ class WorldPhaseDriver(PhaseDriver):
         if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is not None:
             self.resolver.registry = self.registry
 
-    def before_fire(self, t: Transition, consumed: List[Token]) -> List[Phase]:
+    def resolve_phases(self, t: Transition, consumed: List[Token]) -> List[Phase]:
         binding = self._binding(t, consumed)
         return self.resolver.get_phases(t, self.world, binding)
+
+    @property
+    def source_name(self) -> str:
+        return "executor" if isinstance(self.resolver, ExecutorResolver) else "yaml"
 
     def before_tick(self, engine: PetriEngine) -> None:
         for inst in list(engine.instances.values()):
