@@ -61,6 +61,22 @@ def _project_commands(prims, duration):
     return phases
 
 
+def preview_transition(t_id, w, registry, duration):
+    """Project a transition to device command phases for a truthful pre-fire
+    display, or None when it cannot be projected (no registry, no device
+    equivalent, or the plan is unavailable in the current world)."""
+    if registry is None:
+        return None
+    builder = TRANSITION_CMD.get(t_id)
+    if builder is None:
+        return None
+    try:
+        prims = plan(w, builder(w, {}))
+    except Exception:
+        return None
+    return _project_commands(prims, duration)
+
+
 class PhaseResolver(ABC):
     @abstractmethod
     def get_phases(

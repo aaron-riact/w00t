@@ -640,7 +640,7 @@ function _updateTransitions(s) {
     g.querySelector(".transition-phase").textContent = inst
       ? `▸ ${inst.phase_name} ${instPhaseLabel(inst)}`
             + (insts.length > 1 ? ` ×${insts.length}` : "")
-      : t.phases.map(p => p.name).join(" → ");
+      : phaseChain(t);
 
     // Replace dynamic content (progress bars + held tokens).
     const dyn = g.querySelector(".transition-dynamic");
@@ -961,24 +961,36 @@ function instFrac(inst) {
     : progressFraction(inst.total_elapsed, inst.total_duration);
 }
 
+// Pre-fire phase chain for a transition: the resolved device-command
+// phases when the backend previewed them (truthful), else the declared
+// YAML phases.
+function phaseChain(t) {
+  return (t.resolved_phases || t.phases.map(p => p.name)).join(" → ");
+}
+
 // --- drill-in: phase stepper + device command card ---------------------
 function phaseStripHtml(t, inst) {
-  if (!t.phases.length) return "";
-  const total = t.phases.reduce((a, p) => a + Math.max(0, p.duration), 0);
-  const segs = t.phases.map((p, i) => {
+  const preview = !inst && t.resolved_phases;
+  const phases = preview
+    ? t.resolved_phases.map(name => ({ name, duration: 1, command: true }))
+    : t.phases;
+  if (!phases.length) return "";
+  const total = phases.reduce((a, p) => a + Math.max(0, p.duration), 0);
+  const segs = phases.map((p, i) => {
     const w = total > 0
       ? (Math.max(0, p.duration) / total) * 100
-      : 100 / t.phases.length;
+      : 100 / phases.length;
     const kind = p.manual ? "manual" : (p.command ? "device" : "normal");
     const active = inst && inst.phase_index === i;
     const hint = p.name + (p.manual ? " · manual"
-                  : p.command ? ` · ${p.command.device}.${p.command.name}` : "");
+                  : p.command ? (p.command.device ? ` · ${p.command.device}.${p.command.name}` : " · device")
+                  : "");
     return `<div class="phase-seg ${kind}${active ? " active" : ""}"`
       + ` style="width:${w}%" title="${escapeHTML(hint)}">${escapeHTML(p.name)}</div>`;
   }).join("");
   const state = inst
     ? `<div class="phase-state">▸ ${instPhaseLabel(inst)}</div>`
-    : `<div class="phase-state muted">${t.phases.map(p => p.name).join(" → ")}</div>`;
+    : `<div class="phase-state muted">${phaseChain(t)}</div>`;
   return `<div class="phase-strip">${segs}</div>${state}`;
 }
 
