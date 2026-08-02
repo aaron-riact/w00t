@@ -459,6 +459,9 @@ class PetriNet:
     # Provisioning validates each against the device's supported_commands()
     # and binds it — loudly, before anything moves.
     devices: Dict[str, Set[str]] = field(default_factory=dict)
+    # World-model declaration: device id -> {kind: ...}. Declares the drivers
+    # available to this scenario; the factory builds adapters from it.
+    world_spec: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     def add_place(self, place: Place) -> Place:
         if place.id in self.places:
@@ -607,5 +610,6 @@ class PetriNet:
             "macro_transitions": [m.to_dict() for m in self.macro_transitions.values()],
             "goals": [{"when": r.when, "goal": r.goal} for r in self.goals],
             "devices": {did: sorted(cmds) for did, cmds in self.devices.items()},
+            "world_spec": {did: dict(spec) for did, spec in self.world_spec.items()},
             "arcs": self.arcs(),
         }

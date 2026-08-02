@@ -41,6 +41,7 @@ from ..net import (
     Pack, PetriNet, Phase, Place, Ref, StateTransition, Transition,
 )
 from ..tokens import ResourceToken, Token
+from world.factory import WORLD_KINDS
 
 
 SCENARIO_DIR = Path(__file__).parent
@@ -108,6 +109,24 @@ def load_scenario(path: Path) -> PetriNet:
             f"got {type(raw_devices).__name__}: {raw_devices}")
     for did, commands in raw_devices.items():
         net.devices[str(did)] = {str(c) for c in commands}
+
+    raw_world = raw.get("world")
+    if raw_world is None:
+        raw_world = {}
+    if not isinstance(raw_world, Mapping):
+        raise ScenarioLoadError(
+            f"world must be a mapping of device id to {{kind: ...}}, "
+            f"got {type(raw_world).__name__}: {raw_world}")
+    for did, spec in raw_world.items():
+        if not isinstance(spec, Mapping) or "kind" not in spec:
+            raise ScenarioLoadError(
+                f"world device {did!r} must declare a kind, got: {spec}")
+        kind = str(spec["kind"])
+        if kind not in WORLD_KINDS:
+            raise ScenarioLoadError(
+                f"world device {did!r}: unknown kind {kind!r} "
+                f"(known: {sorted(WORLD_KINDS)})")
+        net.world_spec[str(did)] = {"kind": kind}
 
     # Apply initial marking after structure is in place.
     for pid, tokens in (raw.get("marking") or {}).items():

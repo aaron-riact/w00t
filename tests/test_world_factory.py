@@ -1,0 +1,102 @@
+"""The world factory: scenario `world:` block -> World + device registry."""
+import pytest
+
+from device import DeviceRegistry
+from petri.scenarios import ScenarioLoadError, load_scenario, list_scenarios
+from world.factory import (
+    DEFAULT_WORLD_SPEC, WORLD_KINDS, build_registry, build_world,
+)
+from world import CNC, Part, World
+
+SCENARIO = """
+name: test_world
+places:
+  source: {label: "raw stock", x: 0, y: 0}
+transitions:
+  t:
+    x: 10
+    y: 10
+    phases: [{name: run, duration: 1}]
+    consume: [{place: source, bind: x}]
+    produce: [{place: source, ref: x}]
+marking:
+  source:
+    - {label: P1}
+world:
+  machine:  {kind: cnc}
+  arm:      {kind: robot}
+  gripper1: {kind: gripper}
+  gripper2: {kind: gripper}
+"""
+
+
+def test_load_parses_world_spec(tmp_path):
+    p = tmp_path / "d.yaml"
+    p.write_text(SCENARIO)
+    net = load_scenario(p)
+    assert net.world_spec == {
+        "machine": {"kind": "cnc"},
+        "arm": {"kind": "robot"},
+        "gripper1": {"kind": "gripper"},
+        "gripper2": {"kind": "gripper"},
+    }
+
+
+def test_scenario_without_world_has_empty_spec():
+    net = load_scenario(list_scenarios()["machine_tending"])
+    assert net.world_spec == {}
+
+
+def test_world_spec_serializes_in_to_dict(tmp_path):
+    p = tmp_path / "d.yaml"
+    p.write_text(SCENARIO)
+    net = load_scenario(p)
+    assert net.to_dict()["world_spec"] == net.world_spec
+
+
+def test_unknown_kind_is_load_error(tmp_path):
+    p = tmp_path / "d.yaml"
+    p.write_text(SCENARIO.replace("gripper2: {kind: gripper}",
+                                  "gripper2: {kind: lathe}"))
+    with pytest.raises(ScenarioLoadError, match="unknown kind 'lathe'"):
+        load_scenario(p)
+
+
+def test_world_must_be_mapping(tmp_path):
+    p = tmp_path / "d.yaml"
+    p.write_text(SCENARIO.replace("world:\n  machine:  {kind: cnc}\n  arm:      {kind: robot}\n  gripper1: {kind: gripper}\n  gripper2: {kind: gripper}\n",
+                                  "world: not_a_mapping\n"))
+    with pytest.raises(ScenarioLoadError, match="world must be a mapping"):
+        load_scenario(p)
+
+
+def test_build_world_makes_canonical_cell():
+    w = build_world(DEFAULT_WORLD_SPEC, parts=[Part("p1"), Part("p2")])
+    assert isinstance(w, World)
+    assert [p.id for p in w.source] == ["p1", "p2"]
+    assert w.station is not None
+    assert w.cnc.bay2 is not None  # canonical two-bay CNC
+
+
+def test_build_world_without_cnc_has_plain_cnc():
+    spec = {"arm": {"kind": "robot"}}
+    w = build_world(spec, parts=[])
+    assert w.cnc.bay1 is None and w.cnc.bay2 is None
+
+
+def test_build_registry_from_spec():
+    reg = build_registry(DEFAULT_WORLD_SPEC, World(cnc=CNC()))
+    assert sorted(d.id for d in reg.devices()) == ["arm", "gripper1", "gripper2", "machine"]
+    assert reg.get("machine").supported_commands() == {"run", "door", "chuck"}
+    assert reg.get("arm").supported_commands() == {"moveJ", "moveL"}
+    assert reg.get("gripper1").supported_commands() == {"grasp"}
+
+
+def test_build_registry_declared_id_must_match_adapter():
+    spec = {"machine": {"kind": "cnc"}, "drill": {"kind": "robot"}}
+    with pytest.raises(ValueError, match="must match the adapter"):
+        build_registry(spec, World(cnc=CNC()))
+
+
+def test_kind_vocabulary():
+    assert WORLD_KINDS == {"cnc", "robot", "gripper"}
