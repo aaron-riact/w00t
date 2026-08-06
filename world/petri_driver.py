@@ -15,7 +15,7 @@ from world import (
 )
 from world.executor import (
     CompoundAction, Extract, ExtractOutput, FetchVise, LoadRaw, LoadSemi,
-    Output, Process, Shuttle, _gripper_prims, plan,
+    Output, Shuttle, gripper_prims, plan,
 )
 
 TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] = {
@@ -30,6 +30,22 @@ TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] =
     "place_held":  lambda w, b: LoadSemi(),
     "place_done": lambda w, b: ExtractOutput(),
 }
+
+def binding_for(t: Transition, consumed: List[Token]) -> Dict[str, Token]:
+    """Re-derive a transition's variable binding from the tokens it consumed.
+
+    Shared by both drivers so they cannot disagree about what a transition's
+    variables are bound to.
+    """
+    b: Dict[str, Token] = {}
+    for arc, tok in zip(t.consume, consumed):
+        b[arc.bind] = tok
+        if arc.unpack:
+            for role, var in arc.unpack.items():
+                if role in tok.parts:
+                    b[var] = tok.parts[role]
+    return b
+
 
 def _command_spec(p):
     """Project one world-model action to a device command, or None when it
@@ -107,7 +123,7 @@ class ExecutorResolver(PhaseResolver):
         builder = TRANSITION_CMD.get(t_id)
         if builder is None:
             return None
-        prims = _gripper_prims(builder(None, {}), 1)
+        prims = gripper_prims(builder(None, {}), 1)
         if self.registry is not None:
             projected = _project_commands(prims, duration)
             if projected is not None:
@@ -144,32 +160,14 @@ class PetriWorldDriver:
             return None
 
         t, consumed = choice
-        binding = self._binding(t, consumed)
+        binding = binding_for(t, consumed)
         phases = self.resolver.get_phases(t, self.world, binding)
         inst = self.engine.fire(
             t.id, [tok.id for tok in consumed], phases=phases,
         )
 
         while inst.state == "running":
-            idx = inst.phase_index
-            for prim in phases[idx].primitives:
-                self._exec_prim(prim)
+            for prim in phases[inst.phase_index].primitives:
+                step(self.world, prim)
             self.engine.tick()
         return t.id
-
-    def _binding(
-        self, t: Transition, consumed: List[Token]
-    ) -> Dict[str, Token]:
-        b: Dict[str, Token] = {}
-        for arc, tok in zip(t.consume, consumed):
-            b[arc.bind] = tok
-            if arc.unpack:
-                for role, var in arc.unpack.items():
-                    if role in tok.parts:
-                        b[var] = tok.parts[role]
-        return b
-
-    def _exec_prim(self, prim: Any) -> None:
-        if isinstance(prim, MoveTo) and self.world.arm.position == prim.target:
-            return
-        step(self.world, prim)

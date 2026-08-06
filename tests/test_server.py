@@ -1521,3 +1521,26 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     assert "AssertionError: boom: no vise at station" in snap["pump_error"]
     assert "Traceback" in snap["pump_error"]
     assert "boom: no vise at station" in caplog.text
+
+
+def test_binding_for_is_shared_by_both_drivers():
+    """Both drivers derive a transition's binding from one function, so they
+    cannot disagree about what a variable is bound to. Unpacked composite
+    roles are bound alongside the whole token."""
+    from petri.builder import Flow, consume, emit
+    from petri.net import InputArc
+    from petri.tokens import Token
+    from world.petri_driver import binding_for
+
+    f = Flow()
+    f.place("held"); f.place("out")
+    t = f.transition(
+        "release",
+        consume=[InputArc("held", "pack", unpack={"part": "p", "tool": "g"})],
+        produce=[emit("out", "pack")],
+    )
+    part, tool = Token(kind="part"), Token(kind="tool")
+    pack = Token(kind="pack", parts={"part": part, "tool": tool})
+
+    b = binding_for(t, [pack])
+    assert b["pack"] is pack and b["p"] is part and b["g"] is tool

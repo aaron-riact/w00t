@@ -248,10 +248,13 @@ Action = Union[MoveTo, PickPart, PlacePart, PickSource, PlaceOutput, PickVise, P
 def step(w: World, a: Action) -> World:
     if isinstance(a, MoveTo):
         assert w.arm.idle, "arm is not idle"
-        assert a.target != w.arm.position, f"arm already at {a.target}"
-        w.arm.state = ArmState.MOVING
-        w.arm.position = a.target
-        w.arm.state = ArmState.IDLE
+        # Moving to where the arm already stands is a no-op, not a violation —
+        # real hardware accepts the command happily. Callers therefore never
+        # need to consult arm position before issuing a move.
+        if a.target != w.arm.position:
+            w.arm.state = ArmState.MOVING
+            w.arm.position = a.target
+            w.arm.state = ArmState.IDLE
 
     elif isinstance(a, PickPart):
         assert w.arm.idle, "arm is not idle"

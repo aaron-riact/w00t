@@ -14,10 +14,15 @@ def test_move_to_cnc():
     assert w.arm.position == ArmPos.CNC
 
 
-def test_move_to_same_position_raises():
+def test_move_to_same_position_is_a_no_op():
+    """Commanding a move to where the arm already stands is accepted and
+    changes nothing — real hardware takes the command happily, so callers
+    never have to consult arm position before issuing one."""
     w = World(cnc=CNC())
-    with pytest.raises(AssertionError):
-        step(w, MoveTo(ArmPos.STATION))
+    assert w.arm.position is ArmPos.STATION
+    step(w, MoveTo(ArmPos.STATION))
+    assert w.arm.position is ArmPos.STATION
+    assert w.arm.idle
 
 
 def test_pick_source():
@@ -372,15 +377,29 @@ def test_advance_parts_ages_bay_parts():
     assert p2.state == PartState.DONE
 
 
-def test_gripper_prims_shape_is_world_free():
+def testgripper_prims_shape_is_world_free():
     """A plan's shape (count + order) never depends on world state — only
     the gripper number does. Canonical gripper 1 must match a fresh world."""
     from world.executor import (
-        Extract, ExtractOutput, LoadRaw, LoadSemi, _gripper_prims, plan,
+        Extract, ExtractOutput, LoadRaw, LoadSemi, gripper_prims, plan,
     )
 
     fresh = World(cnc=CNC(bay1=Vise("vA"), bay2=Vise("vB")), station=Vise("vA"))
-    assert _gripper_prims(LoadRaw(), 1) == plan(fresh, LoadRaw())
-    assert _gripper_prims(Extract(), 1) == plan(fresh, Extract())
-    assert len(_gripper_prims(ExtractOutput(), 1)) == 3
-    assert len(_gripper_prims(LoadSemi(), 1)) == 1
+    assert gripper_prims(LoadRaw(), 1) == plan(fresh, LoadRaw())
+    assert gripper_prims(Extract(), 1) == plan(fresh, Extract())
+    assert len(gripper_prims(ExtractOutput(), 1)) == 3
+    assert len(gripper_prims(LoadSemi(), 1)) == 1
+
+
+def test_gripper_prims_is_total_over_compound_actions():
+    """A CompoundAction with no case must raise, not return None — a silent
+    None reaches the caller's projection and fails there instead."""
+    from dataclasses import dataclass
+    from world.executor import gripper_prims
+
+    @dataclass
+    class Unhandled:
+        pass
+
+    with pytest.raises(TypeError, match="no primitive shape"):
+        gripper_prims(Unhandled(), 1)

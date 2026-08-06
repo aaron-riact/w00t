@@ -9,10 +9,10 @@ from petri.net import Phase, Transition
 from petri.server import PhaseDriver
 from petri.tokens import Token
 from device.base import DeviceRegistry
-from world import MoveTo, step
+from world import step
 from world.factory import DEFAULT_WORLD_SPEC, build_registry
 from world.petri_driver import (
-    PhaseResolver, ExecutorResolver,
+    PhaseResolver, ExecutorResolver, binding_for,
 )
 
 
@@ -67,8 +67,9 @@ class WorldPhaseDriver(PhaseDriver):
             self.resolver.registry = self.registry
 
     def resolve_phases(self, t: Transition, consumed: List[Token]) -> List[Phase]:
-        binding = self._binding(t, consumed)
-        return self.resolver.get_phases(t, self.world, binding)
+        return self.resolver.get_phases(
+            t, self.world, binding_for(t, consumed)
+        )
 
     @property
     def source_name(self) -> str:
@@ -78,9 +79,8 @@ class WorldPhaseDriver(PhaseDriver):
         for inst in list(engine.instances.values()):
             if inst.state != "running":
                 continue
-            phase = inst.phases[inst.phase_index]
-            for prim in phase.primitives:
-                self._exec_prim(prim)
+            for prim in inst.phases[inst.phase_index].primitives:
+                step(self.world, prim)
 
     def log_state(self, engine: PetriEngine) -> None:
         w = self.world
@@ -141,18 +141,3 @@ class WorldPhaseDriver(PhaseDriver):
             "part": None if v.part is None else v.part.state.name,
         }
 
-    @staticmethod
-    def _binding(t: Transition, consumed: List[Token]) -> Dict[str, Token]:
-        b: Dict[str, Token] = {}
-        for arc, tok in zip(t.consume, consumed):
-            b[arc.bind] = tok
-            if arc.unpack:
-                for role, var in arc.unpack.items():
-                    if role in tok.parts:
-                        b[var] = tok.parts[role]
-        return b
-
-    def _exec_prim(self, prim) -> None:
-        if isinstance(prim, MoveTo) and self.world.arm.position == prim.target:
-            return
-        step(self.world, prim)

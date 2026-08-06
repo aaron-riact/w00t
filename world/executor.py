@@ -68,12 +68,15 @@ def _gripper_with_part(w, state_name) -> int:
     raise AssertionError(f"no gripper with {state_name}")
 
 
-def _gripper_prims(action: CompoundAction, g: int) -> list:
+def gripper_prims(action: CompoundAction, g: int) -> list:
     """The primitive shape for `action` using gripper `g` — world-free.
 
     The count and order of primitives never depend on world state; only
     the gripper number does. This is the single source of truth for a
-    plan's shape, so a phase preview can be computed without a world."""
+    plan's shape, so a phase preview can be computed without a world.
+
+    Every CompoundAction variant needs a case here; an unmatched one raises
+    rather than returning None into a caller's projection."""
     match action:
         case FetchVise():
             return [MoveTo(ArmPos.CNC), PickVise(id=action.vise_id),
@@ -95,6 +98,8 @@ def _gripper_prims(action: CompoundAction, g: int) -> list:
         case ExtractOutput():
             return [MoveTo(ArmPos.OUTPUT), PlaceOutput(g),
                     MoveTo(ArmPos.STATION)]
+        case _:
+            raise TypeError(f"no primitive shape for {type(action).__name__}")
 
 
 def _gripper_for(w: World, action: CompoundAction) -> int:
@@ -111,12 +116,10 @@ def _gripper_for(w: World, action: CompoundAction) -> int:
 
 
 def plan(w: World, action: CompoundAction) -> list:
-    return _gripper_prims(action, _gripper_for(w, action))
+    return gripper_prims(action, _gripper_for(w, action))
 
 
 def execute(w: World, action: CompoundAction) -> Generator[tuple[str, World], None, None]:
     for p in plan(w, action):
-        if isinstance(p, MoveTo) and w.arm.position == p.target:
-            continue
         step(w, p)
         yield type(p).__name__, w
