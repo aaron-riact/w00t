@@ -140,6 +140,57 @@ connectivity. The Devices panel gains a **Requirements section**: each
 `unbound`, making a declared-but-unsatisfied requirement visible *without*
 changing failure semantics (session still refuses to start).
 
+### How a connectivity statement is produced
+
+The statement above has three possible sources, in descending order of
+authority:
+
+1. **Asserted** — the driver holds positive information: an explicit "device
+   not connected", a stack error, a link-down interrupt. Immediate and
+   trustworthy.
+2. **Attempted** — a command was rejected or timed out. Evidence from a real
+   attempt rather than an inference, and nearly as strong.
+3. **Inferred from silence** — nothing heard for longer than expected. Weakest,
+   and *only meaningful if the device was supposed to be talking.*
+
+Aging out is the fallback, not the mechanism. Silence from a device we poll
+hourly is evidence of nothing, so (3) is valid only where there is an
+expectation to violate. That makes **cadence** a per-driver declaration
+alongside capabilities:
+
+- *pushes at N Hz / subscribes* — silence is meaningful, and the horizon
+  derives from the device's own declared rate rather than a global constant
+  someone has to tune;
+- *polled on demand* — age is a function of our polling policy, not of device
+  health; silence says nothing;
+- *never reports* — the fire-and-forget baseline. Reachability is genuinely
+  unknowable until an attempt fails, and we say so rather than inventing a
+  badge.
+
+Two properties stay separate: **age belongs to a fact, reachability belongs to
+the channel.** A polled value can be hours old over a perfectly healthy link,
+and a 200 ms-old value can have arrived over a link that has since died.
+Collapsing them loses the polled case entirely. An explicit "not connected" is
+then not a special case bolted on beside the aging rule — it is a fact like any
+other (value, source, timestamp) whose *subject* is the channel rather than the
+plant, and it flows through the same provenance machinery.
+
+### What may consult it
+
+Nothing load-bearing. Safety does not depend on the statement: whether a device
+can be reached is discovered by issuing to it, and the command is refused if it
+cannot. Connectivity is therefore a **hint** — permitted to be stale, wrong, or
+entirely absent — which is precisely what makes it a pragmatic runtime concern
+and not a semantic one.
+
+It follows that connectivity must never reach `enabled_transitions()`.
+Enablement is a semantic question about tokens and guards; a liveness hint
+entering there would be a lie about what the net means. It belongs instead in
+**scheduler choice** — `FirstAvailable` may reasonably skip an enabled
+transition whose devices look dead — and in what the operator UI offers.
+Enablement is semantic; selection is pragmatic, and the two already sit on
+opposite sides of an existing seam.
+
 ---
 
 ## Status — delivered
