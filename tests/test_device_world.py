@@ -206,3 +206,27 @@ def test_trust_blocks_grasp_on_derived_arm_position():
     err = trust_error(w, real=True, command_name="grasp")
     assert err is not None
     assert "arm." in err
+
+
+def test_timed_command_whose_effect_raises_fails_instead_of_hanging():
+    """A world-model violation raised by `complete` is this device's way of
+    reporting a would-be-dangerous action. It must terminate the handle: if
+    it escapes the driving task, no waiter ever resolves and the instance
+    holding that phase stays RUNNING forever."""
+    import asyncio
+
+    from device.world import WorldDevice
+
+    class Exploding(WorldDevice):
+        def complete(self, command):
+            raise AssertionError("arm is not idle")
+
+    async def scenario():
+        dev = Exploding("boom", {"go"}, World(cnc=CNC()),
+                        duration=0.05, progress_steps=1)
+        handle = dev.issue(Command("go"))
+        return await asyncio.wait_for(handle.wait(), timeout=2.0)
+
+    result = asyncio.run(scenario())
+    assert result.status is CommandStatus.FAILED
+    assert "arm is not idle" in result.message

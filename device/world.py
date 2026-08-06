@@ -111,6 +111,12 @@ class WorldDevice(Device):
             handle._succeed()
         except asyncio.CancelledError:
             pass
+        except Exception as e:
+            # A world-model violation raised by `complete` is this device's
+            # failure report — surface it as a failed command. Letting it
+            # escape orphans the task and the handle never terminates, so
+            # every waiter hangs forever.
+            handle._fail(f"{type(e).__name__}: {e}")
         finally:
             self._tasks.pop(handle, None)
 
