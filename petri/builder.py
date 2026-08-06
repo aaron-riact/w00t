@@ -54,9 +54,8 @@ class Flow:
             label=label or id,
             consume=list(consume),
             produce=list(produce),
-            static_phases=(
-                tuple(static_phases) if static_phases is not None else ()
-            ),            layout=NodeLayout(x, y),
+            static_phases=tuple(static_phases or ()),
+            layout=NodeLayout(x, y),
             condition=condition,
             metadata=dict(metadata),
         )
