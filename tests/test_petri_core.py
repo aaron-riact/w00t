@@ -699,6 +699,24 @@ def test_fire_phases_live_on_instance_not_transition() -> None:
     assert inst.to_dict()["phase_name"] == "short"
 
 
+def test_fire_rejects_an_empty_resolved_phase_list() -> None:
+    """A driver returning no phases is a driver bug, not an IndexError deep in
+    the engine — every instance needs at least one phase to be in."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "wash",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("soak", 3)],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+
+    with pytest.raises(ValueError, match="no phases resolved"):
+        eng.fire("wash", phases=[])
+
+
 def test_transition_static_phases_are_immutable() -> None:
     """The declared phases tuple cannot be reassigned — resolved phases have
     nowhere to leak back onto the transition."""

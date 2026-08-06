@@ -73,8 +73,7 @@ class TransitionInstance:
 
     def to_dict(self, *, clock: int = 0) -> Dict[str, Any]:
         phases = self.phases
-        idx = min(self.phase_index, len(phases) - 1) if phases else 0
-        phase = phases[idx]
+        phase = phases[self.phase_index]
         phase_duration = max(0, phase.duration)
         phase_elapsed = self._phase_elapsed(phase)
         total_duration = sum(max(0, p.duration) for p in phases)
@@ -469,6 +468,11 @@ class PetriEngine:
     ) -> TransitionInstance:
         t = self.net.transitions[transition_id]
         inst_phases = tuple(phases) if phases is not None else tuple(t.static_phases)
+        if not inst_phases:
+            raise ValueError(
+                f"no phases resolved for transition '{transition_id}' — a phase "
+                f"driver returned an empty list; every instance needs at least one"
+            )
         self._sync_goal()
         bindings = self.enabled_bindings(t)
         if not bindings:
