@@ -279,6 +279,9 @@ body {
 }
 .device-row .dev-activity .progress .bar { height: 100%; background: var(--accent); transition: width .2s; }
 .device-row .dev-activity.muted { color: var(--muted); }
+/* the finished frame — held briefly, because a live command never sits at 100% */
+.device-row .dev-activity.done .pct { color: var(--ok); font-weight: 700; }
+.device-row .dev-activity.done .progress .bar { background: var(--ok); }
 .device-row .device-error { color: var(--danger); font-size: 11px; margin-top: 3px; }
 
 /* events */

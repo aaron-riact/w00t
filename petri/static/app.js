@@ -1384,17 +1384,62 @@ function tcpChipHtml(dev, now) {
     + `<i>tcp</i>${escapeHTML(tcp)}</span>`;
 }
 
-function scheduleTcpFade(now) {
-  // Snapshots stop arriving when the pump is paused, so the highlight needs
-  // its own nudge to turn off.
-  let soonest = Infinity;
-  for (const { at } of _tcpSeen.values()) {
-    const left = TCP_FLASH_MS - (now - at);
-    if (left > 0) soonest = Math.min(soonest, left);
+// --- command completion --------------------------------------------------
+// 100% is the one value a live command never holds: the device publishes it
+// and finishes in the same breath, and the server advances the phase and
+// dispatches the next command before anything can paint. The finish is real,
+// so it is worth showing — hold the finished bar at 100% until the next
+// command on that device actually reports progress, or the window runs out.
+// Using only the dead time at the head of the next command means this can
+// never mask live progress.
+const CMD_DONE_MS = 400;
+const _cmdSeen = new Map();     // device id -> {key, cmd, err}
+const _cmdDone = new Map();     // device id -> {at, cmd}
+let _deviceRepaintTimer = null;
+
+function activityHtml(dev, act, now) {
+  const key = act ? act.key : null;
+  const prev = _cmdSeen.get(dev.id);
+  if (prev && prev.key !== key && !prev.err) {
+    // A failure reports itself in the error line; only a success needs
+    // holding, because only a success disappears silently.
+    _cmdDone.set(dev.id, { at: now, cmd: prev.cmd });
   }
-  clearTimeout(_tcpFlashTimer);
+  if (act) _cmdSeen.set(dev.id, { key, cmd: act.cmd, err: act.error });
+  else _cmdSeen.delete(dev.id);
+
+  const done = _cmdDone.get(dev.id);
+  if (done && now - done.at < CMD_DONE_MS && (!act || act.pct === 0)) {
+    return `<div class="dev-activity done">`
+      + `<span class="cmd">${escapeHTML(done.cmd)}</span>`
+      + `<span class="pct">done</span>`
+      + `<div class="progress"><div class="bar" style="width:100%"></div></div>`
+      + `</div>`;
+  }
+  if (done) _cmdDone.delete(dev.id);
+
+  if (!act) return `<div class="dev-activity muted">idle</div>`;
+  return `<div class="dev-activity">`
+    + `<span class="cmd">${escapeHTML(act.cmd)}</span>`
+    + `<span class="muted pct">${act.pct}%</span>`
+    + `<div class="progress"><div class="bar" style="width:${act.pct}%"></div></div>`
+    + (act.error ? `<div class="device-error">${escapeHTML(act.error)}</div>` : "")
+    + `</div>`;
+}
+
+function scheduleDeviceRepaint(now) {
+  // Snapshots stop arriving when the pump is paused or a device falls idle,
+  // so both held states need their own nudge to expire.
+  let soonest = Infinity;
+  const soon = (at, window) => {
+    const left = window - (now - at);
+    if (left > 0) soonest = Math.min(soonest, left);
+  };
+  for (const { at } of _tcpSeen.values()) soon(at, TCP_FLASH_MS);
+  for (const { at } of _cmdDone.values()) soon(at, CMD_DONE_MS);
+  clearTimeout(_deviceRepaintTimer);
   if (soonest === Infinity) return;
-  _tcpFlashTimer = setTimeout(() => {
+  _deviceRepaintTimer = setTimeout(() => {
     const s = viewState();
     if (s) renderDevices(s);
   }, soonest + 20);
@@ -1417,13 +1462,16 @@ function renderDevices(s) {
   // Active command per device — read from the same instances the drill-in card
   // uses, so the two displays cannot disagree. `phase_command` is a bool flag;
   // the command itself lives in the instance's resolved phases.
-  const busy = new Map(); // device_id -> {cmd, pct, error}
+  const busy = new Map(); // device_id -> {key, cmd, pct, error}
   for (const inst of (s.instances || [])) {
     if (!inst.phase_command || inst.state !== "running") continue;
     const ph = inst.phases && inst.phases[inst.phase_index];
     const cmd = ph && ph.command;
     if (!cmd) continue;
     busy.set(cmd.device, {
+      // Identifies *this* command run: consecutive phases on one device are
+      // separate commands even when they issue the same name.
+      key: `${inst.id}#${inst.phase_index}`,
       cmd: cmd.name,
       pct: Math.round((inst.command_progress ?? 0) * 100),
       error: inst.error,
@@ -1438,13 +1486,7 @@ function renderDevices(s) {
       : `<span class="dev-status unbound">○ unbound</span>`;
     const caps = (d.commands || []).map(c =>
       `<span class="cap">${escapeHTML(c)}</span>`).join("");
-    const activity = act
-      ? `<div class="dev-activity"><span class="cmd">${escapeHTML(act.cmd)}</span>`
-        + `<span class="muted pct">${act.pct}%</span>`
-        + `<div class="progress"><div class="bar" style="width:${act.pct}%"></div></div>`
-        + (act.error ? `<div class="device-error">${escapeHTML(act.error)}</div>` : "")
-        + `</div>`
-      : `<div class="dev-activity muted">idle</div>`;
+    const activity = activityHtml(d, act, now);
     return `<div class="device-row">`
       + `<div class="device-head">`
       + `<span class="tag">${escapeHTML(d.id)}</span>`
@@ -1456,7 +1498,7 @@ function renderDevices(s) {
       + activity
       + `</div>`;
   }).join("");
-  scheduleTcpFade(now);
+  scheduleDeviceRepaint(now);
 }
 
 function renderResources(s) {
