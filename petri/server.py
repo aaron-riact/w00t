@@ -83,26 +83,18 @@ class PhaseDriver(ABC):
 
     Participates in the fire/tick lifecycle:
 
-        resolve_phases(t, consumed, binding) → phases  phases for this fire
         after_fire(inst)                       post-fire notification
         before_tick(engine)                    advance current phase work
         enrich_snapshot(snapshot) → snapshot   add backend-specific state
 
-    `binding` is the engine's own variable binding for this fire, passed in
-    rather than re-derived so a driver cannot disagree with the engine about
-    what a variable is bound to.
+    A backend supplies the devices commands are dispatched to, and reports
+    on whatever sits behind them. It has no say in what phases a transition
+    runs: those are declared by the net and resolved by `Phase.bind`.
 
-    `source_name` identifies the entity consulted to resolve phases at fire
-    time; the UI shows it alongside the phase count (e.g. "yaml" vs
-    "executor")."""
+    `source_name` names what is behind the devices; the UI shows it beside
+    the phase count."""
 
-    source_name = "default"
-
-    @abstractmethod
-    def resolve_phases(
-        self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
-    ) -> List[Phase]:
-        ...
+    source_name = "stand-ins"
 
     def after_fire(self, inst: TransitionInstance) -> None:
         pass
@@ -125,20 +117,9 @@ class PhaseDriver(ABC):
         return snapshot
 
 
-class DefaultPhaseDriver(PhaseDriver):
-    """No device backend — phases come from the YAML, no extra execution.
-
-    Declared command phases still dispatch: the Session fills the registry
-    with stand-ins for the net's requirements, so they run through the same
-    DeviceMonitor and simply actuate nothing.
-    """
-
-    source_name = "yaml"
-
-    def resolve_phases(
-        self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
-    ) -> List[Phase]:
-        return [p.bind(binding) for p in t.static_phases]
+class NullBackend(PhaseDriver):
+    """No backend. The Session fills the registry with stand-ins, so commands
+    still dispatch and complete — they just actuate nothing."""
 
 
 class DeviceMonitor:
@@ -314,7 +295,7 @@ class Session:
         self.phase_driver_factory = phase_driver_factory
         if phase_driver_factory is not None:
             phase_driver = phase_driver_factory(self.scenario_id)
-        self.phase_driver: PhaseDriver = phase_driver or DefaultPhaseDriver()
+        self.phase_driver: PhaseDriver = phase_driver or NullBackend()
         self.goal_override: bool = bool(goal_override)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
@@ -397,7 +378,7 @@ class Session:
             binding = PetriEngine.binding_for(t, consumed)
         inst = self.engine.fire(
             t.id, [tok.id for tok in consumed],
-            phases=self.phase_driver.resolve_phases(t, consumed, binding),
+            phases=[p.bind(binding) for p in t.static_phases],
         )
         self.phase_driver.after_fire(inst)
         return inst
@@ -478,7 +459,7 @@ class Session:
                         f"scenario {scenario_id!r} has no world: block — "
                         f"ignoring --resolver (running engine-only)"
                     )
-                self.phase_driver = driver or DefaultPhaseDriver()
+                self.phase_driver = driver or NullBackend()
         self.phase_driver.reset()
         self.engine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)

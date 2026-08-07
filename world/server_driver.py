@@ -10,7 +10,6 @@ from petri.server import PhaseDriver
 from petri.tokens import Token
 from device.base import DeviceRegistry
 from world.factory import DEFAULT_WORLD_SPEC, build_registry
-from world.petri_driver import PhaseResolver, ExecutorResolver
 
 
 logger = logging.getLogger(__name__)
@@ -22,19 +21,20 @@ if not logger.handlers:
 
 
 class WorldPhaseDriver(PhaseDriver):
-    """PhaseDriver that resolves and executes world-model primitives.
+    """Backend whose devices are simulated adapters over a shared World.
 
-    Also builds a device registry of simulated adapters over its World, so
+    Builds a device registry of simulated adapters over its World, so
     a Session can provision device requirements and drive device-command
     phases. The registry is rebuilt on reset (devices hold a reference to
     the (fresh) world). A `world_spec` (a scenario's `world:` block) selects
     which drivers exist; without one, the canonical cell is built.
     """
 
+    source_name = "world model"
+
     def __init__(
         self,
         world,
-        resolver: Optional[PhaseResolver] = None,
         machine_duration: Optional[float] = None,
         arm_duration: Optional[float] = None,
         gripper_duration: Optional[float] = None,
@@ -47,7 +47,6 @@ class WorldPhaseDriver(PhaseDriver):
         self._gripper_duration = gripper_duration
         self.world_spec = world_spec if world_spec is not None else DEFAULT_WORLD_SPEC
         self.registry = self._build_registry()
-        self.resolver = resolver or ExecutorResolver(self.registry)
 
     def _build_registry(self) -> DeviceRegistry:
         return build_registry(
@@ -60,17 +59,6 @@ class WorldPhaseDriver(PhaseDriver):
     def reset(self) -> None:
         self.world = copy.deepcopy(self._clean_world)
         self.registry = self._build_registry()
-        if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is not None:
-            self.resolver.registry = self.registry
-
-    def resolve_phases(
-        self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
-    ) -> List[Phase]:
-        return self.resolver.get_phases(t, self.world, binding)
-
-    @property
-    def source_name(self) -> str:
-        return "executor" if isinstance(self.resolver, ExecutorResolver) else "yaml"
 
     def log_state(self, engine: PetriEngine) -> None:
         w = self.world

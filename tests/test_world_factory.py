@@ -114,7 +114,7 @@ def test_build_driver_returns_world_phase_driver():
 def test_build_driver_noop_resolver_without_executor():
     driver = build_driver(DEFAULT_WORLD_SPEC, resolver_name="foo",
                           parts=[Part("p1")])
-    assert type(driver.resolver).__name__ == "NoopResolver"
+    assert driver.source_name == "world model"
 
 
 def test_resolver_without_world_returns_none():

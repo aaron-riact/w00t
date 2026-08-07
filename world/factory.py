@@ -98,12 +98,10 @@ def build_driver(
     depends on petri.server, which depends on petri.scenarios, which imports
     this module — a module-level import here would cycle.
     """
-    from world.petri_driver import NoopResolver
     from world.server_driver import WorldPhaseDriver
 
     w = build_world(world_spec, parts=parts)
-    resolver = None if resolver_name == "executor" else NoopResolver()
-    return WorldPhaseDriver(w, world_spec=world_spec, resolver=resolver,
+    return WorldPhaseDriver(w, world_spec=world_spec,
                             machine_duration=machine_duration,
                             arm_duration=arm_duration,
                             gripper_duration=gripper_duration)

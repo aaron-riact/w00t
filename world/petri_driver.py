@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Optional
 
 from petri.engine import PetriEngine
-from petri.net import Phase, Transition
 from petri.scheduler import Choice, FirstAvailable, Scheduler
 from petri.scenarios import load_scenario
 from petri.tokens import Token
@@ -14,47 +12,17 @@ from device.mock import mock_registry
 from world.factory import build_registry
 from world import World
 
-class PhaseResolver(ABC):
-    @abstractmethod
-    def get_phases(
-        self, t: Transition, w: World, binding: Dict[str, Token]
-    ) -> List[Phase]:
-        ...
-
-
-class NoopResolver(PhaseResolver):
-    def get_phases(self, t, w, binding):
-        return list(t.static_phases)
-
-
-class ExecutorResolver(PhaseResolver):
-    """Resolves a transition's declared phases, binding `$var` devices.
-
-    Nets declare the commands they dispatch, so there is nothing left to
-    project: resolution is substitution. `registry` is retained because the
-    server driver hands one over when it provisions devices.
-    """
-
-    def __init__(self, registry=None) -> None:
-        self.registry = registry
-
-    def get_phases(self, t, w, binding):
-        return [p.bind(binding) for p in t.static_phases]
-
-
 class PetriWorldDriver:
     def __init__(
         self,
         net,
         world: World,
-        resolver: Optional[PhaseResolver] = None,
         scheduler: Optional[Scheduler] = None,
         registry: Optional[DeviceRegistry] = None,
     ) -> None:
         self.net = net
         self.world = world
         self.engine = PetriEngine(net)
-        self.resolver = resolver or ExecutorResolver()
         self.scheduler = scheduler or FirstAvailable()
         # Synchronous counterpart of the server's DeviceMonitor. Declared
         # command phases need something to issue and complete them; here that
@@ -109,7 +77,7 @@ class PetriWorldDriver:
 
         t, consumed = choice
         binding = PetriEngine.binding_for(t, consumed)
-        phases = self.resolver.get_phases(t, self.world, binding)
+        phases = [p.bind(binding) for p in t.static_phases]
         inst = self.engine.fire(
             t.id, [tok.id for tok in consumed], phases=phases,
         )

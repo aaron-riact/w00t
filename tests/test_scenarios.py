@@ -500,7 +500,7 @@ def test_goals_net_executor_driver_output_only_done() -> None:
     """Driven through the executor world, the goals net completes and only
     done parts reach the output (no semi placement, no desync/hang)."""
     from world import CNC, Part, Vise, World
-    from world.petri_driver import ExecutorResolver, PetriWorldDriver
+    from world.petri_driver import PetriWorldDriver
 
     net = load_scenario(SCENARIOS["torquestation_goals"])
     w = World(
@@ -510,8 +510,7 @@ def test_goals_net_executor_driver_output_only_done() -> None:
         station=Vise("vA"),
         source=[Part(f"p{i+1}") for i in range(4)],
     )
-    driver = PetriWorldDriver(net, w, resolver=ExecutorResolver(),
-                              scheduler=FirstAvailable())
+    driver = PetriWorldDriver(net, w, scheduler=FirstAvailable())
     quiet = 0
     for _ in range(2000):
         fired = driver.step()

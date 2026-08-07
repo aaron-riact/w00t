@@ -312,7 +312,7 @@ def test_default_phase_driver_preserves_behaviour(client):
     """With no custom driver the server behaves exactly as before.
 
     Firing a transition, ticking, and stepping should all work normally
-    with DefaultPhaseDriver under the hood.
+    with NullBackend under the hood.
     """
     state = client.get("/api/state").json()
     assert state["event_count"] == 0
@@ -340,40 +340,13 @@ def test_default_phase_driver_preserves_behaviour(client):
         pytest.fail("pick never completed")
 
 
-def test_custom_phase_driver_before_fire_called(app):
-    """resolve_phases is called with the transition and consumed tokens."""
-    from petri.server import PhaseDriver, DefaultPhaseDriver
-    from petri.net import Phase, Transition
-    from petri.tokens import Token
-
-    calls: list = []
-
-    class TrackingDriver(DefaultPhaseDriver):
-        def resolve_phases(self, t, consumed, binding):
-            calls.append(("resolve_phases", t.id, [tok.id for tok in consumed]))
-            return [Phase("work", duration=1)]
-
-    app.state.session = app.state.session.__class__(
-        app.state.session.config,
-        phase_driver=TrackingDriver(),
-    )
-
-    with TestClient(app) as client:
-        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
-        inst_id = r["instance_id"]
-
-    assert len(calls) == 1
-    assert calls[0][0] == "resolve_phases"
-    assert calls[0][1] == "pick"
-
-
 def test_custom_phase_driver_after_fire_called(app):
     """after_fire is called with the instance after engine.fire()."""
-    from petri.server import PhaseDriver, DefaultPhaseDriver
+    from petri.server import PhaseDriver, NullBackend
 
     calls: list = []
 
-    class TrackingDriver(DefaultPhaseDriver):
+    class TrackingDriver(NullBackend):
         def after_fire(self, inst):
             calls.append(("after_fire", inst.id, inst.state))
 
@@ -393,11 +366,11 @@ def test_custom_phase_driver_after_fire_called(app):
 
 def test_custom_phase_driver_before_tick_called(app):
     """before_tick is called each time the engine ticks."""
-    from petri.server import DefaultPhaseDriver
+    from petri.server import NullBackend
 
     call_count = 0
 
-    class TrackingDriver(DefaultPhaseDriver):
+    class TrackingDriver(NullBackend):
         def before_tick(self, engine):
             nonlocal call_count
             call_count += 1
@@ -417,9 +390,9 @@ def test_custom_phase_driver_before_tick_called(app):
 
 def test_custom_phase_driver_enrich_snapshot(app):
     """enrich_snapshot adds extra keys to the state response."""
-    from petri.server import DefaultPhaseDriver
+    from petri.server import NullBackend
 
-    class EnrichDriver(DefaultPhaseDriver):
+    class EnrichDriver(NullBackend):
         def enrich_snapshot(self, snapshot):
             snapshot["world"] = {"phase": "day"}
             return snapshot
@@ -436,11 +409,11 @@ def test_custom_phase_driver_enrich_snapshot(app):
 
 def test_create_app_accepts_phase_driver():
     """create_app accepts and wires in a custom PhaseDriver."""
-    from petri.server import create_app, DefaultPhaseDriver
+    from petri.server import create_app, NullBackend
 
     calls: list = []
 
-    class TestDriver(DefaultPhaseDriver):
+    class TestDriver(NullBackend):
         def before_tick(self, engine):
             calls.append("tick")
 
@@ -464,75 +437,6 @@ def test_create_app_accepts_goal_override():
         assert "load" in enabled
 
 
-def test_phase_resolved_lives_on_instance_not_transition(app):
-    """Resolved phases are carried by the instance; the transition's declared
-    phases are never mutated (regression: _fire_phased used to overwrite
-    t.phases and leave the net in a resolved state)."""
-    from petri.server import DefaultPhaseDriver
-    from petri.net import Phase
-
-    class ResolveDriver(DefaultPhaseDriver):
-        def resolve_phases(self, t, consumed, binding):
-            return [Phase("short", duration=1)]
-
-    app.state.session = app.state.session.__class__(
-        app.state.session.config,
-        phase_driver=ResolveDriver(),
-    )
-
-    pick = app.state.session.engine.net.transitions["pick"]
-    orig = list(pick.static_phases)
-
-    with TestClient(app) as client:
-        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
-        inst_id = r["instance_id"]
-
-    # The transition's declared phases are untouched by firing.
-    assert list(pick.static_phases) == orig
-
-    # Tick until done
-    with TestClient(app) as client:
-        for _ in range(30):
-            client.post("/api/step")
-            state = client.get("/api/state").json()
-            if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
-                break
-        else:
-            pytest.fail("pick never completed")
-
-    # The completed instance still carries its resolved phases.
-    done = next(i for i in state["instances"] if i["id"] == inst_id)
-    assert done["phase_count"] == 1
-    assert done["phase_name"] == "short"
-
-
-def test_phase_resolved_does_not_leak_onto_transition(app):
-    """Resolved phases stay on the instance; ticking never rewrites the
-    transition's declared phases."""
-    from petri.server import DefaultPhaseDriver
-    from petri.net import Phase
-
-    class ResolveDriver(DefaultPhaseDriver):
-        def resolve_phases(self, t, consumed, binding):
-            return [Phase("short", duration=1)]
-
-    app.state.session = app.state.session.__class__(
-        app.state.session.config,
-        phase_driver=ResolveDriver(),
-    )
-
-    pick = app.state.session.engine.net.transitions["pick"]
-    orig = list(pick.static_phases)
-
-    with TestClient(app) as client:
-        client.post("/api/fire", json={"transition_id": "pick"})
-        # Tick a bunch — no mutation of the transition should happen
-        for _ in range(10):
-            client.post("/api/tick")
-
-    assert list(pick.static_phases) == orig
-
-
 # --------------------------------------------------------------------------- #
 # WorldPhaseDriver integration                                               #
 # --------------------------------------------------------------------------- #
@@ -541,13 +445,8 @@ def _make_world_app(app, scenario_id="torquestation_goals"):
     """Swap the app's session to use WorldPhaseDriver with matching world.
 
     Defaults to the *unconverted* twin net: these tests drive the legacy
-    projection path (ExecutorResolver with no registry, world primitives
-    executed on tick). `torquestation_condensed` declares its own commands
-    for `pick`, so that transition no longer resolves to primitives and
-    belongs to the device-path tests instead.
-    """
+    world backend."""
     from world import CNC, Part, Vise, World
-    from world.petri_driver import ExecutorResolver
     from world.server_driver import WorldPhaseDriver
 
     app.state.session.reset(scenario_id)
@@ -564,8 +463,7 @@ def _make_world_app(app, scenario_id="torquestation_goals"):
     # these tests drive the session synchronously — a command must therefore
     # finish at issue rather than after 0.3s of wall clock.
     app.state.session.phase_driver = WorldPhaseDriver(
-        w, resolver=ExecutorResolver(),
-        machine_duration=0, arm_duration=0, gripper_duration=0,
+        w, machine_duration=0, arm_duration=0, gripper_duration=0,
     )
     app.state.session.device_registry = app.state.session.phase_driver.registry
     app.state.session.device_monitor.registry = app.state.session.device_registry
@@ -583,14 +481,14 @@ def test_world_phase_driver_enrich_snapshot(app):
 
 
 def test_snapshot_reports_phase_source(app):
-    """The snapshot names the entity that resolves phases at fire time, so
-    the UI can label the phase chain source."""
-    assert app.state.session.phase_driver.source_name == "yaml"
-    assert app.state.session.snapshot()["phases_from"] == "yaml"
+    """The snapshot names what sits behind the devices, so the UI can say
+    whether commands are actuating anything."""
+    assert app.state.session.phase_driver.source_name == "stand-ins"
+    assert app.state.session.snapshot()["phases_from"] == "stand-ins"
 
     _make_world_app(app)
-    assert app.state.session.phase_driver.source_name == "executor"
-    assert app.state.session.snapshot()["phases_from"] == "executor"
+    assert app.state.session.phase_driver.source_name == "world model"
+    assert app.state.session.snapshot()["phases_from"] == "world model"
 
 
 def test_world_phase_driver_completes_cycle(app):
@@ -625,15 +523,13 @@ def test_executor_resolver_falls_back_to_declared_phases():
     pure pass-through."""
     from petri.scenarios import list_scenarios, load_scenario
     from world import CNC, Part, Vise, World
-    from world.petri_driver import ExecutorResolver
-
     net = load_scenario(list_scenarios()["machine_tending"])
     w = World(
         cnc=CNC(bay1=None, bay2=Vise("vB")),
         station=Vise("vA"),
         source=[Part(f"p{i+1}") for i in range(4)],
     )
-    phases = ExecutorResolver().get_phases(net.transitions["machine_A"], w, {})
+    phases = [p.bind({}) for p in net.transitions["machine_A"].static_phases]
     assert [p.name for p in phases] == ["rough", "finish"]
     assert all(p.command is None for p in phases)
 
@@ -735,11 +631,11 @@ def test_build_world_driver_parts_override():
 
 
 def test_cli_no_resolver_defaults_engine_only():
-    """Without --resolver, create_app produces DefaultPhaseDriver."""
-    from petri.server import DefaultPhaseDriver, create_app
+    """Without --resolver, create_app produces NullBackend."""
+    from petri.server import NullBackend, create_app
 
     app = create_app(scenario="torquestation_condensed")
-    assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+    assert isinstance(app.state.session.phase_driver, NullBackend)
 
 
 def test_cli_resolver_executor_wires_world(app):
@@ -761,7 +657,7 @@ def test_scenario_switch_to_no_world_drops_world_driver():
     """Switching to a scenario without a world: block must drop the world
     driver (engine-only) instead of running the stale world model."""
     from petri.__main__ import _build_world_phase_driver
-    from petri.server import DefaultPhaseDriver, create_app
+    from petri.server import NullBackend, create_app
     from world.server_driver import WorldPhaseDriver
 
     app = create_app(
@@ -774,7 +670,7 @@ def test_scenario_switch_to_no_world_drops_world_driver():
 
     with TestClient(app) as client:
         client.post("/api/reset", json={"scenario": "torquestation"})
-        assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+        assert isinstance(app.state.session.phase_driver, NullBackend)
         # The dropped driver must not leak world state into the snapshot.
         snap = client.get("/api/state").json()
         assert "world" not in snap
@@ -783,7 +679,7 @@ def test_scenario_switch_to_no_world_drops_world_driver():
 def test_scenario_switch_back_to_world_rebuilds_driver():
     """Switching back to a world-model scenario rebuilds the world driver."""
     from petri.__main__ import _build_world_phase_driver
-    from petri.server import DefaultPhaseDriver, create_app
+    from petri.server import NullBackend, create_app
     from world.server_driver import WorldPhaseDriver
 
     app = create_app(
@@ -792,7 +688,7 @@ def test_scenario_switch_back_to_world_rebuilds_driver():
             sid, "executor", None,
         ),
     )
-    assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+    assert isinstance(app.state.session.phase_driver, NullBackend)
 
     with TestClient(app) as client:
         client.post("/api/reset", json={"scenario": "torquestation_condensed"})
@@ -805,7 +701,7 @@ def test_scenario_switch_to_no_world_runs_without_crash():
     """Full pump run on a no-world scenario after a world-driven start
     must not crash the pump with a stale world model."""
     from petri.__main__ import _build_world_phase_driver
-    from petri.server import DefaultPhaseDriver, create_app
+    from petri.server import NullBackend, create_app
 
     app = create_app(
         scenario="torquestation_condensed",
@@ -815,7 +711,7 @@ def test_scenario_switch_to_no_world_runs_without_crash():
     )
     with TestClient(app) as client:
         client.post("/api/reset", json={"scenario": "machine_tending"})
-        assert isinstance(app.state.session.phase_driver, DefaultPhaseDriver)
+        assert isinstance(app.state.session.phase_driver, NullBackend)
         client.post("/api/auto", json={"enabled": True, "with_scheduler": True})
         for _ in range(40):
             state = client.get("/api/state").json()
@@ -968,7 +864,6 @@ def test_world_driver_builds_device_registry():
     reg = driver.registry
     assert sorted(d.id for d in reg.devices()) == ["arm", "gripper1", "gripper2", "machine"]
     assert reg.get("machine").supported_commands() == {"run", "door", "chuck"}
-    assert driver.resolver.registry is reg  # default resolver is registry-aware
 
 
 def test_session_provisions_world_driver_registry():
@@ -989,7 +884,7 @@ def test_session_provisions_world_driver_registry():
         assert session.device_registry.is_bound(device_id)
     # do_machine resolves through the session's driver to a command phase.
     t = session.engine.net.transitions["do_machine"]
-    phases = session.phase_driver.resolve_phases(t, [], {})
+    phases = [p.bind({}) for p in t.static_phases]
     assert phases[0].command is not None
 
 
@@ -1223,7 +1118,6 @@ def test_session_device_monitor_runs_command_with_live_progress(tmp_path):
     reg.register(GripperDevice("gripper1", w))
     reg.register(GripperDevice("gripper2", w))
     driver.registry = reg
-    driver.resolver.registry = reg
     session = Session(config, phase_driver=driver)
 
     t = session.engine.net.transitions["do_machine"]
@@ -1288,7 +1182,6 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
     for dev in driver.registry.devices():
         reg.register(RecordingDevice(dev, log))
     driver.registry = reg
-    driver.resolver.registry = reg
     session = Session(config, phase_driver=driver)
 
     # Pre-fire, the snapshot shows the commands the net declares. The gripper
@@ -1300,7 +1193,7 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
     assert [p["name"] for p in pick["phases"]] == [
         "arm.moveL", "$gripper.grasp", "arm.moveL", "$gripper.grasp",
     ]
-    assert snap["phases_from"] == "executor"
+    assert snap["phases_from"] == "world model"
 
     t = session.engine.net.transitions["pick"]
     bindings = session.engine.enabled_bindings(t)
@@ -1354,9 +1247,6 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     from petri.server import PhaseDriver, Session, SessionConfig, pump_loop
 
     class ExplodingDriver(PhaseDriver):
-        def resolve_phases(self, t, consumed, binding):
-            return list(t.static_phases)
-
         def before_tick(self, engine):
             raise AssertionError("boom: no vise at station")
 
@@ -1405,7 +1295,6 @@ def test_phase_bind_resolves_leased_device_from_binding():
     from petri.builder import Flow, consume, emit
     from petri.engine import PetriEngine as _Engine
     from petri.net import DeviceCommand, Phase
-    from petri.server import DefaultPhaseDriver
     from petri.tokens import ResourceToken, Token
 
     f = Flow()
@@ -1422,7 +1311,7 @@ def test_phase_bind_resolves_leased_device_from_binding():
     part = Token(kind="part")
 
     binding = _Engine.binding_for(t, [part, lease])
-    phases = DefaultPhaseDriver().resolve_phases(t, [part, lease], binding)
+    phases = [p.bind(binding) for p in t.static_phases]
 
     assert phases[0].name == "gripper2.grasp"
     assert phases[0].command.device_id == "gripper2"
