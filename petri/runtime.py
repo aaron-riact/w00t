@@ -216,10 +216,15 @@ class Session:
         goal_override: bool = False,
         parts: Optional[int] = None,
         phase_driver_factory: Optional[Callable[[str], Optional[PhaseDriver]]] = None,
+        stand_in_duration: Optional[float] = None,
     ) -> None:
         self.config = config
         self.scenario_id: str = config.initial_scenario
         self.parts: Optional[int] = parts
+        # How long a stand-in takes to "do" a command. Paced for the eye by
+        # default; a headless run passes 0 for the same reason it zeroes the
+        # world adapters' durations — nobody is watching.
+        self.stand_in_duration = stand_in_duration
         # A per-scenario driver factory rebuilds the phase driver (e.g. the
         # world model) whenever the scenario changes. Without one, the
         # driver given at construction is reused across resets.
@@ -284,7 +289,10 @@ class Session:
         registry = getattr(self.phase_driver, "registry", None)
         if registry is not None:
             return registry
-        return mock_registry(self.engine.net.devices)
+        if self.stand_in_duration is None:
+            return mock_registry(self.engine.net.devices)
+        return mock_registry(self.engine.net.devices,
+                             duration=self.stand_in_duration)
 
     def _provision_devices(self) -> None:
         """Validate and bind the net's declared device requirements."""
@@ -458,9 +466,20 @@ def _is_idle(session: "Session") -> bool:
     return not eng.enabled_transitions()
 
 
-async def pump_loop(session: "Session") -> None:
+async def pump_loop(session: "Session", max_steps: Optional[int] = None) -> None:
+    """Tick the session until it goes idle, crashes, or is stopped.
+
+    `max_steps` bounds the number of iterations. The server never sets it —
+    its pump runs until a client stops it — but a headless run needs a way
+    to give up on a net that will not settle.
+    """
+    steps = 0
     try:
         while session.running:
+            if max_steps is not None and steps >= max_steps:
+                session.running = False
+                return
+            steps += 1
             async with session._lock:
                 try:
                     _step_once(session)
