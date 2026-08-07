@@ -1560,10 +1560,9 @@ def test_engine_binding_for_matches_enabled_bindings():
     assert b["pack"] is pack and b["p"] is part and b["g"] is tool
 
 
-def test_default_driver_binds_declared_var_devices():
-    """Engine-only mode still resolves `$gripper` from the lease the net
-    allocated — the name carries it through — but ENGINE_ONLY_COMMAND_SHIM
-    then strips the command, since nothing here could dispatch it."""
+def test_phase_bind_resolves_leased_device_from_binding():
+    """`$gripper` resolves from the lease the net allocated — the device id
+    rides in the token's data, and `Phase.bind` dereferences it."""
     from petri.builder import Flow, consume, emit
     from petri.engine import PetriEngine as _Engine
     from petri.net import DeviceCommand, Phase
@@ -1586,32 +1585,63 @@ def test_default_driver_binds_declared_var_devices():
     binding = _Engine.binding_for(t, [part, lease])
     phases = DefaultPhaseDriver().resolve_phases(t, [part, lease], binding)
 
-    assert phases[0].name == "gripper2.grasp"   # bound from the lease
-    assert phases[0].command is None            # ENGINE_ONLY_COMMAND_SHIM
-    # And bind() on its own — without the shim — resolves the device itself.
-    assert t.static_phases[0].bind(binding).command.device_id == "gripper2"
+    assert phases[0].name == "gripper2.grasp"
+    assert phases[0].command.device_id == "gripper2"
 
 
-def test_engine_only_runs_declared_command_phases_as_timed_waits(caplog):
-    """ENGINE_ONLY_COMMAND_SHIM: with no device registry there is no monitor
-    to complete a command phase, so it would stall forever. Until engine-only
-    provisions mock devices, the command is dropped and the phase elapses —
-    loudly, so the shim is visible while it exists."""
-    import logging
-    import petri.server as server
+# --------------------------------------------------------------------------- #
+# One dispatch path — a configuration with no backend still has a registry    #
+# --------------------------------------------------------------------------- #
 
-    server._ENGINE_ONLY_COMMAND_SHIM_WARNED = False
+def test_no_backend_still_provisions_stand_in_devices():
+    """With no world driver the registry is filled from the net's declared
+    requirements, so every configuration dispatches the same way. Stand-ins
+    must say so — claiming the world-model provider would be a lie."""
     app = create_app(scenario="torquestation_condensed")
+    with TestClient(app) as c:
+        devices = {d["id"]: d for d in c.get("/api/state").json()["devices"]}
 
-    with caplog.at_level(logging.WARNING), TestClient(app) as c:
-        assert not c.get("/api/state").json().get("devices")
+    assert set(devices) == {"machine", "arm", "gripper1", "gripper2"}
+    assert all(d["bound"] for d in devices.values())
+    assert devices["arm"]["provider"] == "stand-in (no backend)"
+    assert sorted(devices["arm"]["commands"]) == ["moveJ", "moveL"]
+
+
+def test_no_backend_runs_declared_command_phases_through_the_monitor():
+    """The command phases actually dispatch and complete — no shim, no hang —
+    and no world state moves, because nothing is behind the devices."""
+    app = create_app(scenario="torquestation_condensed")
+    with TestClient(app) as c:
         iid = c.post("/api/fire", json={"transition_id": "pick"}).json()["instance_id"]
-        for _ in range(30):
-            c.post("/api/tick")
+        for _ in range(40):
             st = c.get("/api/state").json()
             inst = next(i for i in st["instances"] if i["id"] == iid)
             if inst["state"] != "running":
                 break
+            time.sleep(0.05)
 
-    assert inst["state"] == "done", "declared command phases must not hang"
-    assert "ENGINE_ONLY_COMMAND_SHIM" in caplog.text
+    assert inst["state"] == "done", f"stalled at {inst['phase_name']}"
+    assert [p["name"] for p in inst["phases"]] == [
+        "arm.moveL", "gripper1.grasp", "arm.moveL", "gripper1.grasp",
+    ]
+    assert "world" not in st          # no world model behind the stand-ins
+
+
+def test_missing_device_fails_the_instance_instead_of_hanging():
+    """A phase naming a device the net never declared is a loud failure at
+    dispatch, not a silently stuck instance."""
+    from petri.net import DeviceCommand, Phase
+
+    app = create_app(scenario="torquestation_condensed")
+    session = app.state.session
+    t = session.engine.net.transitions["pick"]
+    object.__setattr__(t, "static_phases",
+                       (Phase("ghost.run", command=DeviceCommand("ghost", "run")),))
+
+    with TestClient(app) as c:
+        iid = c.post("/api/fire", json={"transition_id": "pick"}).json()["instance_id"]
+        inst = next(i for i in c.get("/api/state").json()["instances"]
+                    if i["id"] == iid)
+
+    assert inst["state"] == "failed"
+    assert "ghost" in inst["error"]

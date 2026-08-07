@@ -36,6 +36,7 @@ from .tokens import Token
 from device.base import (
     Command, CommandHandle, CommandStatus, DeviceError, DeviceRegistry, provision,
 )
+from device.mock import mock_registry
 
 
 logger = logging.getLogger(__name__)
@@ -121,52 +122,20 @@ class PhaseDriver(ABC):
         return snapshot
 
 
-# --------------------------------------------------------------------------- #
-# TEMPORARY SHIM — remove when engine-only provisions a mock device registry   #
-# --------------------------------------------------------------------------- #
-# Engine-only mode has no device registry, hence no DeviceMonitor. A command
-# phase does not tick down and nothing completes it, so a scenario that
-# declares its commands hangs on its first phase — silently, no error.
-#
-# Until engine-only builds a registry of mock devices from `net.devices` (at
-# which point every mode drives commands through the same DeviceMonitor and
-# this shim is deleted outright), drop the command and let the phase elapse
-# as a plain timed wait.
-#
-# REMOVE WITH: engine-only mock device registry.
-# grep: ENGINE_ONLY_COMMAND_SHIM
-_ENGINE_ONLY_COMMAND_SHIM_WARNED = False
-
-
-def _engine_only_command_shim(phase: Phase) -> Phase:
-    """ENGINE_ONLY_COMMAND_SHIM — strip a command so the phase can elapse."""
-    global _ENGINE_ONLY_COMMAND_SHIM_WARNED
-    if phase.command is None:
-        return phase
-    if not _ENGINE_ONLY_COMMAND_SHIM_WARNED:
-        _ENGINE_ONLY_COMMAND_SHIM_WARNED = True
-        logger.warning(
-            "ENGINE_ONLY_COMMAND_SHIM: no device registry, so declared "
-            "command phases (e.g. %s) run as timed waits — nothing is "
-            "dispatched. Use --resolver executor for real device execution.",
-            phase.name,
-        )
-    return replace(phase, command=None)
-
-
 class DefaultPhaseDriver(PhaseDriver):
-    """Engine-only mode — phases come from the YAML, no extra execution."""
+    """No device backend — phases come from the YAML, no extra execution.
+
+    Declared command phases still dispatch: the Session fills the registry
+    with stand-ins for the net's requirements, so they run through the same
+    DeviceMonitor and simply actuate nothing.
+    """
 
     source_name = "yaml"
 
     def resolve_phases(
         self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
     ) -> List[Phase]:
-        # Bind so a declared `$var` device resolves in engine-only mode too,
-        # rather than reaching the registry as a literal "$gripper".
-        return [
-            _engine_only_command_shim(p.bind(binding)) for p in t.static_phases
-        ]
+        return [p.bind(binding) for p in t.static_phases]
 
 
 class DeviceMonitor:
@@ -346,14 +315,13 @@ class Session:
         self.goal_override: bool = bool(goal_override)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
-        # Device registry + monitor: present only when the phase driver
-        # provides a registry (e.g. WorldPhaseDriver's simulated adapters).
-        self.device_registry: Optional[DeviceRegistry] = getattr(
-            self.phase_driver, "registry", None
-        )
-        self.device_monitor: Optional[DeviceMonitor] = (
-            DeviceMonitor(self, self.device_registry)
-            if self.device_registry is not None else None
+        # Every configuration has a registry, so every configuration dispatches
+        # commands the same way. The phase driver supplies one when it has a
+        # backend (WorldPhaseDriver's simulated adapters); otherwise the net's
+        # declared requirements are filled with stand-ins.
+        self.device_registry: DeviceRegistry = self._registry_for_driver()
+        self.device_monitor: DeviceMonitor = DeviceMonitor(
+            self, self.device_registry
         )
         self._provision_devices()
         self.scheduler_name = "round_robin"
@@ -391,11 +359,22 @@ class Session:
             net = net.with_layout(layouts)
         return PetriEngine(net)
 
+    def _registry_for_driver(self) -> DeviceRegistry:
+        """The driver's own registry, or stand-ins for the net's requirements.
+
+        A configuration with no device backend still gets a registry, so a
+        declared command phase is dispatched and completed through the same
+        DeviceMonitor as a simulated or real one — it simply actuates nothing.
+        """
+        registry = getattr(self.phase_driver, "registry", None)
+        if registry is not None:
+            return registry
+        return mock_registry(self.engine.net.devices)
+
     def _provision_devices(self) -> None:
         """Validate and bind the net's declared device requirements."""
-        if self.device_registry is None or not self.engine.net.devices:
-            return
-        provision(self.device_registry, self.engine.net.devices)
+        if self.engine.net.devices:
+            provision(self.device_registry, self.engine.net.devices)
 
     # ------------------------------------------------------------------ #
     # Firing helpers with phase resolution                                #
@@ -462,22 +441,20 @@ class Session:
         # see it iff a full simulation pump is running.
         s["auto"] = self.running and self.with_scheduler
         s["tick_ms"] = self.tick_ms
-        if self.device_monitor is not None:
-            for inst in s.get("instances", []):
-                if inst.get("phase_command"):
-                    prog = self.device_monitor.progress(inst["id"])
-                    if prog is not None:
-                        inst["command_progress"] = prog
-        if self.device_registry is not None:
-            s["devices"] = [
-                {
-                    "id": d.id,
-                    "provider": d.provider,
-                    "bound": self.device_registry.is_bound(d.id),
-                    "commands": sorted(d.supported_commands()),
-                }
-                for d in sorted(self.device_registry.devices(), key=lambda d: d.id)
-            ]
+        for inst in s.get("instances", []):
+            if inst.get("phase_command"):
+                prog = self.device_monitor.progress(inst["id"])
+                if prog is not None:
+                    inst["command_progress"] = prog
+        s["devices"] = [
+            {
+                "id": d.id,
+                "provider": d.provider,
+                "bound": self.device_registry.is_bound(d.id),
+                "commands": sorted(d.supported_commands()),
+            }
+            for d in sorted(self.device_registry.devices(), key=lambda d: d.id)
+        ]
         return s
 
     # ------------------------------------------------------------------ #
@@ -487,8 +464,7 @@ class Session:
         """Reset the engine. Returns an optional note when a factory was
         configured but could not build a driver for the new scenario (e.g.
         --resolver given but the net has no `world:` block)."""
-        if self.device_monitor is not None:
-            self.device_monitor.cancel_all()
+        self.device_monitor.cancel_all()
         note: Optional[str] = None
         if scenario_id is not None:
             self.scenario_id = scenario_id
@@ -503,14 +479,10 @@ class Session:
         self.phase_driver.reset()
         self.engine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
-        # The driver rebuilt its world; re-read its (fresh) registry.
-        self.device_registry = getattr(self.phase_driver, "registry", None)
-        if self.device_registry is None:
-            self.device_monitor = None
-        elif self.device_monitor is None:
-            self.device_monitor = DeviceMonitor(self, self.device_registry)
-        else:
-            self.device_monitor.registry = self.device_registry
+        # The driver rebuilt its world; re-read its (fresh) registry, or build
+        # fresh stand-ins for the new scenario's requirements.
+        self.device_registry = self._registry_for_driver()
+        self.device_monitor.registry = self.device_registry
         self._provision_devices()
         self.pump_error = None
         return note
@@ -551,8 +523,7 @@ def _step_once(session: "Session") -> None:
     session.phase_driver.before_tick(session.engine)
     session.engine.tick()
     session.phase_driver.log_state(session.engine)
-    if session.device_monitor is not None:
-        session.device_monitor.dispatch()
+    session.device_monitor.dispatch()
 
 
 def _is_idle(session: "Session") -> bool:
@@ -738,8 +709,7 @@ def create_app(
             t = session.engine.net.transitions[req.transition_id]
             consumed, binding = _resolve_binding(session.engine, t, req.token_ids)
             inst = session._fire_phased(t, consumed, binding)
-            if session.device_monitor is not None:
-                session.device_monitor.dispatch()
+            session.device_monitor.dispatch()
             session._publish()
             return {"status": "accepted", "instance_id": inst.id}
 
