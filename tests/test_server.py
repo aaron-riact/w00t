@@ -1561,8 +1561,9 @@ def test_engine_binding_for_matches_enabled_bindings():
 
 
 def test_default_driver_binds_declared_var_devices():
-    """Engine-only mode resolves `$gripper` from the lease the net allocated,
-    so a declared command never reaches the registry as a literal '$gripper'."""
+    """Engine-only mode still resolves `$gripper` from the lease the net
+    allocated — the name carries it through — but ENGINE_ONLY_COMMAND_SHIM
+    then strips the command, since nothing here could dispatch it."""
     from petri.builder import Flow, consume, emit
     from petri.engine import PetriEngine as _Engine
     from petri.net import DeviceCommand, Phase
@@ -1585,5 +1586,32 @@ def test_default_driver_binds_declared_var_devices():
     binding = _Engine.binding_for(t, [part, lease])
     phases = DefaultPhaseDriver().resolve_phases(t, [part, lease], binding)
 
-    assert phases[0].command.device_id == "gripper2"
-    assert phases[0].name == "gripper2.grasp"
+    assert phases[0].name == "gripper2.grasp"   # bound from the lease
+    assert phases[0].command is None            # ENGINE_ONLY_COMMAND_SHIM
+    # And bind() on its own — without the shim — resolves the device itself.
+    assert t.static_phases[0].bind(binding).command.device_id == "gripper2"
+
+
+def test_engine_only_runs_declared_command_phases_as_timed_waits(caplog):
+    """ENGINE_ONLY_COMMAND_SHIM: with no device registry there is no monitor
+    to complete a command phase, so it would stall forever. Until engine-only
+    provisions mock devices, the command is dropped and the phase elapses —
+    loudly, so the shim is visible while it exists."""
+    import logging
+    import petri.server as server
+
+    server._ENGINE_ONLY_COMMAND_SHIM_WARNED = False
+    app = create_app(scenario="torquestation_condensed")
+
+    with caplog.at_level(logging.WARNING), TestClient(app) as c:
+        assert not c.get("/api/state").json().get("devices")
+        iid = c.post("/api/fire", json={"transition_id": "pick"}).json()["instance_id"]
+        for _ in range(30):
+            c.post("/api/tick")
+            st = c.get("/api/state").json()
+            inst = next(i for i in st["instances"] if i["id"] == iid)
+            if inst["state"] != "running":
+                break
+
+    assert inst["state"] == "done", "declared command phases must not hang"
+    assert "ENGINE_ONLY_COMMAND_SHIM" in caplog.text

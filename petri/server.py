@@ -18,7 +18,7 @@ import traceback
 import uuid
 from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional
 
@@ -121,6 +121,39 @@ class PhaseDriver(ABC):
         return snapshot
 
 
+# --------------------------------------------------------------------------- #
+# TEMPORARY SHIM — remove when engine-only provisions a mock device registry   #
+# --------------------------------------------------------------------------- #
+# Engine-only mode has no device registry, hence no DeviceMonitor. A command
+# phase does not tick down and nothing completes it, so a scenario that
+# declares its commands hangs on its first phase — silently, no error.
+#
+# Until engine-only builds a registry of mock devices from `net.devices` (at
+# which point every mode drives commands through the same DeviceMonitor and
+# this shim is deleted outright), drop the command and let the phase elapse
+# as a plain timed wait.
+#
+# REMOVE WITH: engine-only mock device registry.
+# grep: ENGINE_ONLY_COMMAND_SHIM
+_ENGINE_ONLY_COMMAND_SHIM_WARNED = False
+
+
+def _engine_only_command_shim(phase: Phase) -> Phase:
+    """ENGINE_ONLY_COMMAND_SHIM — strip a command so the phase can elapse."""
+    global _ENGINE_ONLY_COMMAND_SHIM_WARNED
+    if phase.command is None:
+        return phase
+    if not _ENGINE_ONLY_COMMAND_SHIM_WARNED:
+        _ENGINE_ONLY_COMMAND_SHIM_WARNED = True
+        logger.warning(
+            "ENGINE_ONLY_COMMAND_SHIM: no device registry, so declared "
+            "command phases (e.g. %s) run as timed waits — nothing is "
+            "dispatched. Use --resolver executor for real device execution.",
+            phase.name,
+        )
+    return replace(phase, command=None)
+
+
 class DefaultPhaseDriver(PhaseDriver):
     """Engine-only mode — phases come from the YAML, no extra execution."""
 
@@ -131,7 +164,9 @@ class DefaultPhaseDriver(PhaseDriver):
     ) -> List[Phase]:
         # Bind so a declared `$var` device resolves in engine-only mode too,
         # rather than reaching the registry as a literal "$gripper".
-        return [p.bind(binding) for p in t.static_phases]
+        return [
+            _engine_only_command_shim(p.bind(binding)) for p in t.static_phases
+        ]
 
 
 class DeviceMonitor:
