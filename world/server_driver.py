@@ -110,19 +110,6 @@ class WorldPhaseDriver(PhaseDriver):
             "cnc_bay1": self._vise_state(w.cnc.bay1),
             "cnc_bay2": self._vise_state(w.cnc.bay2),
         }
-        # Truthful pre-fire display: with an ExecutorResolver, show the
-        # world-free phase shape each transition will actually run (canonical
-        # gripper, device-command projection when a registry is provisioned).
-        # Deterministic — never consults the live world, so it cannot flicker.
-        if isinstance(self.resolver, ExecutorResolver):
-            for tdict in snapshot["net"]["transitions"]:
-                phases = tdict.get("phases") or []
-                if any(p.get("command") for p in phases):
-                    continue  # declares its commands; the preview is truthful
-                duration = phases[0].get("duration", 1) if phases else 1
-                projected = self.resolver.phases_for(tdict["id"], duration)
-                if projected is not None:
-                    tdict["phases"] = [p.to_dict() for p in projected]
         return snapshot
 
     @staticmethod

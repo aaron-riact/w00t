@@ -233,42 +233,6 @@ def test_timed_command_whose_effect_raises_fails_instead_of_hanging():
     assert "arm is not idle" in result.message
 
 
-def test_declared_commands_bypass_the_transition_side_table():
-    """A transition that declares its commands resolves by substitution, not
-    by TRANSITION_CMD projection — even while it still has an entry there.
-    That is what makes the migration per-transition."""
-    from petri.builder import Flow, consume, emit
-    from petri.engine import PetriEngine
-    from petri.net import DeviceCommand, Phase
-    from petri.tokens import ResourceToken, Token
-    from world.petri_driver import TRANSITION_CMD, ExecutorResolver
-
-    f = Flow()
-    f.place("source"); f.place("holding"); f.place("gripper_free")
-    t = f.transition(
-        "pick",                                  # still in TRANSITION_CMD
-        consume=[consume("source", "part"), consume("gripper_free", "gripper")],
-        produce=[emit("holding", "part")],
-        static_phases=[
-            Phase("arm.moveL",
-                  command=DeviceCommand("arm", "moveL", {"target": "source"})),
-            Phase("$gripper.grasp",
-                  command=DeviceCommand("$gripper", "grasp", {"action": "grip"})),
-        ],
-    )
-    assert "pick" in TRANSITION_CMD          # the legacy path is still there
-
-    lease = ResourceToken(resource_type="gripper", resource_id="G2",
-                          data={"device": "gripper2"})
-    binding = PetriEngine.binding_for(t, [Token(kind="part"), lease])
-
-    # world=None proves the declared path never consults world state.
-    phases = ExecutorResolver().get_phases(t, None, binding)
-
-    assert [p.command.device_id for p in phases] == ["arm", "gripper2"]
-    assert [p.name for p in phases] == ["arm.moveL", "gripper2.grasp"]
-
-
 def test_arm_accepts_a_move_to_where_it_already_is():
     """A declared chain names its targets unconditionally, so a redundant
     moveL must succeed as a no-op — the world model already treats it that

@@ -560,7 +560,15 @@ def _make_world_app(app, scenario_id="torquestation_goals"):
         station=Vise("vA"),
         source=raw,
     )
-    app.state.session.phase_driver = WorldPhaseDriver(w, resolver=ExecutorResolver())
+    # Zero durations: every transition now dispatches device commands, and
+    # these tests drive the session synchronously — a command must therefore
+    # finish at issue rather than after 0.3s of wall clock.
+    app.state.session.phase_driver = WorldPhaseDriver(
+        w, resolver=ExecutorResolver(),
+        machine_duration=0, arm_duration=0, gripper_duration=0,
+    )
+    app.state.session.device_registry = app.state.session.phase_driver.registry
+    app.state.session.device_monitor.registry = app.state.session.device_registry
     return w
 
 
@@ -574,20 +582,6 @@ def test_world_phase_driver_enrich_snapshot(app):
     assert state["world"]["arm_position"] == "STATION"
 
 
-def test_world_phase_driver_preview_without_registry(app):
-    """Without a device registry the pre-fire display shows the primitive
-    shape the executor will run (MoveTo/PickSource/...), not device commands
-    and not the shorter YAML phases."""
-    w = _make_world_app(app)
-    with TestClient(app) as client:
-        state = client.get("/api/state").json()
-    pick = next(t for t in state["net"]["transitions"] if t["id"] == "pick")
-    assert [p["name"] for p in pick["phases"]] == [
-        "MoveTo", "PickSource", "MoveTo", "PlacePart",
-    ]
-    assert state["phases_from"] == "executor"
-
-
 def test_snapshot_reports_phase_source(app):
     """The snapshot names the entity that resolves phases at fire time, so
     the UI can label the phase chain source."""
@@ -597,46 +591,6 @@ def test_snapshot_reports_phase_source(app):
     _make_world_app(app)
     assert app.state.session.phase_driver.source_name == "executor"
     assert app.state.session.snapshot()["phases_from"] == "executor"
-
-
-def test_world_phase_driver_resolves_phases(app):
-    """resolve_phases produces primitive-level phases, not YAML phases."""
-    w = _make_world_app(app)
-    pick = app.state.session.engine.net.transitions["pick"]
-    orig_phase_count = len(pick.static_phases)
-
-    with TestClient(app) as client:
-        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
-        inst_id = r["instance_id"]
-        state = client.get("/api/state").json()
-
-    inst = next(i for i in state["instances"] if i["id"] == inst_id)
-    assert inst["phase_count"] > orig_phase_count, (
-        "expected more primitive-level phases than YAML phases"
-    )
-
-
-def test_world_phase_driver_executes_on_tick(app):
-    """before_tick executes world primitives, changing world state."""
-    w = _make_world_app(app)
-
-    with TestClient(app) as client:
-        client.post("/api/fire", json={"transition_id": "pick"})
-        # No ticks yet — arm still at STATION
-        assert w.arm.position.name == "STATION"
-
-        # Tick once — first primitive (MoveTo SOURCE) executes.
-        client.post("/api/tick")
-        state = client.get("/api/state").json()
-        assert w.arm.position.name == "SOURCE"
-        assert state["world"]["arm_position"] == "SOURCE"
-
-        # Tick again — PickSource executes: arm gets a part in gripper.
-        client.post("/api/tick")
-        assert w.arm.gripper1 is not None
-        state = client.get("/api/state").json()
-        assert state["world"]["gripper1"] is not None
-        assert state["world"]["source_count"] == 3  # one consumed
 
 
 def test_world_phase_driver_completes_cycle(app):
@@ -665,33 +619,10 @@ def test_world_phase_driver_completes_cycle(app):
     assert len(w.source) == 3
 
 
-@pytest.mark.parametrize("scenario_id", ["torquestation_goals"])
-def test_executor_resolver_handles_unified_load(scenario_id):
-    """The executor maps the unified `load` transition to a Shuttle — the
-    same physical move as load_V1/load_V2 in the macro net.
-
-    torquestation_condensed is fully converted and declares `load` as two
-    fork moves, so it no longer reaches this projection.
-    """
-    from petri.scenarios import list_scenarios, load_scenario
-    from world import CNC, Part, Vise, World
-    from world.petri_driver import ExecutorResolver
-
-    net = load_scenario(list_scenarios()[scenario_id])
-    w = World(
-        cnc=CNC(bay1=None, bay2=Vise("vB")),
-        station=Vise("vA"),
-        source=[Part(f"p{i+1}") for i in range(4)],
-    )
-    phases = ExecutorResolver().get_phases(net.transitions["load"], w, {})
-    prims = [type(p.primitives[0]).__name__ for p in phases]
-    assert prims == ["MoveTo", "PickVise", "MoveTo", "PlaceVise"]
-
-
 def test_executor_resolver_falls_back_to_declared_phases():
-    """Transitions not mapped in TRANSITION_CMD run their declared YAML
-    phases unchanged — the executor must not KeyError on unmodeled
-    transitions (e.g. machine_tending's machine_A/machine_B)."""
+    """A net that declares no commands at all runs its plain timed phases
+    unchanged — machine_tending has no `devices:` block, so resolution is
+    pure pass-through."""
     from petri.scenarios import list_scenarios, load_scenario
     from world import CNC, Part, Vise, World
     from world.petri_driver import ExecutorResolver
@@ -1028,113 +959,6 @@ def test_goal_override_persists_across_reset(client):
 # Device-command phases (Increment 2)                                         #
 # --------------------------------------------------------------------------- #
 
-def test_executor_resolver_emits_command_phase_with_registry():
-    """With a device registry, do_machine resolves to a machine.run command
-    phase; without one it falls back to world-model primitives.
-
-    Uses the unconverted twin — torquestation_condensed now declares these
-    commands itself and so skips the projection entirely.
-    """
-    from petri.scenarios import list_scenarios, load_scenario
-    from world import CNC, Part, Vise, World
-    from world.petri_driver import ExecutorResolver
-    from world.server_driver import WorldPhaseDriver
-
-    net = load_scenario(list_scenarios()["torquestation_goals"])
-    w = World(
-        cnc=CNC(bay1=None, bay2=Vise("vB")),
-        station=Vise("vA"),
-        source=[Part(f"p{i+1}") for i in range(4)],
-    )
-    driver = WorldPhaseDriver(w)
-
-    phases = ExecutorResolver(driver.registry).get_phases(net.transitions["do_machine"], w, {})
-    assert len(phases) == 1
-    cmd = phases[0].command
-    assert cmd is not None and cmd.device_id == "machine" and cmd.name == "run"
-    assert phases[0].duration == net.transitions["do_machine"].static_phases[0].duration
-
-    prims = ExecutorResolver().get_phases(net.transitions["do_machine"], w, {})
-    assert prims[0].command is None
-    assert prims[0].primitives  # Process() primitives
-
-
-def test_executor_resolver_projects_pick_chain_to_device_commands():
-    """With a registry, pick resolves to moveL -> grasp -> moveL -> grasp
-    phases that mirror the LoadRaw plan; without one it stays primitive.
-
-    Uses the unconverted twin: `torquestation_condensed` declares pick's
-    commands itself, so it no longer goes through this projection path.
-    """
-    from petri.scenarios import list_scenarios, load_scenario
-    from world import CNC, Part, PartState, Vise, World
-    from world.petri_driver import ExecutorResolver
-    from world.server_driver import WorldPhaseDriver
-
-    net = load_scenario(list_scenarios()["torquestation_goals"])
-    w = World(cnc=CNC(), station=Vise("vA"), source=[Part("p1")])
-    driver = WorldPhaseDriver(w)
-    t = net.transitions["pick"]
-
-    phases = ExecutorResolver(driver.registry).get_phases(t, w, {})
-    assert [(p.command.device_id, p.command.name, p.command.args)
-            for p in phases if p.command is not None] == [
-        ("arm", "moveL", {"target": "source"}),
-        ("gripper1", "grasp", {"action": "grip"}),
-        ("arm", "moveL", {"target": "station"}),
-        ("gripper1", "grasp", {"action": "release"}),
-    ]
-    assert phases[0].duration == t.static_phases[0].duration
-
-    prims = ExecutorResolver().get_phases(t, w, {})
-    assert all(p.command is None for p in prims)
-    assert [p.name for p in prims] == ["MoveTo", "PickSource", "MoveTo", "PlacePart"]
-
-
-def test_executor_resolver_pick_family_projections():
-    """pick_part / place_held / place_done project to grasp/release phases;
-    vise moves (load, unload_V1) stay primitive even with a registry — they
-    contain PickVise/PlaceVise, which have no device equivalent.
-
-    Uses the unconverted twin, as above.
-    """
-    from petri.scenarios import list_scenarios, load_scenario
-    from world import CNC, Part, PartState, Vise, World
-    from world.petri_driver import ExecutorResolver
-    from world.server_driver import WorldPhaseDriver
-
-    net = load_scenario(list_scenarios()["torquestation_goals"])
-    w = World(
-        cnc=CNC(bay1=None, bay2=Vise("vB")),
-        station=Vise("vA"),
-        source=[Part(f"p{i+1}") for i in range(4)],
-    )
-    resolver = ExecutorResolver(WorldPhaseDriver(w).registry)
-    cmds = lambda phases: [(p.command.device_id, p.command.name, p.command.args)
-                           for p in phases if p.command is not None]
-
-    assert cmds(resolver.get_phases(net.transitions["pick_part"], w, {})) == [
-        ("gripper1", "grasp", {"action": "grip"}),
-    ]
-
-    w.arm.gripper1 = Part("held", state=PartState.SEMI)
-    assert cmds(resolver.get_phases(net.transitions["place_held"], w, {})) == [
-        ("gripper1", "grasp", {"action": "release"}),
-    ]
-
-    w.arm.gripper1 = Part("done", state=PartState.DONE)
-    assert cmds(resolver.get_phases(net.transitions["place_done"], w, {})) == [
-        ("arm", "moveL", {"target": "output"}),
-        ("gripper1", "grasp", {"action": "release"}),
-        ("arm", "moveL", {"target": "station"}),
-    ]
-
-    for tid in ("load", "unload_V1"):
-        assert all(
-            p.command is None for p in resolver.get_phases(net.transitions[tid], w, {})
-        )
-
-
 def test_world_driver_builds_device_registry():
     from world import CNC, Part, Vise, World
     from world.server_driver import WorldPhaseDriver
@@ -1358,7 +1182,8 @@ places:
 transitions:
   do_machine:
     label: "machine"
-    phases: [{name: cut, duration: 2}]
+    phases:
+      - {command: {device: machine, name: run}}
     consume:
       - {place: a, bind: x}
     produce:
