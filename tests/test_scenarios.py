@@ -9,7 +9,10 @@ from petri import (
     FirstAvailable, PetriEngine, PetriNet, RandomChoice, ResourceToken, RoundRobin, Token,
     pack,
 )
-from petri.scenarios import dump_scenario, list_scenarios, load_scenario
+from petri.net import DeviceCommand
+from petri.scenarios import (
+    ScenarioLoadError, dump_scenario, list_scenarios, load_scenario,
+)
 
 
 SCENARIOS = list_scenarios()
@@ -518,3 +521,45 @@ def test_goals_net_executor_driver_output_only_done() -> None:
                for t in net.places["output"].tokens)
     assert len(w.output) == 4
     assert all(p.state.name == "DONE" for p in w.output)
+
+
+def test_phase_declares_a_device_command(tmp_path: Path) -> None:
+    """A phase can name the command it dispatches, instead of a bare label
+    that some Python side-table has to map back to a device."""
+    src = tmp_path / "cmd.yaml"
+    src.write_text(
+        "name: cmd\n"
+        "places:\n"
+        "  a: {x: 0, y: 0}\n"
+        "  b: {x: 1, y: 0}\n"
+        "transitions:\n"
+        "  move:\n"
+        "    phases:\n"
+        "      - {command: {device: arm, name: moveL, args: {target: station}}}\n"
+        "      - {name: settle, duration: 2}\n"
+        "    consume: [{place: a, bind: x}]\n"
+        "    produce: [{place: b, ref: x}]\n"
+    )
+    net = load_scenario(src)
+    first, second = net.transitions["move"].static_phases
+
+    assert first.command == DeviceCommand("arm", "moveL", {"target": "station"})
+    assert first.name == "arm.moveL"      # names itself after what it dispatches
+    assert second.command is None          # a plain phase is still a timed wait
+    assert second.duration == 2
+
+
+def test_phase_command_requires_device_and_name(tmp_path: Path) -> None:
+    src = tmp_path / "bad.yaml"
+    src.write_text(
+        "name: bad\n"
+        "places:\n"
+        "  a: {x: 0, y: 0}\n"
+        "transitions:\n"
+        "  move:\n"
+        "    phases: [{command: {device: arm}}]\n"
+        "    consume: [{place: a, bind: x}]\n"
+        "    produce: []\n"
+    )
+    with pytest.raises(ScenarioLoadError, match="needs both 'device' and 'name'"):
+        load_scenario(src)

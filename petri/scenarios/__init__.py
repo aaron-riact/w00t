@@ -37,8 +37,8 @@ import yaml
 from ruamel.yaml import YAML
 
 from ..net import (
-    GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout, OutputArc, OutputExpr,
-    Pack, PetriNet, Phase, Place, Ref, StateTransition, Transition,
+    DeviceCommand, GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout,
+    OutputArc, OutputExpr, Pack, PetriNet, Phase, Place, Ref, StateTransition, Transition,
 )
 from ..tokens import ResourceToken, Token
 from world.factory import WORLD_KINDS
@@ -206,11 +206,41 @@ def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
     return Transition(**kwargs)
 
 
+def _build_command(spec: Any) -> Optional[DeviceCommand]:
+    """Parse a phase's `command:` block.
+
+    `device` may name a device directly (`arm`) or reference a bound
+    variable (`$gripper`), in which case the device is the one the net
+    allocated when it consumed that variable's token.
+    """
+    if spec is None:
+        return None
+    if not isinstance(spec, Mapping):
+        raise ScenarioLoadError(f"phase command must be a mapping, got {spec!r}")
+    device, name = spec.get("device"), spec.get("name")
+    if not device or not name:
+        raise ScenarioLoadError(
+            f"phase command needs both 'device' and 'name': {dict(spec)!r}"
+        )
+    args = spec.get("args") or {}
+    if not isinstance(args, Mapping):
+        raise ScenarioLoadError(f"phase command args must be a mapping: {args!r}")
+    return DeviceCommand(str(device), str(name), dict(args))
+
+
 def _build_phase(spec: Mapping[str, Any]) -> Phase:
+    command = _build_command(spec.get("command"))
+    name = spec.get("name")
+    if name is None:
+        if command is None:
+            raise ScenarioLoadError(f"phase needs a name or a command: {dict(spec)!r}")
+        # A command phase names itself after what it dispatches.
+        name = f"{command.device_id}.{command.name}"
     return Phase(
-        name=str(spec["name"]),
+        name=str(name),
         duration=int(spec.get("duration", 1)),
         manual=bool(spec.get("manual", False)),
+        command=command,
     )
 
 
