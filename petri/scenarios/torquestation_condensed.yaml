@@ -138,7 +138,8 @@ transitions:
     label: "machine"
     x: 680
     y: 230
-    phases: [{name: cut, duration: 2}]
+    phases:
+      - {command: {device: machine, name: run}}
     condition: >
       ?machine_v1.part.state=raw, ?machine_v2.part.state=semi
       | ?machine_v1.part.state=raw, !holding, ?!station.part.state=semi, ?!machine_v2.part.state=semi, ?!machine_v2.part.state=done
@@ -154,7 +155,9 @@ transitions:
     label: "pick part"
     x: 340
     y: 50
-    phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
+    # One grasp: the arm is already at the station after the preceding move.
+    phases:
+      - {command: {device: $gripper, name: grasp, args: {action: grip}}}
     condition: "$vise V1, ?station.part.state=semi | $vise V2, ?station.part.state=done"
     consume:
       - {place: station,      bind: held, unpack: {vise: vise, "?part": part}}
@@ -169,7 +172,10 @@ transitions:
     label: "place held"
     x: 340
     y: -10
-    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    # `$gripper` is unpacked from the holding token — the gripper actually
+    # carrying the part, not whichever one a world search happens to find.
+    phases:
+      - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "$vise V2, $part.state=semi"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
@@ -184,7 +190,10 @@ transitions:
     label: "place done part"
     x: 750
     y: 320
-    phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
+    phases:
+      - {command: {device: arm,      name: moveL, args: {target: output}}}
+      - {command: {device: $gripper, name: grasp, args: {action: release}}}
+      - {command: {device: arm,      name: moveL, args: {target: station}}}
     condition: "$part.state=done"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}

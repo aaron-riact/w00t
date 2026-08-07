@@ -1026,13 +1026,17 @@ def test_goal_override_persists_across_reset(client):
 
 def test_executor_resolver_emits_command_phase_with_registry():
     """With a device registry, do_machine resolves to a machine.run command
-    phase; without one it falls back to world-model primitives."""
+    phase; without one it falls back to world-model primitives.
+
+    Uses the unconverted twin — torquestation_condensed now declares these
+    commands itself and so skips the projection entirely.
+    """
     from petri.scenarios import list_scenarios, load_scenario
     from world import CNC, Part, Vise, World
     from world.petri_driver import ExecutorResolver
     from world.server_driver import WorldPhaseDriver
 
-    net = load_scenario(list_scenarios()["torquestation_condensed"])
+    net = load_scenario(list_scenarios()["torquestation_goals"])
     w = World(
         cnc=CNC(bay1=None, bay2=Vise("vB")),
         station=Vise("vA"),
@@ -1085,13 +1089,17 @@ def test_executor_resolver_projects_pick_chain_to_device_commands():
 
 def test_executor_resolver_pick_family_projections():
     """pick_part / place_held / place_done project to grasp/release phases;
-    vise moves (load, unload_V1) stay primitive even with a registry."""
+    vise moves (load, unload_V1) stay primitive even with a registry — they
+    contain PickVise/PlaceVise, which have no device equivalent.
+
+    Uses the unconverted twin, as above.
+    """
     from petri.scenarios import list_scenarios, load_scenario
     from world import CNC, Part, PartState, Vise, World
     from world.petri_driver import ExecutorResolver
     from world.server_driver import WorldPhaseDriver
 
-    net = load_scenario(list_scenarios()["torquestation_condensed"])
+    net = load_scenario(list_scenarios()["torquestation_goals"])
     w = World(
         cnc=CNC(bay1=None, bay2=Vise("vB")),
         station=Vise("vA"),
