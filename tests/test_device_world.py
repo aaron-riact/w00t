@@ -85,11 +85,12 @@ def test_moveJ_and_moveL_share_effect():
     assert w.arm.position is ArmPos.SOURCE
 
 
-def test_move_already_there_fails():
+def test_move_already_there_succeeds_as_a_no_op():
     w = World(cnc=CNC())
     a = ArmDevice(w)
     handle = a.issue(Command("moveJ", {"target": "station"}))
-    assert handle.status() is CommandStatus.FAILED
+    assert handle.status() is CommandStatus.SUCCEEDED
+    assert w.arm.position is ArmPos.STATION
 
 
 def test_move_unknown_target_fails():
@@ -266,3 +267,19 @@ def test_declared_commands_bypass_the_transition_side_table():
 
     assert [p.command.device_id for p in phases] == ["arm", "gripper2"]
     assert [p.name for p in phases] == ["arm.moveL", "gripper2.grasp"]
+
+
+def test_arm_accepts_a_move_to_where_it_already_is():
+    """A declared chain names its targets unconditionally, so a redundant
+    moveL must succeed as a no-op — the world model already treats it that
+    way, and refusing here would fail the instance."""
+    from device.world import ArmDevice
+
+    w = World(cnc=CNC())
+    arm = ArmDevice(w)                      # starts at STATION
+    assert w.arm.position is ArmPos.STATION
+
+    handle = arm.issue(Command("moveL", {"target": "station"}))
+
+    assert handle.status() is CommandStatus.SUCCEEDED
+    assert w.arm.position is ArmPos.STATION

@@ -169,8 +169,10 @@ class ArmDevice(WorldDevice):
             return f"unknown target {command.args.get('target')!r}"
         if not self.world.arm.idle:
             return "arm is not idle"
-        if target is self.world.arm.position:
-            return f"arm already at {target.name.lower()}"
+        # A move to where the arm already stands is accepted and does nothing,
+        # matching `step`. Declared command chains name their targets
+        # unconditionally, so refusing here would fail the instance for a
+        # command real hardware takes happily.
         return None
 
     def complete(self, command: Command) -> None:
