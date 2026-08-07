@@ -2569,3 +2569,36 @@ def test_bind_phase_rejects_an_unbound_or_deviceless_variable():
 
     with pytest.raises(ValueError, match="declares no 'device'"):
         phase.bind({"gripper": Token(kind="part")})
+
+
+def test_snapshot_tolerates_instances_changing_while_it_iterates() -> None:
+    """Snapshot readers do not hold the session lock: a device command can
+    complete on the event loop and prune an instance mid-snapshot. Iterating
+    the live dict raised "dictionary changed size during iteration"."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "wash",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("soak", 3)],
+    )
+    for _ in range(3):
+        f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    live = [eng.fire("wash") for _ in range(3)]
+
+    # Simulate a concurrent completion landing while the snapshot is built.
+    victim = live[-1]
+    original = live[0].to_dict
+
+    def evicting(**kw):
+        eng.instances.pop(victim.id, None)
+        live[0].to_dict = original          # only perturb once
+        return original(**kw)
+
+    live[0].to_dict = evicting
+    snap = eng.snapshot()                   # must not raise
+
+    assert victim.id not in eng.instances
+    assert len(snap["instances"]) == 3      # the pre-copy view stays coherent

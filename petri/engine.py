@@ -184,7 +184,10 @@ class PetriEngine:
             "enabled": self._enabled_snapshot(),
             "instances": [
                 inst.to_dict(clock=self.clock)
-                for inst in self.instances.values()
+                # Snapshot readers do not hold the session lock, so copy the
+                # view: a device command completing on the event loop mutates
+                # `instances` and would otherwise resize it mid-iteration.
+                for inst in list(self.instances.values())
             ],
         }
 
@@ -768,7 +771,10 @@ class PetriEngine:
             "net": self.net.to_dict(),
             "instances": [
                 inst.to_dict(clock=self.clock)
-                for inst in self.instances.values()
+                # Snapshot readers do not hold the session lock, so copy the
+                # view: a device command completing on the event loop mutates
+                # `instances` and would otherwise resize it mid-iteration.
+                for inst in list(self.instances.values())
             ],
             "enabled": self._enabled_snapshot(),
             "event_count": len(self.events),
