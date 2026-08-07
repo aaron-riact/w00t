@@ -7,9 +7,9 @@ proves the `CommandHandle` protocol without any world-model coupling.
 from __future__ import annotations
 
 import asyncio
-from typing import Dict, Optional, Set
+from typing import Dict, Mapping, Optional, Set
 
-from .base import Command, CommandHandle, Device
+from .base import Command, CommandHandle, Device, DeviceRegistry
 
 
 class MockDevice(Device):
@@ -21,8 +21,11 @@ class MockDevice(Device):
         duration: float = 0.05,
         progress_steps: int = 5,
         faults: Optional[Dict[str, str]] = None,
+        provider: str = "stand-in (no backend)",
     ) -> None:
-        super().__init__(device_id, capabilities)
+        # Not "world model (simulated)" — the base default. A stand-in moves
+        # no world state, and the device panel must not claim otherwise.
+        super().__init__(device_id, capabilities, provider=provider)
         self._duration = duration
         self._progress_steps = max(1, progress_steps)
         self._faults = dict(faults or {})
@@ -55,3 +58,26 @@ class MockDevice(Device):
             pass
         finally:
             self._tasks.pop(handle, None)
+
+
+def mock_registry(
+    requirements: Mapping[str, Set[str]],
+    *,
+    duration: float = 0.05,
+    progress_steps: int = 5,
+) -> DeviceRegistry:
+    """A registry of stand-ins for a net's declared device requirements.
+
+    `requirements` is the net's `devices:` map — device id → required command
+    names — which is already exactly what a MockDevice needs. This gives a
+    configuration with no real backend the *same* dispatch path as a simulated
+    or a real one: commands are accepted, take time, and succeed, but nothing
+    is actuated and no world state moves.
+    """
+    reg = DeviceRegistry()
+    for device_id, commands in requirements.items():
+        reg.register(MockDevice(
+            device_id, set(commands),
+            duration=duration, progress_steps=progress_steps,
+        ))
+    return reg

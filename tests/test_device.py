@@ -111,3 +111,27 @@ def test_provision_partial_failure_binds_nothing():
     with pytest.raises(CapabilityError):
         provision(reg, {"machine": {"run", "fly"}})
     assert not reg.is_bound("machine")
+
+
+def test_mock_registry_satisfies_a_nets_declared_requirements():
+    """`net.devices` (id -> required commands) is already exactly what a
+    stand-in needs, so a configuration with no backend can be provisioned
+    and dispatched through like any other."""
+    from device.mock import mock_registry
+
+    reg = mock_registry({"arm": {"moveJ", "moveL"}, "gripper1": {"grasp"}})
+
+    provision(reg, {"arm": {"moveL"}, "gripper1": {"grasp"}})   # must not raise
+    assert {d.id for d in reg.devices()} == {"arm", "gripper1"}
+    assert reg.is_bound("arm") and reg.is_bound("gripper1")
+    assert reg.get("arm").supported_commands() == {"moveJ", "moveL"}
+    # Never claims to be moving world state.
+    assert reg.get("arm").provider == "stand-in (no backend)"
+
+
+def test_mock_registry_provisioning_still_fails_on_a_missing_capability():
+    from device.mock import mock_registry
+
+    reg = mock_registry({"arm": {"moveL"}})
+    with pytest.raises(CapabilityError):
+        provision(reg, {"arm": {"moveL", "grasp"}})
