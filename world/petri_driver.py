@@ -87,6 +87,10 @@ class ExecutorResolver(PhaseResolver):
         self.registry = registry
 
     def get_phases(self, t, w, binding):
+        if any(p.command is not None for p in t.static_phases):
+            # Declares its own commands — resolve `$var` devices and run them.
+            # No projection, and no TRANSITION_CMD entry needed.
+            return [p.bind(binding) for p in t.static_phases]
         builder = TRANSITION_CMD.get(t.id)
         if builder is None:
             return list(t.static_phases)

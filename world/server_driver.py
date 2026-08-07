@@ -117,6 +117,8 @@ class WorldPhaseDriver(PhaseDriver):
         if isinstance(self.resolver, ExecutorResolver):
             for tdict in snapshot["net"]["transitions"]:
                 phases = tdict.get("phases") or []
+                if any(p.get("command") for p in phases):
+                    continue  # declares its commands; the preview is truthful
                 duration = phases[0].get("duration", 1) if phases else 1
                 projected = self.resolver.phases_for(tdict["id"], duration)
                 if projected is not None:
