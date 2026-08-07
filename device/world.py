@@ -18,7 +18,7 @@ from typing import Optional, Set
 
 from world import (
     ArmPos, MoveTo, World, advance_parts, mark_derived, run_precondition_error,
-    step, PickPart, PickSource, PlaceOutput, PlacePart,
+    step, PickPart, PickSource, PickVise, PlaceOutput, PlacePart, PlaceVise,
 )
 from .base import (
     Command, CommandHandle, Device, PreconditionError,
@@ -169,6 +169,13 @@ class ArmDevice(WorldDevice):
             return f"unknown target {command.args.get('target')!r}"
         if not self.world.arm.idle:
             return "arm is not idle"
+        fork = command.args.get("fork")
+        if fork not in (None, "pick", "place"):
+            return f"unknown fork action {fork!r} (expected 'pick' or 'place')"
+        if fork == "pick" and self.world.arm.fork is not None:
+            return "fork already holding a vise"
+        if fork == "place" and self.world.arm.fork is None:
+            return "fork is not holding a vise"
         # A move to where the arm already stands is accepted and does nothing,
         # matching `step`. Declared command chains name their targets
         # unconditionally, so refusing here would fail the instance for a
@@ -180,6 +187,19 @@ class ArmDevice(WorldDevice):
         if target is None:
             raise PreconditionError(self.id, command.name, "unknown target")
         step(self.world, MoveTo(target))
+        # The fork is passive: nothing actuates it, so a vise transfers as a
+        # consequence of the approach pose. `fork: pick|place` is which pose
+        # this move takes — sliding under a vise, or presenting one to a
+        # support — and the vise then simply rides the fork. A plain move
+        # names no fork action and transfers nothing, which is what keeps
+        # gripper work at the same location unaffected.
+        fork = command.args.get("fork")
+        if fork == "pick":
+            step(self.world, PickVise(id=command.args.get("vise")))
+        elif fork == "place":
+            step(self.world, PlaceVise())
+        if fork is not None:
+            mark_derived(self.world, "arm", "fork")
         mark_derived(self.world, "arm", "position")
         mark_derived(self.world, "arm", "state")
 

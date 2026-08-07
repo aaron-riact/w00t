@@ -665,10 +665,14 @@ def test_world_phase_driver_completes_cycle(app):
     assert len(w.source) == 3
 
 
-@pytest.mark.parametrize("scenario_id", ["torquestation_goals", "torquestation_condensed"])
+@pytest.mark.parametrize("scenario_id", ["torquestation_goals"])
 def test_executor_resolver_handles_unified_load(scenario_id):
-    """The executor maps the unified `load` transition (goals/condensed) to
-    a Shuttle — the same physical move as load_V1/load_V2 in the macro net."""
+    """The executor maps the unified `load` transition to a Shuttle — the
+    same physical move as load_V1/load_V2 in the macro net.
+
+    torquestation_condensed is fully converted and declares `load` as two
+    fork moves, so it no longer reaches this projection.
+    """
     from petri.scenarios import list_scenarios, load_scenario
     from world import CNC, Part, Vise, World
     from world.petri_driver import ExecutorResolver
