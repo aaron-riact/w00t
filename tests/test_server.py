@@ -16,7 +16,7 @@ from petri.server import create_app
 def app(tmp_path, monkeypatch):
     """A fresh ASGI app, with the layout dir redirected into a temp folder."""
     layout_dir = tmp_path / "layouts"
-    monkeypatch.setattr("petri.server.LAYOUT_DIR", layout_dir)
+    monkeypatch.setattr("petri.layout.LAYOUT_DIR", layout_dir)
     return create_app(scenario="machine_tending")
 
 
@@ -783,7 +783,7 @@ def test_compress_layout(client, tmp_path, monkeypatch):
         '{"id": "raw", "x": 5.0, "y": 6.0}\n'
     )
 
-    monkeypatch.setattr("petri.server.LAYOUT_DIR", layout_dir)
+    monkeypatch.setattr("petri.layout.LAYOUT_DIR", layout_dir)
     resp = client.post("/api/layout/compress")
     assert resp.status_code == 200
 
