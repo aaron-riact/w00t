@@ -496,11 +496,21 @@ def test_goals_net_completes_without_deadlock(sched, pose: str) -> None:
     assert eng.clock < 2000
 
 
-def test_goals_net_executor_driver_output_only_done() -> None:
-    """Driven through the executor world, the goals net completes and only
-    done parts reach the output (no semi placement, no desync/hang)."""
+def test_goals_net_against_the_world_output_only_done() -> None:
+    """Driven against the world model, the goals net completes and only done
+    parts reach the output (no semi placement, no desync/hang).
+
+    Runs through the real Session and pump via the headless harness, so this
+    exercises the same path `python -m petri --world` does — there is no
+    second engine loop for it to drift from.
+    """
+    import asyncio
+    import io
+
+    from petri import headless
+    from petri.runtime import Session, SessionConfig
     from world import CNC, Part, Vise, World
-    from world.petri_driver import PetriWorldDriver
+    from world.server_driver import WorldPhaseDriver
 
     net = load_scenario(SCENARIOS["torquestation_goals"])
     w = World(
@@ -510,24 +520,22 @@ def test_goals_net_executor_driver_output_only_done() -> None:
         station=Vise("vA"),
         source=[Part(f"p{i+1}") for i in range(4)],
     )
-    driver = PetriWorldDriver(net, w, scheduler=FirstAvailable())
-    quiet = 0
-    for _ in range(2000):
-        fired = driver.step()
-        running = any(i.state.value == "running"
-                      for i in driver.engine.instances.values())
-        if fired is None and not running:
-            quiet += 1
-            if quiet >= 8:
-                break
-        else:
-            quiet = 0
-    else:
-        raise RuntimeError("scenario did not finish in time")
+    session = Session(
+        SessionConfig(scenarios=dict(SCENARIOS),
+                      initial_scenario="torquestation_goals"),
+        phase_driver=WorldPhaseDriver(
+            w, world_spec=net.world_spec,
+            machine_duration=0, arm_duration=0, gripper_duration=0,
+        ),
+    )
+    asyncio.run(headless.run(session, max_steps=2000, out=io.StringIO()))
+    assert session.pump_error is None
+    assert session.engine.clock < 2000, "did not finish in time"
 
-    assert len(net.places["output"].tokens) == 4
-    assert all(t.data.get("state") == "done"
-               for t in net.places["output"].tokens)
+    places = session.engine.net.places
+    assert len(places["output"].tokens) == 4
+    assert all(t.data.get("state") == "done" for t in places["output"].tokens)
+    # The world agrees with the marking — that is the point of running it.
     assert len(w.output) == 4
     assert all(p.state.name == "DONE" for p in w.output)
 
