@@ -179,18 +179,38 @@ class DeviceMonitor:
             task.add_done_callback(self._tasks.discard)
 
     async def _watch(self, instance_id: str, handle: "CommandHandle") -> None:
-        result = await handle.wait()
+        """Follow one command to its end, republishing as it progresses.
+
+        Consumes the event stream rather than only awaiting the result. A
+        device publishes progress several times per command; awaiting only
+        the terminal result meant none of it ever reached a client, so a
+        progress bar showed whichever value happened to be latched when an
+        unrelated pump tick took a snapshot.
+        """
+        async for event in handle.events():
+            if event.status is not CommandStatus.RUNNING:
+                break
+            # `_start` emits a RUNNING event with no progress yet; the
+            # dispatch that created this watcher already published that.
+            if event.progress is not None:
+                async with self.session._lock:
+                    self.session._publish()
+
+        result = handle.result()
         async with self.session._lock:
+            # Publish the terminal value while the handle is still in flight,
+            # so a client sees the command reach 100% before the phase
+            # advances out from under it.
+            self.session._publish()
             self._in_flight.pop(instance_id, None)
             inst = self.session.engine.instances.get(instance_id)
             if inst is None or inst.state is not InstanceState.RUNNING:
                 return
-            if result.status is CommandStatus.SUCCEEDED:
+            if result is not None and result.status is CommandStatus.SUCCEEDED:
                 self.session.engine.complete_phase(instance_id)
             else:
-                self.session.engine.fail(
-                    instance_id, result.message or "command failed"
-                )
+                message = result.message if result is not None else ""
+                self.session.engine.fail(instance_id, message or "command failed")
             self.dispatch()
             self.session._publish()
 
@@ -357,6 +377,11 @@ class Session:
             pass
 
     def _publish(self) -> None:
+        # Building a snapshot is the expensive part, and progress events now
+        # publish several times per command. With nobody listening (a headless
+        # run, or a server with no browser open) there is nothing to build for.
+        if not self._subscribers:
+            return
         snap = self.snapshot()
         for q in list(self._subscribers):
             # Drop oldest if the consumer is too slow — never block.

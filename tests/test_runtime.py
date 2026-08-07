@@ -122,6 +122,102 @@ def test_headless_summary_reports_the_resting_marking():
 
 
 # --------------------------------------------------------------------------- #
+# Command progress reaches subscribers                                        #
+# --------------------------------------------------------------------------- #
+
+async def _collect_progress(session, device_id, tick_ms=250):
+    """Every command_progress value a subscriber sees for one device."""
+    from petri.runtime import pump_loop
+
+    session.tick_ms = tick_ms
+    queue = session.subscribe()
+    session.running = True
+    session.with_scheduler = True
+    pump = asyncio.create_task(pump_loop(session, max_steps=400))
+
+    seen = []
+    while not pump.done():
+        try:
+            snap = await asyncio.wait_for(queue.get(), timeout=5)
+        except asyncio.TimeoutError:
+            break
+        for inst in snap.get("instances", []):
+            if not inst.get("phase_command") or inst["state"] != "running":
+                continue
+            phase = inst["phases"][inst["phase_index"]]
+            command = phase.get("command")
+            if command and command["device"] == device_id:
+                seen.append(round(inst.get("command_progress", 0.0), 2))
+    await pump
+    return seen
+
+
+def _paced_world_session(scenario="torquestation_condensed"):
+    """A session whose devices take long enough to publish progress."""
+    from petri.runtime import Session, SessionConfig
+    from petri.scenarios import list_scenarios, load_scenario
+    from world import Part
+    from world.factory import build_driver
+
+    scenarios = dict(list_scenarios())
+    net = load_scenario(scenarios[scenario])
+    driver = build_driver(net.world_spec, parts=[Part("p1")])
+    return Session(SessionConfig(scenarios=scenarios, initial_scenario=scenario),
+                   phase_driver=driver, parts=1)
+
+
+def test_device_progress_reaches_subscribers():
+    """A device publishes progress several times per command, and every one
+    of those must reach a client.
+
+    Awaiting only the terminal result left the pump's own cadence as the only
+    thing that took a snapshot, so the bar showed whichever value happened to
+    be latched at an unrelated tick — 0% at every phase boundary, and never
+    the intermediate steps in between.
+    """
+    session = _paced_world_session()
+    seen = set(asyncio.run(_collect_progress(session, "arm")))
+
+    # The world adapters publish in fifths; a subscriber sees each of them.
+    assert {0.2, 0.4, 0.6, 0.8} <= seen
+
+
+def test_a_command_is_seen_reaching_completion():
+    """100% must be broadcast while the command still owns the phase.
+
+    The device publishes it and finishes in the same breath, so unless the
+    terminal value goes out before the phase advances, a client can only ever
+    see a command jump from part-done to gone.
+    """
+    session = _paced_world_session()
+    assert 1.0 in asyncio.run(_collect_progress(session, "arm"))
+
+
+def test_publishing_is_skipped_when_nobody_is_listening():
+    """Progress now publishes several times per command, and building a
+    snapshot is the expensive part — a headless run has no one to build for."""
+    session = _session("machine_tending")
+    built = 0
+    real = type(session).snapshot
+
+    def counting(self):
+        nonlocal built
+        built += 1
+        return real(self)
+
+    type(session).snapshot = counting
+    try:
+        session._publish()
+        assert built == 0
+        session.subscribe()          # subscribe() takes its own snapshot
+        built = 0
+        session._publish()
+        assert built == 1
+    finally:
+        type(session).snapshot = real
+
+
+# --------------------------------------------------------------------------- #
 # Last-command latch                                                          #
 # --------------------------------------------------------------------------- #
 
