@@ -168,6 +168,7 @@ transitions:
     x: 340
     y: 50
     phases:
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: grip}}}
     condition: "?station.part.state=semi, ?station.vise=V1, @goal EXTRACT | ?station.part.state=done, ?station.vise=V2, @goal V2_OUT"
     consume:
@@ -184,6 +185,7 @@ transitions:
     x: 340
     y: -10
     phases:
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "?station.vise=V2, ?!station.part, $part.state=semi, @goal V2_IN"
     consume:
@@ -202,7 +204,7 @@ transitions:
     phases:
       - {command: {device: arm,      name: moveL, args: {target: output, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
-      - {command: {device: arm,      name: moveL, args: {target: station}}}
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
     condition: "$part.state=done, @goal V2_OUT"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}

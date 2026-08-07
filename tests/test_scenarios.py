@@ -540,6 +540,54 @@ def test_goals_net_against_the_world_output_only_done() -> None:
     assert all(p.state.name == "DONE" for p in w.output)
 
 
+def test_arm_moves_name_their_tcp() -> None:
+    """Every declared arm move names the tool it moves.
+
+    A move with no TCP is under-specified — the arm always carries one, and
+    which one it is changes what the motion means: only the fork's approach
+    transfers a vise. The omission is invisible in the marking, so it is
+    asserted over the shipped nets rather than left to review. (Found by the
+    device panel's TCP chip: the arm sat on `fork` right through a gripper
+    pick, because pick_part actuated a gripper without moving the arm first.)
+    """
+    missing = []
+    for scenario_id, path in sorted(SCENARIOS.items()):
+        net = load_scenario(path)
+        for transition in net.transitions.values():
+            for index, phase in enumerate(transition.static_phases):
+                cmd = phase.command
+                if cmd and cmd.device_id == "arm" and "tcp" not in cmd.args:
+                    missing.append(
+                        f"{scenario_id}/{transition.id} phase {index}: "
+                        f"{cmd.name} {dict(cmd.args)}"
+                    )
+    assert not missing, "arm moves with no tcp:\n  " + "\n  ".join(missing)
+
+
+def test_a_gripper_is_only_actuated_where_the_arm_was_sent() -> None:
+    """A grasp phase must be preceded by an arm move in the same transition.
+
+    Closing a gripper wherever the arm happens to be standing is the same
+    defect from the other side: it reads as correct in the marking while the
+    world has the arm somewhere else entirely.
+    """
+    stranded = []
+    for scenario_id, path in sorted(SCENARIOS.items()):
+        net = load_scenario(path)
+        for transition in net.transitions.values():
+            moved = False
+            for index, phase in enumerate(transition.static_phases):
+                cmd = phase.command
+                if cmd is None:
+                    continue
+                if cmd.device_id == "arm":
+                    moved = True
+                elif cmd.name == "grasp" and not moved:
+                    stranded.append(
+                        f"{scenario_id}/{transition.id} phase {index}")
+    assert not stranded, "grasp with no preceding arm move:\n  " + "\n  ".join(stranded)
+
+
 def test_phase_declares_a_device_command(tmp_path: Path) -> None:
     """A phase can name the command it dispatches, instead of a bare label
     that some Python side-table has to map back to a device."""

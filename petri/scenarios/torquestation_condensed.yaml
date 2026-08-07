@@ -167,6 +167,7 @@ transitions:
     y: 50
     # One grasp: the arm is already at the station after the preceding move.
     phases:
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: grip}}}
     condition: "$vise V1, ?station.part.state=semi | $vise V2, ?station.part.state=done"
     consume:
@@ -185,6 +186,7 @@ transitions:
     # `$gripper` is unpacked from the holding token — the gripper actually
     # carrying the part, not whichever one a world search happens to find.
     phases:
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "$vise V2, $part.state=semi"
     consume:
@@ -203,7 +205,7 @@ transitions:
     phases:
       - {command: {device: arm,      name: moveL, args: {target: output, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
-      - {command: {device: arm,      name: moveL, args: {target: station}}}
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
     condition: "$part.state=done"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
