@@ -90,7 +90,7 @@ def test_build_registry_from_spec():
     assert sorted(d.id for d in reg.devices()) == ["arm", "gripper1", "gripper2", "machine"]
     assert reg.get("machine").supported_commands() == {"run", "door", "chuck"}
     assert reg.get("arm").supported_commands() == {"moveJ", "moveL"}
-    assert reg.get("gripper1").supported_commands() == {"grasp"}
+    assert reg.get("gripper1").supported_commands() == {"grasp", "release"}
 
 
 def test_build_registry_declared_id_must_match_adapter():

@@ -2537,14 +2537,14 @@ def test_bind_phase_resolves_device_from_the_leased_token():
     
     phase = Phase(
         name="$gripper.grasp", duration=1,
-        command=DeviceCommand("$gripper", "grasp", {"action": "grip"}),
+        command=DeviceCommand("$gripper", "grasp", {"force": 40}),
     )
     bound = phase.bind({"gripper": _gripper_lease("gripper2")})
 
     assert bound.command.device_id == "gripper2"
     assert bound.command.name == "grasp"
-    assert bound.command.args == {"action": "grip"}
-    assert bound.name == "gripper2.grasp"     # auto-derived name follows
+    assert bound.command.args == {"force": 40}   # args ride along untouched
+    assert bound.name == "gripper2.grasp"        # auto-derived name follows
 
 
 def test_bind_phase_passes_through_literal_and_commandless_phases():

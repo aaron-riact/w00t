@@ -565,11 +565,14 @@ def test_arm_moves_name_their_tcp() -> None:
 
 
 def test_a_gripper_is_only_actuated_where_the_arm_was_sent() -> None:
-    """A grasp phase must be preceded by an arm move in the same transition.
+    """A grasp or release must be preceded by an arm move in the same
+    transition.
 
-    Closing a gripper wherever the arm happens to be standing is the same
+    Actuating a gripper wherever the arm happens to be standing is the same
     defect from the other side: it reads as correct in the marking while the
-    world has the arm somewhere else entirely.
+    world has the arm somewhere else entirely. Neither command names a place
+    — where the part comes from or goes to follows from where the arm was
+    sent — so the move is the only thing that makes them well defined.
     """
     stranded = []
     for scenario_id, path in sorted(SCENARIOS.items()):
@@ -582,10 +585,11 @@ def test_a_gripper_is_only_actuated_where_the_arm_was_sent() -> None:
                     continue
                 if cmd.device_id == "arm":
                     moved = True
-                elif cmd.name == "grasp" and not moved:
+                elif cmd.name in ("grasp", "release") and not moved:
                     stranded.append(
-                        f"{scenario_id}/{transition.id} phase {index}")
-    assert not stranded, "grasp with no preceding arm move:\n  " + "\n  ".join(stranded)
+                        f"{scenario_id}/{transition.id} phase {index}: {cmd.name}")
+    assert not stranded, ("gripper actuated with no preceding arm move:\n  "
+                          + "\n  ".join(stranded))
 
 
 def test_phase_declares_a_device_command(tmp_path: Path) -> None:

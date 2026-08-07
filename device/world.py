@@ -4,7 +4,7 @@ Each adapter is a `Device` speaking the confirmed vocabulary:
 
     machine   {run, door, chuck}
     arm       {moveJ, moveL}
-    gripper1/2 {grasp}            (same shape as machine.chuck)
+    gripper1/2 {grasp, release}
 
 Commands validate their preconditions (world-model owned), then apply
 their state *effect* to the shared World and mark the touched state
@@ -33,7 +33,7 @@ ARM_TARGETS = {
 
 MACHINE_CAPABILITIES: Set[str] = {"run", "door", "chuck"}
 ARM_CAPABILITIES: Set[str] = {"moveJ", "moveL"}
-GRIPPER_CAPABILITIES: Set[str] = {"grasp"}
+GRIPPER_CAPABILITIES: Set[str] = {"grasp", "release"}
 
 
 class WorldDevice(Device):
@@ -223,7 +223,19 @@ class ArmDevice(WorldDevice):
 
 
 class GripperDevice(WorldDevice):
-    """gripper1 / gripper2 — a binary clamp, same shape as machine.chuck."""
+    """gripper1 / gripper2 — a binary clamp.
+
+    `grasp` closes on whatever is in front of it, `release` opens. They are
+    two commands rather than one with a direction argument because that is
+    how a gripper is addressed: the two have different preconditions, take
+    different arguments as they grow (a grasp force, a release clearance),
+    and either can be absent on a real device. A capability set is also the
+    unit a net declares and `provision` checks, so as one command they were
+    indistinguishable to everything upstream of this class.
+
+    Where the part comes from or goes to is not an argument: it follows from
+    where the arm was sent, which is the arm's business.
+    """
 
     def __init__(self, device_id: str, world: World, **kwargs) -> None:
         if device_id not in ("gripper1", "gripper2"):
@@ -233,22 +245,19 @@ class GripperDevice(WorldDevice):
 
     def precondition_error(self, command: Command) -> Optional[str]:
         w = self.world
-        action = command.args.get("action")
-        if action not in ("grip", "release"):
-            return f"unknown action {action!r}"
         if not w.arm.idle:
             return "arm is not idle"
-        if action == "grip":
+        if command.name == "grasp":
             if w.arm.gripper(self.gripper) is not None:
                 return "gripper is not empty"
             if w.arm.position is ArmPos.STATION:
                 if w.station is None or w.station.part is None:
-                    return "no part at station to grip"
+                    return "no part at station to grasp"
             elif w.arm.position is ArmPos.SOURCE:
                 if not w.source:
                     return "source is empty"
             else:
-                return "arm must be at station or source to grip"
+                return "arm must be at station or source to grasp"
         else:
             if w.arm.gripper(self.gripper) is None:
                 return "gripper is empty"
@@ -261,9 +270,8 @@ class GripperDevice(WorldDevice):
 
     def complete(self, command: Command) -> None:
         w = self.world
-        action = command.args.get("action")
         part = w.arm.gripper(self.gripper)
-        if action == "grip":
+        if command.name == "grasp":
             if w.arm.position is ArmPos.STATION:
                 step(w, PickPart(self.gripper))
                 mark_derived(w, "station")

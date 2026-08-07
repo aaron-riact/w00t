@@ -152,7 +152,7 @@ def precondition_paths(command_name: str) -> tuple:
         return (("cnc", "machining"),)
     if command_name in ("moveJ", "moveL"):
         return (("arm", "state"), ("arm", "position"))
-    if command_name == "grasp":
+    if command_name in ("grasp", "release"):
         return (("arm", "state"), ("arm", "position"), ("station",),
                 ("source",), ("output",), ("arm", "gripper1"),
                 ("arm", "gripper2"))

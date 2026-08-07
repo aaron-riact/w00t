@@ -103,47 +103,76 @@ def test_move_unknown_target_fails():
 # --------------------------------------------------------------------------- #
 # gripper                                                                      #
 # --------------------------------------------------------------------------- #
-def test_grasp_grip_and_release_at_station():
+def test_grasp_and_release_at_station():
     w = World(cnc=CNC(), station=Vise("vS", part=Part("p1", PartState.RAW)))
     g = GripperDevice("gripper1", w)
     part = w.station.part
 
-    g.issue(Command("grasp", {"action": "grip"}))
+    g.issue(Command("grasp"))
     assert w.arm.gripper1 is part
     assert w.station.part is None
 
-    g.issue(Command("grasp", {"action": "release"}))
+    g.issue(Command("release"))
     assert w.arm.gripper1 is None
     assert w.station.part is part
 
 
-def test_grasp_grip_at_source_release_at_output():
+def test_grasp_at_source_release_at_output():
     done = Part("r1", PartState.DONE)
     w = World(cnc=CNC(), source=[done])
     a = ArmDevice(w)
     g = GripperDevice("gripper2", w)
 
     a.issue(Command("moveJ", {"target": "source"}))
-    g.issue(Command("grasp", {"action": "grip"}))
+    g.issue(Command("grasp"))
     assert w.arm.gripper2 is done
     assert w.source == []
 
     a.issue(Command("moveJ", {"target": "output"}))
-    g.issue(Command("grasp", {"action": "release"}))
+    g.issue(Command("release"))
     assert w.arm.gripper2 is None
     assert w.output == [done]
     w = World(cnc=CNC(), station=Vise("vS"))
     g = GripperDevice("gripper1", w)
-    handle = g.issue(Command("grasp", {"action": "grip"}))
+    handle = g.issue(Command("grasp"))
     assert handle.status() is CommandStatus.FAILED
 
 
-def test_grasp_grip_empty_gripper_check():
+def test_grasp_requires_an_empty_gripper():
     w = World(cnc=CNC(), station=Vise("vS", part=Part("p1")))
     g = GripperDevice("gripper1", w)
-    g.issue(Command("grasp", {"action": "grip"}))
-    handle = g.issue(Command("grasp", {"action": "grip"}))
+    g.issue(Command("grasp"))
+    handle = g.issue(Command("grasp"))
     assert handle.status() is CommandStatus.FAILED
+
+
+def test_release_requires_a_full_gripper():
+    """The counterpart precondition — the reason these are two commands and
+    not one with a direction argument."""
+    w = World(cnc=CNC(), station=Vise("vS", part=Part("p1")))
+    g = GripperDevice("gripper1", w)
+    handle = g.issue(Command("release"))
+    assert handle.status() is CommandStatus.FAILED
+
+
+def test_grasp_and_release_are_separate_capabilities():
+    """Each is declarable, provisionable and refusable on its own: a device
+    that can hold but not let go is a thing a real cell can have."""
+    from device.base import CapabilityError, DeviceRegistry, UnknownCommand, provision
+
+    w = World(cnc=CNC(), station=Vise("vS", part=Part("p1")))
+    g = GripperDevice("gripper1", w)
+    assert g.supported_commands() == {"grasp", "release"}
+
+    registry = DeviceRegistry()
+    registry.register(g)
+    provision(registry, {"gripper1": {"grasp", "release"}})   # must not raise
+
+    g._capabilities.discard("release")
+    with pytest.raises(UnknownCommand):
+        g.issue(Command("release"))
+    with pytest.raises(CapabilityError):
+        provision(registry, {"gripper1": {"grasp", "release"}})
 
 
 # --------------------------------------------------------------------------- #

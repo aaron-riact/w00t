@@ -55,8 +55,8 @@ description: |
 devices:
   machine:   [run]
   arm:       [moveJ, moveL]
-  gripper1:  [grasp]
-  gripper2:  [grasp]
+  gripper1:  [grasp, release]
+  gripper2:  [grasp, release]
 
 # ---------------------------------------------------------------- #
 # World model (drivers)                                            #
@@ -122,9 +122,9 @@ transitions:
     y: 140
     phases:
       - {command: {device: arm,      name: moveL, args: {target: source, tcp: $gripper}}}
-      - {command: {device: $gripper, name: grasp, args: {action: grip}}}
+      - {command: {device: $gripper, name: grasp}}
       - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
-      - {command: {device: $gripper, name: grasp, args: {action: release}}}
+      - {command: {device: $gripper, name: release}}
     condition: "$vise V1"
     consume:
       - {place: source,       bind: part}
@@ -189,7 +189,7 @@ transitions:
     y: 50
     phases:
       - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
-      - {command: {device: $gripper, name: grasp, args: {action: grip}}}
+      - {command: {device: $gripper, name: grasp}}
     condition: "$vise V1, ?station.part.state=semi | $vise V2, ?station.part.state=done"
     consume:
       - {place: station,      bind: held, unpack: {vise: vise, "?part": part}}
@@ -206,7 +206,7 @@ transitions:
     y: -10
     phases:
       - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
-      - {command: {device: $gripper, name: grasp, args: {action: release}}}
+      - {command: {device: $gripper, name: release}}
     condition: "$vise V2, $part.state=semi"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
@@ -223,7 +223,7 @@ transitions:
     y: 320
     phases:
       - {command: {device: arm,      name: moveL, args: {target: output, tcp: $gripper}}}
-      - {command: {device: $gripper, name: grasp, args: {action: release}}}
+      - {command: {device: $gripper, name: release}}
       - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
     condition: "$part.state=done"
     consume:

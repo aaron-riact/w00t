@@ -1201,7 +1201,7 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
     snap = session.snapshot()
     pick = next(t for t in snap["net"]["transitions"] if t["id"] == "pick")
     assert [p["name"] for p in pick["phases"]] == [
-        "arm.moveL", "$gripper.grasp", "arm.moveL", "$gripper.grasp",
+        "arm.moveL", "$gripper.grasp", "arm.moveL", "$gripper.release",
     ]
     assert snap["phases_from"] == "world model"
 
@@ -1237,9 +1237,9 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
         # `tcp` resolved from the same lease as the grasping device, so the
         # move positions the tool point of the gripper that then actuates.
         ("arm", "moveL", {"target": "source", "tcp": "gripper1"}),
-        ("gripper1", "grasp", {"action": "grip"}),
+        ("gripper1", "grasp", {}),
         ("arm", "moveL", {"target": "station", "tcp": "gripper1"}),
-        ("gripper1", "grasp", {"action": "release"}),
+        ("gripper1", "release", {}),
     ]
     assert w.station is not None and w.station.part is not None
     assert w.station.part.state.name == "RAW"
@@ -1360,7 +1360,7 @@ def test_no_backend_runs_declared_command_phases_through_the_monitor():
 
     assert inst["state"] == "done", f"stalled at {inst['phase_name']}"
     assert [p["name"] for p in inst["phases"]] == [
-        "arm.moveL", "gripper1.grasp", "arm.moveL", "gripper1.grasp",
+        "arm.moveL", "gripper1.grasp", "arm.moveL", "gripper1.release",
     ]
     assert "world" not in st          # no world model behind the stand-ins
 
