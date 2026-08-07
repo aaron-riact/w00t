@@ -2517,3 +2517,55 @@ def test_place_role_empty_place_blocks() -> None:
     net.places["src"].add(Token(kind="part"))
     eng = PetriEngine(net)
     assert not eng.enabled_transitions()
+
+
+# --------------------------------------------------------------------------- #
+# $var device references — the resource lease names the endpoint              #
+# --------------------------------------------------------------------------- #
+
+def _gripper_lease(device="gripper1"):
+    from petri.tokens import ResourceToken
+    return ResourceToken(
+        resource_type="gripper", resource_id="G1", data={"device": device},
+    )
+
+
+def test_bind_phase_resolves_device_from_the_leased_token():
+    """`device: $gripper` dispatches to whichever gripper the net allocated,
+    so there is only ever one allocator for the resource."""
+    from petri.net import DeviceCommand, Phase
+    
+    phase = Phase(
+        name="$gripper.grasp", duration=1,
+        command=DeviceCommand("$gripper", "grasp", {"action": "grip"}),
+    )
+    bound = phase.bind({"gripper": _gripper_lease("gripper2")})
+
+    assert bound.command.device_id == "gripper2"
+    assert bound.command.name == "grasp"
+    assert bound.command.args == {"action": "grip"}
+    assert bound.name == "gripper2.grasp"     # auto-derived name follows
+
+
+def test_bind_phase_passes_through_literal_and_commandless_phases():
+    from petri.net import DeviceCommand, Phase
+    
+    literal = Phase("machine.run", command=DeviceCommand("machine", "run"))
+    plain = Phase("soak", duration=3)
+    assert literal.bind({}) is literal
+    assert plain.bind({}) is plain
+
+
+def test_bind_phase_rejects_an_unbound_or_deviceless_variable():
+    """Naming a device the net did not allocate is a declaration error, not a
+    silent dispatch to the wrong endpoint."""
+    from petri.tokens import Token
+    from petri.net import DeviceCommand, Phase
+    
+    phase = Phase("$gripper.grasp", command=DeviceCommand("$gripper", "grasp"))
+
+    with pytest.raises(ValueError, match="binds no variable 'gripper'"):
+        phase.bind({"robot": _gripper_lease()})
+
+    with pytest.raises(ValueError, match="declares no 'device'"):
+        phase.bind({"gripper": Token(kind="part")})

@@ -1,9 +1,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from petri.engine import PetriEngine
 from petri.net import DeviceCommand, Phase, Transition
@@ -46,39 +45,6 @@ def binding_for(t: Transition, consumed: List[Token]) -> Dict[str, Token]:
                 if role in tok.parts:
                     b[var] = tok.parts[role]
     return b
-
-
-def bind_phase(phase: Phase, binding: Mapping[str, Token]) -> Phase:
-    """Resolve a `$var` device reference against a transition's binding.
-
-    `device: $gripper` means "the device named by the token the net bound to
-    `gripper`" — i.e. the resource lease this transition holds. Holding the
-    lease is what authorises commanding that endpoint, so the device can only
-    ever be one the net allocated. The device id lives in the token's data,
-    keeping `petri/` free of any device concept.
-
-    Phases with a literal device id, or with no command, pass through.
-    """
-    cmd = phase.command
-    if cmd is None or not cmd.device_id.startswith("$"):
-        return phase
-    var = cmd.device_id[1:]
-    tok = binding.get(var)
-    if tok is None:
-        raise ValueError(
-            f"phase '{phase.name}' names device ${var}, but the transition "
-            f"binds no variable '{var}' (bound: {sorted(binding)})"
-        )
-    device_id = tok.data.get("device")
-    if not device_id:
-        raise ValueError(
-            f"phase '{phase.name}' names device ${var}, but the token bound "
-            f"to '{var}' ({tok.label()}) declares no 'device'"
-        )
-    name = phase.name
-    if name == f"{cmd.device_id}.{cmd.name}":  # auto-derived at load
-        name = f"{device_id}.{cmd.name}"
-    return replace(phase, name=name, command=replace(cmd, device_id=str(device_id)))
 
 
 def _command_spec(p):

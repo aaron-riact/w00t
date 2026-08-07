@@ -62,6 +62,40 @@ class Phase:
     command: Optional[DeviceCommand] = None
     primitives: tuple = ()
 
+    def bind(self, binding: Mapping[str, Token]) -> "Phase":
+        """Resolve a `$var` device reference against a transition's binding.
+
+        `device: $gripper` means "the endpoint named by the token the net
+        bound to `gripper`" — the resource lease this transition holds.
+        Holding the lease is what authorises commanding that device, so the
+        device can only ever be one the net allocated; there is no second
+        allocator to disagree with. The id rides in the token's `data`.
+
+        Phases with a literal device id, or no command, return unchanged.
+        """
+        cmd = self.command
+        if cmd is None or not cmd.device_id.startswith("$"):
+            return self
+        var = cmd.device_id[1:]
+        tok = binding.get(var)
+        if tok is None:
+            raise ValueError(
+                f"phase '{self.name}' names device ${var}, but the transition "
+                f"binds no variable '{var}' (bound: {sorted(binding)})"
+            )
+        device_id = tok.data.get("device")
+        if not device_id:
+            raise ValueError(
+                f"phase '{self.name}' names device ${var}, but the token bound "
+                f"to '{var}' ({tok.label()}) declares no 'device'"
+            )
+        name = self.name
+        if name == f"{cmd.device_id}.{cmd.name}":  # auto-derived at load
+            name = f"{device_id}.{cmd.name}"
+        return replace(
+            self, name=name, command=replace(cmd, device_id=str(device_id))
+        )
+
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {
             "name": self.name, "duration": self.duration, "manual": self.manual,
