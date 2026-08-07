@@ -203,6 +203,20 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Enabled bindings                                                    #
     # ------------------------------------------------------------------ #
+    @staticmethod
+    def binding_for(t: Transition, consumed: Sequence[Token]) -> Dict[str, Token]:
+        """The variable binding implied by *consumed*, same shape as the one
+        `enabled_bindings` builds. For callers holding the tokens but not the
+        binding the engine already computed."""
+        b: Dict[str, Token] = {}
+        for arc, tok in zip(t.consume, consumed):
+            b[arc.bind] = tok
+            if arc.unpack:
+                for role, var in arc.unpack.items():
+                    if role in tok.parts:
+                        b[var] = tok.parts[role]
+        return b
+
     def enabled_bindings(
         self, t: Transition,
     ) -> List[Tuple[List[Token], Dict[str, Token]]]:

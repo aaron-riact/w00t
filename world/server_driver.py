@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import copy
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from petri.engine import PetriEngine, TransitionInstance
 from petri.net import Phase, Transition
@@ -11,9 +11,7 @@ from petri.tokens import Token
 from device.base import DeviceRegistry
 from world import step
 from world.factory import DEFAULT_WORLD_SPEC, build_registry
-from world.petri_driver import (
-    PhaseResolver, ExecutorResolver, binding_for,
-)
+from world.petri_driver import PhaseResolver, ExecutorResolver
 
 
 logger = logging.getLogger(__name__)
@@ -66,10 +64,10 @@ class WorldPhaseDriver(PhaseDriver):
         if isinstance(self.resolver, ExecutorResolver) and self.resolver.registry is not None:
             self.resolver.registry = self.registry
 
-    def resolve_phases(self, t: Transition, consumed: List[Token]) -> List[Phase]:
-        return self.resolver.get_phases(
-            t, self.world, binding_for(t, consumed)
-        )
+    def resolve_phases(
+        self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
+    ) -> List[Phase]:
+        return self.resolver.get_phases(t, self.world, binding)
 
     @property
     def source_name(self) -> str:

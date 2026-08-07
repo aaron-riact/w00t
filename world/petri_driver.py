@@ -31,22 +31,6 @@ TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] =
     "place_done": lambda w, b: ExtractOutput(),
 }
 
-def binding_for(t: Transition, consumed: List[Token]) -> Dict[str, Token]:
-    """Re-derive a transition's variable binding from the tokens it consumed.
-
-    Shared by both drivers so they cannot disagree about what a transition's
-    variables are bound to.
-    """
-    b: Dict[str, Token] = {}
-    for arc, tok in zip(t.consume, consumed):
-        b[arc.bind] = tok
-        if arc.unpack:
-            for role, var in arc.unpack.items():
-                if role in tok.parts:
-                    b[var] = tok.parts[role]
-    return b
-
-
 def _command_spec(p):
     """Project one world-model action to a device command, or None when it
     has no device equivalent (that transition stays primitive)."""
@@ -160,7 +144,7 @@ class PetriWorldDriver:
             return None
 
         t, consumed = choice
-        binding = binding_for(t, consumed)
+        binding = PetriEngine.binding_for(t, consumed)
         phases = self.resolver.get_phases(t, self.world, binding)
         inst = self.engine.fire(
             t.id, [tok.id for tok in consumed], phases=phases,

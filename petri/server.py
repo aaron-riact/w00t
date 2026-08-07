@@ -20,7 +20,7 @@ from abc import ABC, abstractmethod
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable, Dict, List, Optional
+from typing import Any, AsyncIterator, Callable, Dict, List, Mapping, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -82,10 +82,14 @@ class PhaseDriver(ABC):
 
     Participates in the fire/tick lifecycle:
 
-        resolve_phases(t, consumed) → phases  resolve phases for this fire
+        resolve_phases(t, consumed, binding) → phases  phases for this fire
         after_fire(inst)                       post-fire notification
         before_tick(engine)                    advance current phase work
         enrich_snapshot(snapshot) → snapshot   add backend-specific state
+
+    `binding` is the engine's own variable binding for this fire, passed in
+    rather than re-derived so a driver cannot disagree with the engine about
+    what a variable is bound to.
 
     `source_name` identifies the entity consulted to resolve phases at fire
     time; the UI shows it alongside the phase count (e.g. "yaml" vs
@@ -95,7 +99,7 @@ class PhaseDriver(ABC):
 
     @abstractmethod
     def resolve_phases(
-        self, t: Transition, consumed: List[Token]
+        self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
     ) -> List[Phase]:
         ...
 
@@ -122,8 +126,12 @@ class DefaultPhaseDriver(PhaseDriver):
 
     source_name = "yaml"
 
-    def resolve_phases(self, t: Transition, consumed: List[Token]) -> List[Phase]:
-        return list(t.static_phases)
+    def resolve_phases(
+        self, t: Transition, consumed: List[Token], binding: Mapping[str, Token]
+    ) -> List[Phase]:
+        # Bind so a declared `$var` device resolves in engine-only mode too,
+        # rather than reaching the registry as a literal "$gripper".
+        return [p.bind(binding) for p in t.static_phases]
 
 
 class DeviceMonitor:
@@ -358,12 +366,21 @@ class Session:
     # Firing helpers with phase resolution                                #
     # ------------------------------------------------------------------ #
     def _fire_phased(
-        self, t: Transition, consumed: List[Token]
+        self,
+        t: Transition,
+        consumed: List[Token],
+        binding: Optional[Mapping[str, Token]] = None,
     ) -> TransitionInstance:
-        """Resolve phases via driver, then fire engine."""
+        """Resolve phases via driver, then fire engine.
+
+        Pass *binding* when the caller already has the engine's own binding
+        for these tokens; otherwise it is derived from them.
+        """
+        if binding is None:
+            binding = PetriEngine.binding_for(t, consumed)
         inst = self.engine.fire(
             t.id, [tok.id for tok in consumed],
-            phases=self.phase_driver.resolve_phases(t, consumed),
+            phases=self.phase_driver.resolve_phases(t, consumed, binding),
         )
         self.phase_driver.after_fire(inst)
         return inst
@@ -684,8 +701,8 @@ def create_app(
         session: Session = app.state.session
         async with session._lock:
             t = session.engine.net.transitions[req.transition_id]
-            consumed, _ = _resolve_binding(session.engine, t, req.token_ids)
-            inst = session._fire_phased(t, consumed)
+            consumed, binding = _resolve_binding(session.engine, t, req.token_ids)
+            inst = session._fire_phased(t, consumed, binding)
             if session.device_monitor is not None:
                 session.device_monitor.dispatch()
             session._publish()

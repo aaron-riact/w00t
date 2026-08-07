@@ -349,7 +349,7 @@ def test_custom_phase_driver_before_fire_called(app):
     calls: list = []
 
     class TrackingDriver(DefaultPhaseDriver):
-        def resolve_phases(self, t, consumed):
+        def resolve_phases(self, t, consumed, binding):
             calls.append(("resolve_phases", t.id, [tok.id for tok in consumed]))
             return [Phase("work", duration=1)]
 
@@ -472,7 +472,7 @@ def test_phase_resolved_lives_on_instance_not_transition(app):
     from petri.net import Phase
 
     class ResolveDriver(DefaultPhaseDriver):
-        def resolve_phases(self, t, consumed):
+        def resolve_phases(self, t, consumed, binding):
             return [Phase("short", duration=1)]
 
     app.state.session = app.state.session.__class__(
@@ -513,7 +513,7 @@ def test_phase_resolved_does_not_leak_onto_transition(app):
     from petri.net import Phase
 
     class ResolveDriver(DefaultPhaseDriver):
-        def resolve_phases(self, t, consumed):
+        def resolve_phases(self, t, consumed, binding):
             return [Phase("short", duration=1)]
 
     app.state.session = app.state.session.__class__(
@@ -1142,7 +1142,7 @@ def test_session_provisions_world_driver_registry():
         assert session.device_registry.is_bound(device_id)
     # do_machine resolves through the session's driver to a command phase.
     t = session.engine.net.transitions["do_machine"]
-    phases = session.phase_driver.resolve_phases(t, [])
+    phases = session.phase_driver.resolve_phases(t, [], {})
     assert phases[0].command is not None
 
 
@@ -1502,7 +1502,7 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     from petri.server import PhaseDriver, Session, SessionConfig, pump_loop
 
     class ExplodingDriver(PhaseDriver):
-        def resolve_phases(self, t, consumed):
+        def resolve_phases(self, t, consumed, binding):
             return list(t.static_phases)
 
         def before_tick(self, engine):
@@ -1523,14 +1523,15 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     assert "boom: no vise at station" in caplog.text
 
 
-def test_binding_for_is_shared_by_both_drivers():
-    """Both drivers derive a transition's binding from one function, so they
-    cannot disagree about what a variable is bound to. Unpacked composite
-    roles are bound alongside the whole token."""
+def test_engine_binding_for_matches_enabled_bindings():
+    """One derivation, owned by the engine, for callers that hold the consumed
+    tokens but not the binding. Unpacked composite roles are bound alongside
+    the whole token, exactly as enabled_bindings does it."""
     from petri.builder import Flow, consume, emit
+    from petri.engine import PetriEngine as _Engine
     from petri.net import InputArc
     from petri.tokens import Token
-    from world.petri_driver import binding_for
+    binding_for = _Engine.binding_for
 
     f = Flow()
     f.place("held"); f.place("out")
@@ -1544,3 +1545,32 @@ def test_binding_for_is_shared_by_both_drivers():
 
     b = binding_for(t, [pack])
     assert b["pack"] is pack and b["p"] is part and b["g"] is tool
+
+
+def test_default_driver_binds_declared_var_devices():
+    """Engine-only mode resolves `$gripper` from the lease the net allocated,
+    so a declared command never reaches the registry as a literal '$gripper'."""
+    from petri.builder import Flow, consume, emit
+    from petri.engine import PetriEngine as _Engine
+    from petri.net import DeviceCommand, Phase
+    from petri.server import DefaultPhaseDriver
+    from petri.tokens import ResourceToken, Token
+
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("gripper_free")
+    t = f.transition(
+        "grab",
+        consume=[consume("a", "x"), consume("gripper_free", "gripper")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("$gripper.grasp",
+                             command=DeviceCommand("$gripper", "grasp"))],
+    )
+    lease = ResourceToken(resource_type="gripper", resource_id="G2",
+                          data={"device": "gripper2"})
+    part = Token(kind="part")
+
+    binding = _Engine.binding_for(t, [part, lease])
+    phases = DefaultPhaseDriver().resolve_phases(t, [part, lease], binding)
+
+    assert phases[0].command.device_id == "gripper2"
+    assert phases[0].name == "gripper2.grasp"
