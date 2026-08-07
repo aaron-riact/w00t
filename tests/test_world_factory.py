@@ -128,3 +128,19 @@ def test_cli_uses_scenario_world_spec():
     assert isinstance(driver, WorldPhaseDriver)
     assert driver.world_spec["machine"]["kind"] == "cnc"
     assert [p.id for p in driver.world.source] == ["p1", "p2"]
+
+
+def test_zero_duration_is_honoured_not_replaced_by_the_default():
+    """`--arm-duration 0` means instant. `or MOTION_DURATION` treated 0 as
+    unset and silently substituted the default."""
+    from world import CNC, World
+    from world.factory import DEFAULT_WORLD_SPEC, MOTION_DURATION, build_registry
+
+    w = World(cnc=CNC())
+    reg = build_registry(DEFAULT_WORLD_SPEC, w, arm_duration=0, gripper_duration=0)
+    assert reg.get("arm")._duration == 0
+    assert reg.get("gripper1")._duration == 0
+
+    # Unset still defaults.
+    reg = build_registry(DEFAULT_WORLD_SPEC, w)
+    assert reg.get("arm")._duration == MOTION_DURATION

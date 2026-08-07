@@ -65,9 +65,13 @@ def build_registry(
             kwargs = {} if machine_duration is None else {"duration": machine_duration}
             dev = MachineDevice(world, **kwargs)
         elif kind == "robot":
-            dev = ArmDevice(world, duration=arm_duration or MOTION_DURATION)
+            # `is None`, not `or`: 0 is a legitimate duration meaning instant,
+            # and `--arm-duration 0` was being silently replaced by the default.
+            dev = ArmDevice(world, duration=(
+                MOTION_DURATION if arm_duration is None else arm_duration))
         elif kind == "gripper":
-            dev = GripperDevice(device_id, world, duration=gripper_duration or MOTION_DURATION)
+            dev = GripperDevice(device_id, world, duration=(
+                MOTION_DURATION if gripper_duration is None else gripper_duration))
         else:
             raise ValueError(f"unknown world device kind {kind!r} for {device_id!r}")
         if dev.id != device_id:
