@@ -407,6 +407,44 @@ until observed; combined with Layer 3 + 4 this is the full demo.
   --resolver executor --parts 2 --machine-duration 2` completes (2 → output).
 - Layer 5 demo doubles as the operator-facing trust demo.
 
+## Deferred: where a command's duration lives
+
+Parked, not decided. Nothing below blocks the command-phase work — resolved
+command phases stall on tick and complete on the device, and the UI already
+reads live `command_progress` off the `CommandHandle` (`app.js::instFrac`
+branches on `phase_command`), so no duration is consulted on that path today.
+
+Three distinct quantities keep getting conflated:
+
+- **Simulated execution time** — how long a simulated device pretends to take.
+  A first-class quantity: it is exactly what happens when the user presses
+  simulate. Set globally today by `--arm-duration` / `--gripper-duration`.
+- **Real execution time** — not ours to set. Comes back as progress and
+  completion on the handle.
+- **Expected duration** — what a step *should* cost. Currently nothing
+  consumes it (the progress bar uses live handle progress), so it should
+  arrive with its first real consumer, most likely a timeout: a `moveL`
+  expected to take 4 and still running at 40 is one of the few failures a
+  sensorless system can actually detect.
+
+The open question is where simulated time is configured. Leaning toward the
+device (i.e. the `world:` block), for two reasons rather than on principle:
+
+- **Annotation count.** Per-transition means ~15–20 phases to annotate across
+  the scenarios, and any two transitions moving to the CNC each restate the
+  same number. Per-device is one table of four positions (twelve for a full
+  from/to matrix).
+- **The device knows more.** `WorldDevice` holds a `world` reference, so
+  `ArmDevice` can see where it is moving *from* — which a per-transition
+  number cannot express, and which is the larger term in travel time. A
+  `duration_for(command)` hook over `self._duration`, with a from/to lookup,
+  is roughly ten lines and is a table rather than kinematics.
+
+Escape hatch if it turns out to be needed: a phase-level simulated-duration
+override, for the case where the same command from the same position takes
+different time depending on which transition runs it. No such case has turned
+up in the current scenarios, so it is unbuilt.
+
 ## Out of scope (separate threads, not this plan)
 
 - `asm/` planner/repair, `dsl/` checker/oracle, `beyond/` async transitions.
