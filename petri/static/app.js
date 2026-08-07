@@ -1356,6 +1356,50 @@ function renderWorld(s) {
   `;
 }
 
+// --- tool centre point indicator ---------------------------------------
+// The TCP is standing state, not activity: it outlives the move that set it,
+// so it is read from the device's last accepted command rather than from a
+// running instance. Any device whose last command carries a `tcp` arg gets
+// the chip — nothing here knows the arm specifically.
+//
+// The "changed" highlight is held for a fixed window rather than being a CSS
+// animation, because renderDevices rebuilds its nodes on every snapshot and
+// an animation would restart with each one.
+const TCP_FLASH_MS = 900;
+const _tcpSeen = new Map();     // device id -> {tcp, at}
+let _tcpFlashTimer = null;
+
+function tcpChipHtml(dev, now) {
+  const args = dev.last_command && dev.last_command.args;
+  const tcp = args && typeof args.tcp === "string" ? args.tcp : "";
+  if (!tcp) {
+    // Forget it, so the same TCP flashes again after a reset.
+    _tcpSeen.delete(dev.id);
+    return "";
+  }
+  const seen = _tcpSeen.get(dev.id);
+  if (!seen || seen.tcp !== tcp) _tcpSeen.set(dev.id, { tcp, at: now });
+  const fresh = now - _tcpSeen.get(dev.id).at < TCP_FLASH_MS;
+  return `<span class="tcp${fresh ? " changed" : ""}" title="tool centre point">`
+    + `<i>tcp</i>${escapeHTML(tcp)}</span>`;
+}
+
+function scheduleTcpFade(now) {
+  // Snapshots stop arriving when the pump is paused, so the highlight needs
+  // its own nudge to turn off.
+  let soonest = Infinity;
+  for (const { at } of _tcpSeen.values()) {
+    const left = TCP_FLASH_MS - (now - at);
+    if (left > 0) soonest = Math.min(soonest, left);
+  }
+  clearTimeout(_tcpFlashTimer);
+  if (soonest === Infinity) return;
+  _tcpFlashTimer = setTimeout(() => {
+    const s = viewState();
+    if (s) renderDevices(s);
+  }, soonest + 20);
+}
+
 function renderDevices(s) {
   const panel = $("devicePanel");
   const body  = $("deviceBody");
@@ -1386,6 +1430,7 @@ function renderDevices(s) {
     });
   }
 
+  const now = performance.now();
   body.innerHTML = devs.map(d => {
     const act = busy.get(d.id);
     const status = d.bound
@@ -1403,6 +1448,7 @@ function renderDevices(s) {
     return `<div class="device-row">`
       + `<div class="device-head">`
       + `<span class="tag">${escapeHTML(d.id)}</span>`
+      + tcpChipHtml(d, now)
       + `<span class="provider">${escapeHTML(d.provider)}</span>`
       + status
       + `</div>`
@@ -1410,6 +1456,7 @@ function renderDevices(s) {
       + activity
       + `</div>`;
   }).join("");
+  scheduleTcpFade(now);
 }
 
 function renderResources(s) {

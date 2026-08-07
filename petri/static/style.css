@@ -241,6 +241,24 @@ body {
   background: var(--accent); color: #fff; border-radius: 4px;
   padding: 1px 6px; font-size: 10px; font-weight: 700;
 }
+/* tool centre point — standing state, so it shows while the device is idle.
+   `.changed` is a held highlight, not an animation: the row is rebuilt on
+   every snapshot, which would restart a keyframe mid-pulse. */
+.device-row .tcp {
+  display: inline-flex; align-items: baseline; gap: 4px;
+  background: var(--bg); color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px;
+  padding: 0 5px; font-size: 10px; font-weight: 600;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.device-row .tcp i {
+  font-style: normal; font-weight: 400; font-size: 9px;
+  letter-spacing: .04em; text-transform: uppercase; color: var(--muted);
+}
+.device-row .tcp.changed {
+  background: var(--accent); border-color: var(--accent); color: #fff;
+}
+.device-row .tcp.changed i { color: rgba(255, 255, 255, .75); }
 .device-row .provider { color: var(--muted); font-size: 10px; margin-left: auto; }
 .device-row .dev-status { font-size: 10px; font-weight: 700; white-space: nowrap; }
 .device-row .dev-status.bound   { color: var(--ok); }
