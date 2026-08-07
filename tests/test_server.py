@@ -1331,9 +1331,11 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
     inst, final = asyncio.run(run())
     assert final["state"] == "done"
     assert log == [
-        ("arm", "moveL", {"target": "source"}),
+        # `tcp` resolved from the same lease as the grasping device, so the
+        # move positions the tool point of the gripper that then actuates.
+        ("arm", "moveL", {"target": "source", "tcp": "gripper1"}),
         ("gripper1", "grasp", {"action": "grip"}),
-        ("arm", "moveL", {"target": "station"}),
+        ("arm", "moveL", {"target": "station", "tcp": "gripper1"}),
         ("gripper1", "grasp", {"action": "release"}),
     ]
     assert w.station is not None and w.station.part is not None

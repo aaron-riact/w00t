@@ -63,38 +63,54 @@ class Phase:
     primitives: tuple = ()
 
     def bind(self, binding: Mapping[str, Token]) -> "Phase":
-        """Resolve a `$var` device reference against a transition's binding.
+        """Resolve `$var` references against a transition's binding.
 
-        `device: $gripper` means "the endpoint named by the token the net
-        bound to `gripper`" — the resource lease this transition holds.
-        Holding the lease is what authorises commanding that device, so the
-        device can only ever be one the net allocated; there is no second
-        allocator to disagree with. The id rides in the token's `data`.
+        `$gripper` means "the endpoint named by the token the net bound to
+        `gripper`" — the resource lease this transition holds. Holding the
+        lease is what authorises commanding that device, so it can only ever
+        be one the net allocated; there is no second allocator to disagree
+        with. The id rides in the token's `data`.
 
-        Phases with a literal device id, or no command, return unchanged.
+        It resolves in `device` and in command args alike, because a lease
+        names its endpoint wherever the endpoint is referred to: `device:
+        $gripper` is which gripper to actuate, `tcp: $gripper` is which
+        gripper's tool point to position.
+
+        Phases with no `$` reference, or no command, return unchanged.
         """
         cmd = self.command
-        if cmd is None or not cmd.device_id.startswith("$"):
+        if cmd is None:
             return self
-        var = cmd.device_id[1:]
+        device_id = self._deref(cmd.device_id, binding)
+        args = {k: self._deref(v, binding) for k, v in cmd.args.items()}
+        if device_id == cmd.device_id and args == dict(cmd.args):
+            return self
+        name = self.name
+        if name == f"{cmd.device_id}.{cmd.name}":  # auto-derived at load
+            name = f"{device_id}.{cmd.name}"
+        return replace(
+            self, name=name,
+            command=replace(cmd, device_id=device_id, args=args),
+        )
+
+    def _deref(self, value: Any, binding: Mapping[str, Token]) -> Any:
+        """`$var` → the device named by the token bound to `var`; else as-is."""
+        if not isinstance(value, str) or not value.startswith("$"):
+            return value
+        var = value[1:]
         tok = binding.get(var)
         if tok is None:
             raise ValueError(
-                f"phase '{self.name}' names device ${var}, but the transition "
+                f"phase '{self.name}' refers to ${var}, but the transition "
                 f"binds no variable '{var}' (bound: {sorted(binding)})"
             )
         device_id = tok.data.get("device")
         if not device_id:
             raise ValueError(
-                f"phase '{self.name}' names device ${var}, but the token bound "
+                f"phase '{self.name}' refers to ${var}, but the token bound "
                 f"to '{var}' ({tok.label()}) declares no 'device'"
             )
-        name = self.name
-        if name == f"{cmd.device_id}.{cmd.name}":  # auto-derived at load
-            name = f"{device_id}.{cmd.name}"
-        return replace(
-            self, name=name, command=replace(cmd, device_id=str(device_id))
-        )
+        return str(device_id)
 
     def to_dict(self) -> Dict[str, Any]:
         d: Dict[str, Any] = {

@@ -79,8 +79,8 @@ transitions:
     # Passive fork: the vise transfers because of the approach pose, not a
     # command of its own, then simply rides the arm to the station.
     phases:
-      - {command: {device: arm, name: moveL, args: {target: cnc, fork: pick, vise: vA}}}
-      - {command: {device: arm, name: moveL, args: {target: station, fork: place}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, tcp: fork, vise: vA}}}
+      - {command: {device: arm, name: moveL, args: {target: station, tcp: fork}}}
     condition: "!station, ?machine_v1.part.state=semi"
     consume:
       - {place: machine_v1, bind: held, unpack: {vise: vise}}
@@ -94,8 +94,8 @@ transitions:
     x: 480
     y: 340
     phases:
-      - {command: {device: arm, name: moveL, args: {target: cnc, fork: pick, vise: vB}}}
-      - {command: {device: arm, name: moveL, args: {target: station, fork: place}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, tcp: fork, vise: vB}}}
+      - {command: {device: arm, name: moveL, args: {target: station, tcp: fork}}}
     condition: "!station, ?machine_v2.part.state=done, ?!machine_v1.part.state=semi | !station, ?!machine_v2.part, ?!machine_v1.part.state=semi, holding"
     consume:
       - {place: machine_v2, bind: held, unpack: {vise: vise}}
@@ -111,9 +111,9 @@ transitions:
     # Declares the commands it dispatches. `$gripper` is the gripper this
     # transition leased from gripper_free — same `$var` sense as `condition`.
     phases:
-      - {command: {device: arm,      name: moveL, args: {target: source}}}
+      - {command: {device: arm,      name: moveL, args: {target: source, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: grip}}}
-      - {command: {device: arm,      name: moveL, args: {target: station}}}
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "$vise V1"
     consume:
@@ -133,8 +133,8 @@ transitions:
     # Serves both vises, so the CNC bay is not named: PlaceVise selects the
     # vise's designated bay (vA→bay1, vB→bay2).
     phases:
-      - {command: {device: arm, name: moveL, args: {target: station, fork: pick}}}
-      - {command: {device: arm, name: moveL, args: {target: cnc, fork: place}}}
+      - {command: {device: arm, name: moveL, args: {target: station, tcp: fork}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, tcp: fork}}}
     condition: "$vise V1, ?station.part.state=raw | $vise V1, ?!station.part.state=semi, !source | $vise V2, ?station.part.state=semi | $vise V2, ?!station.part.state=done, !holding"
     consume:
       - {place: station,    bind: held, unpack: {vise: vise, "?part": part}}
@@ -201,7 +201,7 @@ transitions:
     x: 750
     y: 320
     phases:
-      - {command: {device: arm,      name: moveL, args: {target: output}}}
+      - {command: {device: arm,      name: moveL, args: {target: output, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
       - {command: {device: arm,      name: moveL, args: {target: station}}}
     condition: "$part.state=done"

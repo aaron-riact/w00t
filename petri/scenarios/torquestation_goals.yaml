@@ -88,8 +88,8 @@ transitions:
     x: 480
     y: 120
     phases:
-      - {command: {device: arm, name: moveL, args: {target: cnc, fork: pick, vise: vA}}}
-      - {command: {device: arm, name: moveL, args: {target: station, fork: place}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, tcp: fork, vise: vA}}}
+      - {command: {device: arm, name: moveL, args: {target: station, tcp: fork}}}
     condition: "!station, @goal EXTRACT | !station, @goal REFILL_V1"
     consume:
       - {place: machine_v1, bind: held, unpack: {vise: vise}}
@@ -103,8 +103,8 @@ transitions:
     x: 480
     y: 340
     phases:
-      - {command: {device: arm, name: moveL, args: {target: cnc, fork: pick, vise: vB}}}
-      - {command: {device: arm, name: moveL, args: {target: station, fork: place}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, tcp: fork, vise: vB}}}
+      - {command: {device: arm, name: moveL, args: {target: station, tcp: fork}}}
     condition: "!station, @goal V2_OUT | !station, @goal V2_IN"
     consume:
       - {place: machine_v2, bind: held, unpack: {vise: vise}}
@@ -118,9 +118,9 @@ transitions:
     x: 200
     y: 140
     phases:
-      - {command: {device: arm,      name: moveL, args: {target: source}}}
+      - {command: {device: arm,      name: moveL, args: {target: source, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: grip}}}
-      - {command: {device: arm,      name: moveL, args: {target: station}}}
+      - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "?station.vise, ?!station.part, @goal FEED_V1"
     consume:
@@ -138,8 +138,8 @@ transitions:
     x: 330
     y: 300
     phases:
-      - {command: {device: arm, name: moveL, args: {target: station, fork: pick}}}
-      - {command: {device: arm, name: moveL, args: {target: cnc, fork: place}}}
+      - {command: {device: arm, name: moveL, args: {target: station, tcp: fork}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, tcp: fork}}}
     condition: "?station.vise=V1, ?!machine_v1.vise=V1, @goal LOAD_V1 | ?station.vise=V2, ?!machine_v2.vise=V2, @goal LOAD_V2"
     consume:
       - {place: station,    bind: held, unpack: {vise: vise, "?part": part}}
@@ -200,7 +200,7 @@ transitions:
     x: 750
     y: 320
     phases:
-      - {command: {device: arm,      name: moveL, args: {target: output}}}
+      - {command: {device: arm,      name: moveL, args: {target: output, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp, args: {action: release}}}
       - {command: {device: arm,      name: moveL, args: {target: station}}}
     condition: "$part.state=done, @goal V2_OUT"

@@ -158,10 +158,24 @@ class MachineDevice(WorldDevice):
 
 
 class ArmDevice(WorldDevice):
-    """The robot arm. moveJ and moveL share the same effect (final pose)."""
+    """The robot arm. moveJ and moveL share the same effect (final pose).
 
-    def __init__(self, world: World, **kwargs) -> None:
+    A move may name the `tcp` it moves — the tool centre point, as a real
+    controller would. The set is open and per-cell: one per gripper, one for
+    the fork, and any number of arbitrary points used purely for motion.
+    Only `FORK_TCP` has a state effect, because only the fork carries a vise;
+    every other TCP is positioning. An unconfigured TCP is refused rather
+    than silently treated as motion, so a mistyped `fork` cannot leave the
+    net believing a vise moved while the world says otherwise.
+    """
+
+    #: The one TCP whose approach transfers a vise. See `complete`.
+    FORK_TCP = "fork"
+    DEFAULT_TCPS = frozenset({FORK_TCP, "gripper1", "gripper2"})
+
+    def __init__(self, world: World, *, tcps=None, **kwargs) -> None:
         super().__init__("arm", ARM_CAPABILITIES, world, **kwargs)
+        self.tcps = frozenset(self.DEFAULT_TCPS if tcps is None else tcps)
 
     def precondition_error(self, command: Command) -> Optional[str]:
         target = ARM_TARGETS.get(command.args.get("target", ""))
@@ -169,13 +183,9 @@ class ArmDevice(WorldDevice):
             return f"unknown target {command.args.get('target')!r}"
         if not self.world.arm.idle:
             return "arm is not idle"
-        fork = command.args.get("fork")
-        if fork not in (None, "pick", "place"):
-            return f"unknown fork action {fork!r} (expected 'pick' or 'place')"
-        if fork == "pick" and self.world.arm.fork is not None:
-            return "fork already holding a vise"
-        if fork == "place" and self.world.arm.fork is None:
-            return "fork is not holding a vise"
+        tcp = command.args.get("tcp")
+        if tcp is not None and tcp not in self.tcps:
+            return f"unconfigured tcp {tcp!r} (configured: {sorted(self.tcps)})"
         # A move to where the arm already stands is accepted and does nothing,
         # matching `step`. Declared command chains name their targets
         # unconditionally, so refusing here would fail the instance for a
@@ -187,21 +197,29 @@ class ArmDevice(WorldDevice):
         if target is None:
             raise PreconditionError(self.id, command.name, "unknown target")
         step(self.world, MoveTo(target))
-        # The fork is passive: nothing actuates it, so a vise transfers as a
-        # consequence of the approach pose. `fork: pick|place` is which pose
-        # this move takes — sliding under a vise, or presenting one to a
-        # support — and the vise then simply rides the fork. A plain move
-        # names no fork action and transfers nothing, which is what keeps
-        # gripper work at the same location unaffected.
-        fork = command.args.get("fork")
-        if fork == "pick":
-            step(self.world, PickVise(id=command.args.get("vise")))
-        elif fork == "place":
-            step(self.world, PlaceVise())
-        if fork is not None:
-            mark_derived(self.world, "arm", "fork")
+        if command.args.get("tcp") == self.FORK_TCP:
+            self._transfer_vise(command)
         mark_derived(self.world, "arm", "position")
         mark_derived(self.world, "arm", "state")
+
+    def _transfer_vise(self, command: Command) -> None:
+        """Approaching on the fork TCP takes or leaves a vise.
+
+        The fork is passive — nothing actuates it — so the transfer is a
+        consequence of the approach, and thereafter the vise simply rides the
+        arm. Which way round is not worth declaring: an empty fork at an
+        occupied support can only collect, and a loaded fork at a free one can
+        only deposit, so the two cases are mutually exclusive.
+
+        `vise` names which one to collect, needed only because both CNC bays
+        share the single `cnc` position today. Bay-level poses will remove it.
+        """
+        w = self.world
+        if w.arm.fork is None:
+            step(w, PickVise(id=command.args.get("vise")))
+        else:
+            step(w, PlaceVise())
+        mark_derived(w, "arm", "fork")
 
 
 class GripperDevice(WorldDevice):

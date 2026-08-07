@@ -2602,3 +2602,31 @@ def test_snapshot_tolerates_instances_changing_while_it_iterates() -> None:
 
     assert victim.id not in eng.instances
     assert len(snap["instances"]) == 3      # the pre-copy view stays coherent
+
+
+def test_bind_resolves_var_references_in_command_args() -> None:
+    """A lease names its endpoint wherever it is referred to: `device:
+    $gripper` is which gripper to actuate, `tcp: $gripper` is which
+    gripper's tool point to position."""
+    from petri.tokens import ResourceToken
+
+    phase = Phase(
+        name="arm.moveL",
+        command=DeviceCommand("arm", "moveL", {"target": "source",
+                                               "tcp": "$gripper"}),
+    )
+    lease = ResourceToken(resource_type="gripper", resource_id="G2",
+                          data={"device": "gripper2"})
+
+    bound = phase.bind({"gripper": lease})
+
+    assert bound.command.device_id == "arm"          # literal, untouched
+    assert bound.command.args == {"target": "source", "tcp": "gripper2"}
+    assert bound.name == "arm.moveL"                 # device unchanged, so is the name
+
+
+def test_bind_rejects_an_unresolvable_arg_reference() -> None:
+    phase = Phase("arm.moveL", command=DeviceCommand("arm", "moveL",
+                                                     {"tcp": "$gripper"}))
+    with pytest.raises(ValueError, match="binds no variable 'gripper'"):
+        phase.bind({})

@@ -187,6 +187,22 @@ def _check_device_declared(
         )
 
 
+def _check_var_resolves(net: PetriNet, t: Transition, var: str, where: str) -> None:
+    """A `$var` reference must be bound, and its tokens must name a device."""
+    candidates = _tokens_binding(net, t, var)
+    if candidates is None:
+        raise ScenarioLoadError(
+            f"{where} refers to ${var}, but the transition binds no variable "
+            f"{var!r} (binds: {sorted(_bound_vars(t))})"
+        )
+    for tok in candidates:
+        if not tok.data.get("device"):
+            raise ScenarioLoadError(
+                f"{where} refers to ${var}, but token {tok.label()!r}, which "
+                f"can bind it, declares no 'device'"
+            )
+
+
 def _validate_phase_devices(net: PetriNet) -> None:
     """Every device a phase dispatches to must be declared in `devices:`.
 
@@ -206,6 +222,12 @@ def _validate_phase_devices(net: PetriNet) -> None:
             if cmd is None:
                 continue
             where = f"transition {t.id!r} phase {phase.name!r}"
+            # `$var` in an arg (e.g. `tcp: $gripper`) names an endpoint too,
+            # but not one that has to support this command — a tool point is
+            # not a capability. Check it resolves; leave capability to `device`.
+            for value in cmd.args.values():
+                if isinstance(value, str) and value.startswith("$"):
+                    _check_var_resolves(net, t, value[1:], where)
             if not cmd.device_id.startswith("$"):
                 _check_device_declared(net, cmd.device_id, cmd.name, where)
                 continue
