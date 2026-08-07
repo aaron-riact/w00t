@@ -105,25 +105,19 @@ def test_kind_vocabulary():
 
 def test_build_driver_returns_world_phase_driver():
     from world.server_driver import WorldPhaseDriver
-    driver = build_driver(DEFAULT_WORLD_SPEC, resolver_name="executor",
+    driver = build_driver(DEFAULT_WORLD_SPEC,
                           parts=[Part("p1")])
     assert isinstance(driver, WorldPhaseDriver)
     assert sorted(d.id for d in driver.registry.devices()) == ["arm", "gripper1", "gripper2", "machine"]
 
 
-def test_build_driver_noop_resolver_without_executor():
-    driver = build_driver(DEFAULT_WORLD_SPEC, resolver_name="foo",
-                          parts=[Part("p1")])
-    assert driver.source_name == "world model"
-
-
-def test_resolver_without_world_returns_none():
-    assert _build_world_phase_driver("machine_tending", "executor", None) is None
+def test_world_flag_is_a_no_op_without_a_world_block():
+    assert _build_world_phase_driver("machine_tending", None) is None
 
 
 def test_cli_uses_scenario_world_spec():
     from world.server_driver import WorldPhaseDriver
-    driver = _build_world_phase_driver("torquestation_condensed", "executor",
+    driver = _build_world_phase_driver("torquestation_condensed",
                                        parts=2, machine_duration=0.3)
     assert isinstance(driver, WorldPhaseDriver)
     assert driver.world_spec["machine"]["kind"] == "cnc"

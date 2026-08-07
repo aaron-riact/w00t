@@ -517,7 +517,7 @@ def test_world_phase_driver_completes_cycle(app):
     assert len(w.source) == 3
 
 
-def test_executor_resolver_falls_back_to_declared_phases():
+def test_a_net_declaring_no_commands_runs_its_timed_phases():
     """A net that declares no commands at all runs its plain timed phases
     unchanged — machine_tending has no `devices:` block, so resolution is
     pure pass-through."""
@@ -596,32 +596,24 @@ def test_world_phase_driver_reset_restores_world(app):
 # CLI integration                                                              #
 # --------------------------------------------------------------------------- #
 
-def test_build_world_driver_executor():
-    """_build_world_phase_driver with executor resolver returns WorldPhaseDriver."""
+def test_build_world_driver():
+    """_build_world_phase_driver returns a WorldPhaseDriver for a net with
+    a `world:` block."""
     from petri.__main__ import _build_world_phase_driver
     from world.server_driver import WorldPhaseDriver
 
-    driver = _build_world_phase_driver("torquestation_condensed", "executor", None)
+    driver = _build_world_phase_driver("torquestation_condensed", None)
     assert isinstance(driver, WorldPhaseDriver)
     # Source count matches the scenario default (4).
     assert driver.world.source is not None
     assert len(driver.world.source) == 4
 
 
-def test_build_world_driver_yaml():
-    """_build_world_phase_driver with yaml resolver returns WorldPhaseDriver."""
-    from petri.__main__ import _build_world_phase_driver
-    from world.server_driver import WorldPhaseDriver
-
-    driver = _build_world_phase_driver("torquestation_condensed", "yaml", None)
-    assert isinstance(driver, WorldPhaseDriver)
-
-
 def test_build_world_driver_parts_override():
     """--parts=N overrides the source token count in both world and net."""
     from petri.__main__ import _build_world_phase_driver
 
-    driver = _build_world_phase_driver("torquestation_condensed", "executor", 2)
+    driver = _build_world_phase_driver("torquestation_condensed", 2)
     assert len(driver.world.source) == 2
 
     # Net source tokens also synced.
@@ -630,19 +622,20 @@ def test_build_world_driver_parts_override():
     assert src[1].id == "p2"
 
 
-def test_cli_no_resolver_defaults_engine_only():
-    """Without --resolver, create_app produces NullBackend."""
+def test_cli_without_world_dispatches_to_stand_ins():
+    """Without --world, create_app produces NullBackend — commands still
+    dispatch, to stand-ins."""
     from petri.server import NullBackend, create_app
 
     app = create_app(scenario="torquestation_condensed")
     assert isinstance(app.state.session.phase_driver, NullBackend)
 
 
-def test_cli_resolver_executor_wires_world(app):
+def test_cli_world_wires_the_world_driver(app):
     """create_app with a WorldPhaseDriver driver enriches the snapshot."""
     from petri.__main__ import _build_world_phase_driver
 
-    driver = _build_world_phase_driver("torquestation_condensed", "executor", None)
+    driver = _build_world_phase_driver("torquestation_condensed", None)
     app2 = app.state.session.__class__(
         app.state.session.config,
         phase_driver=driver,
@@ -662,8 +655,7 @@ def test_scenario_switch_to_no_world_drops_world_driver():
 
     app = create_app(
         scenario="torquestation_condensed",
-        phase_driver_factory=lambda sid: _build_world_phase_driver(
-            sid, "executor", None,
+        phase_driver_factory=lambda sid: _build_world_phase_driver(sid, None,
         ),
     )
     assert isinstance(app.state.session.phase_driver, WorldPhaseDriver)
@@ -684,8 +676,7 @@ def test_scenario_switch_back_to_world_rebuilds_driver():
 
     app = create_app(
         scenario="torquestation",
-        phase_driver_factory=lambda sid: _build_world_phase_driver(
-            sid, "executor", None,
+        phase_driver_factory=lambda sid: _build_world_phase_driver(sid, None,
         ),
     )
     assert isinstance(app.state.session.phase_driver, NullBackend)
@@ -705,8 +696,7 @@ def test_scenario_switch_to_no_world_runs_without_crash():
 
     app = create_app(
         scenario="torquestation_condensed",
-        phase_driver_factory=lambda sid: _build_world_phase_driver(
-            sid, "executor", None,
+        phase_driver_factory=lambda sid: _build_world_phase_driver(sid, None,
         ),
     )
     with TestClient(app) as client:
@@ -726,14 +716,13 @@ def test_scenario_switch_to_no_world_runs_without_crash():
 
 def test_scenario_switch_to_no_world_returns_note():
     """Switching to a scenario without a world: block reports the note so
-    the UI can warn that --resolver is being ignored."""
+    the UI can warn that --world is being ignored."""
     from petri.__main__ import _build_world_phase_driver
     from petri.server import create_app
 
     app = create_app(
         scenario="torquestation_condensed",
-        phase_driver_factory=lambda sid: _build_world_phase_driver(
-            sid, "executor", None,
+        phase_driver_factory=lambda sid: _build_world_phase_driver(sid, None,
         ),
     )
     with TestClient(app) as client:
@@ -756,8 +745,7 @@ def test_reset_note_only_when_factory_drops_driver():
 
     app = create_app(
         scenario="machine_tending",
-        phase_driver_factory=lambda sid: _build_world_phase_driver(
-            sid, "executor", None,
+        phase_driver_factory=lambda sid: _build_world_phase_driver(sid, None,
         ),
     )
     with TestClient(app) as client:
@@ -919,7 +907,7 @@ def test_parts_override_syncs_engine_and_world():
 
     scenarios = dict(list_scenarios())
     config = SessionConfig(scenarios=scenarios, initial_scenario="torquestation_condensed")
-    driver = petri_main._build_world_phase_driver("torquestation_condensed", "executor", 2)
+    driver = petri_main._build_world_phase_driver("torquestation_condensed", 2)
     session = Session(config, phase_driver=driver, parts=2)
 
     assert len(session.phase_driver.world.source) == 2

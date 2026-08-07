@@ -447,7 +447,7 @@ class Session:
     def reset(self, scenario_id: Optional[str] = None) -> Optional[str]:
         """Reset the engine. Returns an optional note when a factory was
         configured but could not build a driver for the new scenario (e.g.
-        --resolver given but the net has no `world:` block)."""
+        --world given but the net has no `world:` block)."""
         self.device_monitor.cancel_all()
         note: Optional[str] = None
         if scenario_id is not None:
@@ -457,7 +457,7 @@ class Session:
                 if driver is None:
                     note = (
                         f"scenario {scenario_id!r} has no world: block — "
-                        f"ignoring --resolver (running engine-only)"
+                        f"ignoring --world (dispatching to stand-ins)"
                     )
                 self.phase_driver = driver or NullBackend()
         self.phase_driver.reset()

@@ -20,15 +20,15 @@ def _describe(path) -> str:
 
 
 def _build_world_phase_driver(
-    scenario_id: str, resolver_name: str, parts: int | None,
+    scenario_id: str, parts: int | None,
     machine_duration: float | None = None,
     arm_duration: float | None = None,
     gripper_duration: float | None = None,
     ) -> PhaseDriver | None:
     """Create a WorldPhaseDriver from a scenario file and CLI flags.
 
-    A net with no `world:` block has no world model, so it runs engine-only:
-    return None and --resolver is a no-op for it.
+    A net with no `world:` block has no world model, so there is nothing to
+    run against: return None and --world is a no-op for it.
     """
     from world import Part
     from world.factory import build_driver
@@ -41,7 +41,6 @@ def _build_world_phase_driver(
     raw_parts = [Part(f"p{i+1}") for i in range(n_parts)]
     return build_driver(
         net.world_spec,
-        resolver_name=resolver_name,
         parts=raw_parts,
         machine_duration=machine_duration,
         arm_duration=arm_duration,
@@ -70,27 +69,28 @@ def main() -> None:
         help=f"scenario to load on startup (default: {default})",
     )
     parser.add_argument(
-        "--resolver", choices=["executor", "yaml"], default=None,
-        help="enable world model with phase resolver (default: engine-only)",
+        "--world", action="store_true",
+        help="run commands against the simulated world model; without it "
+             "they dispatch to stand-ins that actuate nothing",
     )
     parser.add_argument(
         "--parts", type=int, default=None,
-        help="override source token count (used with --resolver)",
+        help="override source token count (used with --world)",
     )
     parser.add_argument(
         "--machine-duration", type=float, default=None,
         help="seconds for a machine.run device command, so machining is "
-             "visible in the UI (used with --resolver; default ~instant)",
+             "visible in the UI (used with --world; default ~instant)",
     )
     parser.add_argument(
         "--arm-duration", type=float, default=None,
         help="seconds for an arm moveJ/moveL device command, so the pick "
-             "chain reads as visible steps (used with --resolver; default 0.3)",
+             "chain reads as visible steps (used with --world; default 0.3)",
     )
     parser.add_argument(
         "--gripper-duration", type=float, default=None,
         help="seconds for a gripper grasp device command, so the pick chain "
-             "reads as visible steps (used with --resolver; default 0.3)",
+             "reads as visible steps (used with --world; default 0.3)",
     )
     parser.add_argument(
         "--no-goals", action="store_true",
@@ -111,15 +111,15 @@ def main() -> None:
         sys.exit(0)
 
     phase_driver_factory = None
-    if args.resolver:
+    if args.world:
         phase_driver_factory = lambda sid: _build_world_phase_driver(
-            sid, args.resolver, args.parts, args.machine_duration,
+            sid, args.parts, args.machine_duration,
             args.arm_duration, args.gripper_duration,
         )
         if phase_driver_factory(args.scenario) is None:
             print(
                 f"  note: scenario {args.scenario!r} has no world: block — "
-                f"ignoring --resolver (running engine-only)"
+                f"ignoring --world (dispatching to stand-ins)"
             )
 
     app = create_app(

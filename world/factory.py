@@ -86,7 +86,6 @@ def build_registry(
 def build_driver(
     world_spec: Mapping[str, Mapping[str, Any]],
     *,
-    resolver_name: str,
     parts: List[Part],
     machine_duration: Optional[float] = None,
     arm_duration: Optional[float] = None,
