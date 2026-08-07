@@ -529,6 +529,8 @@ def test_phase_declares_a_device_command(tmp_path: Path) -> None:
     src = tmp_path / "cmd.yaml"
     src.write_text(
         "name: cmd\n"
+        "devices:\n"
+        "  arm: [moveL]\n"
         "places:\n"
         "  a: {x: 0, y: 0}\n"
         "  b: {x: 1, y: 0}\n"
@@ -563,3 +565,87 @@ def test_phase_command_requires_device_and_name(tmp_path: Path) -> None:
     )
     with pytest.raises(ScenarioLoadError, match="needs both 'device' and 'name'"):
         load_scenario(src)
+
+
+# --------------------------------------------------------------------------- #
+# Load-time device validation                                                 #
+# --------------------------------------------------------------------------- #
+
+def _cmd_scenario(tmp_path: Path, *, devices: str, phase: str,
+                  lease: str = "{resource: gripper, id: G1, device: gripper1}") -> Path:
+    src = tmp_path / "s.yaml"
+    src.write_text(
+        "name: s\n"
+        f"devices:\n{devices}"
+        "places:\n"
+        "  a: {x: 0, y: 0}\n"
+        "  b: {x: 1, y: 0}\n"
+        "  gripper_free: {x: 2, y: 0, resource_pool: gripper}\n"
+        "transitions:\n"
+        "  grab:\n"
+        f"    phases: [{phase}]\n"
+        "    consume: [{place: a, bind: x}, {place: gripper_free, bind: gripper}]\n"
+        "    produce: [{place: b, ref: x}]\n"
+        "marking:\n"
+        "  gripper_free:\n"
+        f"    - {lease}\n"
+    )
+    return src
+
+
+def test_load_accepts_a_declared_leased_device(tmp_path: Path) -> None:
+    net = load_scenario(_cmd_scenario(
+        tmp_path,
+        devices="  gripper1: [grasp]\n",
+        phase="{command: {device: $gripper, name: grasp}}",
+    ))
+    assert net.transitions["grab"].static_phases[0].command.device_id == "$gripper"
+
+
+def test_load_rejects_a_lease_naming_an_undeclared_device(tmp_path: Path) -> None:
+    """The typo case: `device: gripperX` on the token, nothing by that name
+    in `devices:`. Caught at load, not on the tick that fires it."""
+    with pytest.raises(ScenarioLoadError, match="undeclared device 'gripperX'"):
+        load_scenario(_cmd_scenario(
+            tmp_path,
+            devices="  gripper1: [grasp]\n",
+            phase="{command: {device: $gripper, name: grasp}}",
+            lease="{resource: gripper, id: G1, device: gripperX}",
+        ))
+
+
+def test_load_rejects_a_lease_with_no_device_at_all(tmp_path: Path) -> None:
+    with pytest.raises(ScenarioLoadError, match="declares no 'device'"):
+        load_scenario(_cmd_scenario(
+            tmp_path,
+            devices="  gripper1: [grasp]\n",
+            phase="{command: {device: $gripper, name: grasp}}",
+            lease="{resource: gripper, id: G1}",
+        ))
+
+
+def test_load_rejects_a_var_the_transition_does_not_bind(tmp_path: Path) -> None:
+    with pytest.raises(ScenarioLoadError, match="binds no variable 'tool'"):
+        load_scenario(_cmd_scenario(
+            tmp_path,
+            devices="  gripper1: [grasp]\n",
+            phase="{command: {device: $tool, name: grasp}}",
+        ))
+
+
+def test_load_rejects_a_command_the_device_does_not_declare(tmp_path: Path) -> None:
+    with pytest.raises(ScenarioLoadError, match="does not declare command 'weld'"):
+        load_scenario(_cmd_scenario(
+            tmp_path,
+            devices="  gripper1: [grasp]\n",
+            phase="{command: {device: $gripper, name: weld}}",
+        ))
+
+
+def test_load_rejects_a_literal_device_that_is_not_declared(tmp_path: Path) -> None:
+    with pytest.raises(ScenarioLoadError, match="undeclared device 'arm'"):
+        load_scenario(_cmd_scenario(
+            tmp_path,
+            devices="  gripper1: [grasp]\n",
+            phase="{command: {device: arm, name: moveL}}",
+        ))

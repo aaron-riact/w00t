@@ -135,7 +135,97 @@ def load_scenario(path: Path) -> PetriNet:
         for tspec in tokens:
             net.places[pid].add(_build_token(tspec))
 
+    _validate_phase_devices(net)
     return net
+
+
+def _bound_vars(t: Transition) -> Set[str]:
+    """Every variable a transition's consume arcs bind, unpacked roles too."""
+    names: Set[str] = set()
+    for arc in t.consume:
+        names.add(arc.bind)
+        if arc.unpack:
+            names.update(arc.unpack.values())
+    return names
+
+
+def _tokens_binding(net: PetriNet, t: Transition, var: str) -> Optional[List[Token]]:
+    """Initial-marking tokens that could bind *var*, or None if it is unbound.
+
+    An empty list means the variable is bound but its place starts empty —
+    nothing to check from here.
+    """
+    if var not in _bound_vars(t):
+        return None
+    tokens: List[Token] = []
+    for arc in t.consume:
+        place = net.places.get(arc.place)
+        if place is None:          # merge node — not enumerable at load
+            continue
+        if arc.bind == var:
+            tokens.extend(place.tokens)
+        for role, bound in (arc.unpack or {}).items():
+            if bound == var:
+                tokens.extend(
+                    tok.parts[role] for tok in place.tokens if role in tok.parts
+                )
+    return tokens
+
+
+def _check_device_declared(
+    net: PetriNet, device_id: str, command: str, where: str
+) -> None:
+    if device_id not in net.devices:
+        raise ScenarioLoadError(
+            f"{where} dispatches to undeclared device {device_id!r} — add it "
+            f"to `devices:` (declared: {sorted(net.devices) or 'none'})"
+        )
+    if command not in net.devices[device_id]:
+        raise ScenarioLoadError(
+            f"{where}: device {device_id!r} does not declare command "
+            f"{command!r} (declares: {sorted(net.devices[device_id])})"
+        )
+
+
+def _validate_phase_devices(net: PetriNet) -> None:
+    """Every device a phase dispatches to must be declared in `devices:`.
+
+    A literal `device: arm` is checked straight against the declaration. A
+    `$var` reference is checked through the tokens that could bind it in the
+    initial marking: each must carry a `device` naming a declared device that
+    supports the command.
+
+    Runtime-created tokens are invisible here, so this is a net cast over the
+    declarations and the starting marking — enough to catch a typo or a
+    missing `devices:` entry at load rather than mid-run, not a proof about
+    every possible binding.
+    """
+    for t in net.transitions.values():
+        for phase in t.static_phases:
+            cmd = phase.command
+            if cmd is None:
+                continue
+            where = f"transition {t.id!r} phase {phase.name!r}"
+            if not cmd.device_id.startswith("$"):
+                _check_device_declared(net, cmd.device_id, cmd.name, where)
+                continue
+            var = cmd.device_id[1:]
+            candidates = _tokens_binding(net, t, var)
+            if candidates is None:
+                raise ScenarioLoadError(
+                    f"{where} names device ${var}, but the transition binds no "
+                    f"variable {var!r} (binds: {sorted(_bound_vars(t))})"
+                )
+            for tok in candidates:
+                device_id = tok.data.get("device")
+                if not device_id:
+                    raise ScenarioLoadError(
+                        f"{where} names device ${var}, but token "
+                        f"{tok.label()!r}, which can bind it, declares no "
+                        f"'device' — a leased device must say which endpoint "
+                        f"it authorises"
+                    )
+                _check_device_declared(net, str(device_id), cmd.name, where)
 
 
 def list_scenarios(directory: Path = SCENARIO_DIR) -> Dict[str, Path]:
