@@ -116,6 +116,12 @@ class PhaseDriver(ABC):
         return snapshot
 
 
+def _command_dict(command: Optional[Command]) -> Optional[Dict[str, Any]]:
+    if command is None:
+        return None
+    return {"name": command.name, "args": dict(command.args)}
+
+
 class NullBackend(PhaseDriver):
     """No backend. The Session fills the registry with stand-ins, so commands
     still dispatch and complete — they just actuate nothing."""
@@ -139,6 +145,11 @@ class DeviceMonitor:
         self.registry = registry
         self._in_flight: Dict[str, "CommandHandle"] = {}
         self._tasks: set[asyncio.Task] = set()
+        # device id -> the last command the device accepted. Latched on issue,
+        # never cleared: between commands an arm still carries the TCP it was
+        # last told to use, and that is a fact the control system owns. Reading
+        # it back off the world would only work in simulation.
+        self._last: Dict[str, Command] = {}
 
     def dispatch(self) -> None:
         engine = self.session.engine
@@ -152,12 +163,16 @@ class DeviceMonitor:
             phase = inst.phases[inst.phase_index]
             if phase.command is None:
                 continue
+            command = Command(phase.command.name, phase.command.args)
             try:
                 device = self.registry.get(phase.command.device_id)
-                handle = device.issue(Command(phase.command.name, phase.command.args))
+                handle = device.issue(command)
             except DeviceError as e:
                 engine.fail(inst.id, str(e))
                 continue
+            # Latch only what the device accepted — a refused command never
+            # moved anything, so it must not appear as the device's state.
+            self._last[phase.command.device_id] = command
             self._in_flight[inst.id] = handle
             task = asyncio.create_task(self._watch(inst.id, handle))
             self._tasks.add(task)
@@ -182,6 +197,10 @@ class DeviceMonitor:
     def progress(self, instance_id: str) -> Optional[float]:
         handle = self._in_flight.get(instance_id)
         return handle.progress() if handle is not None else None
+
+    def last_command(self, device_id: str) -> Optional[Command]:
+        """The last command this device accepted — running or finished."""
+        return self._last.get(device_id)
 
     def cancel_all(self) -> None:
         for handle in self._in_flight.values():
@@ -375,6 +394,11 @@ class Session:
                 "provider": d.provider,
                 "bound": self.device_registry.is_bound(d.id),
                 "commands": sorted(d.supported_commands()),
+                # What we last told this device to do. Persists after the
+                # command finishes, so the UI can show standing state (an
+                # arm's TCP) and not just momentary activity.
+                "last_command": _command_dict(
+                    self.device_monitor.last_command(d.id)),
             }
             for d in sorted(self.device_registry.devices(), key=lambda d: d.id)
         ]
@@ -403,9 +427,11 @@ class Session:
         self.engine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
         # The driver rebuilt its world; re-read its (fresh) registry, or build
-        # fresh stand-ins for the new scenario's requirements.
+        # fresh stand-ins for the new scenario's requirements. A fresh monitor
+        # with it: the old one's latched last-commands describe devices that
+        # no longer exist, and cancel_all above already killed its watchers.
         self.device_registry = self._registry_for_driver()
-        self.device_monitor.registry = self.device_registry
+        self.device_monitor = DeviceMonitor(self, self.device_registry)
         self._provision_devices()
         self.pump_error = None
         return note

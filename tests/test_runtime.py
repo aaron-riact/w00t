@@ -121,6 +121,83 @@ def test_headless_summary_reports_the_resting_marking():
     assert len(session.engine._pending_events) == pending
 
 
+# --------------------------------------------------------------------------- #
+# Last-command latch                                                          #
+# --------------------------------------------------------------------------- #
+
+def _arm_of(session):
+    return next(d for d in session.snapshot()["devices"] if d["id"] == "arm")
+
+
+def test_last_command_latches_what_the_device_accepted():
+    """The device's standing state is what we last commanded — it outlives the
+    command, so the UI can show an arm's TCP while the arm sits idle."""
+    from petri import headless
+
+    session = _session("torquestation_condensed", parts=1)
+    assert _arm_of(session)["last_command"] is None
+
+    asyncio.run(headless.run(session, max_steps=500, out=io.StringIO()))
+
+    arm = _arm_of(session)
+    assert arm["last_command"]["name"] in {"moveL", "moveJ"}
+    assert arm["last_command"]["args"]["tcp"]
+    # Nothing is running any more; the latch survives anyway.
+    assert not [i for i in session.snapshot()["instances"]
+                if i["state"] == "running"]
+
+
+def test_last_command_resolves_the_leased_device():
+    """A `$gripper` TCP is latched as the device the lease named, not as the
+    literal — the latch records what was issued, after Phase.bind."""
+    from petri import headless
+
+    session = _session("torquestation_condensed", parts=1)
+    asyncio.run(headless.run(session, max_steps=500, out=io.StringIO()))
+
+    tcps = {
+        d["last_command"]["args"].get("tcp")
+        for d in session.snapshot()["devices"]
+        if d["last_command"] and "tcp" in d["last_command"]["args"]
+    }
+    assert tcps and not any(t.startswith("$") for t in tcps)
+    assert tcps <= {"fork", "gripper1", "gripper2"}
+
+
+def test_a_refused_command_does_not_latch():
+    """A command the device rejects never moved anything, so it must not
+    appear as that device's state."""
+    from device.base import Command, Device, DeviceRegistry, PreconditionError
+    from petri.runtime import DeviceMonitor
+
+    class Refusing(Device):
+        def __init__(self):
+            super().__init__("arm", {"moveL"})
+
+        def _do_issue(self, command):
+            raise PreconditionError("nope")
+
+    registry = DeviceRegistry()
+    registry.register(Refusing())
+    session = _session("torquestation_condensed", parts=1)
+    monitor = DeviceMonitor(session, registry)
+
+    with pytest.raises(PreconditionError):
+        registry.get("arm").issue(Command("moveL", {"tcp": "fork"}))
+    assert monitor.last_command("arm") is None
+
+
+def test_reset_forgets_the_previous_run_s_commands():
+    from petri import headless
+
+    session = _session("torquestation_condensed", parts=1)
+    asyncio.run(headless.run(session, max_steps=500, out=io.StringIO()))
+    assert _arm_of(session)["last_command"] is not None
+
+    session.reset("torquestation_condensed")
+    assert _arm_of(session)["last_command"] is None
+
+
 @pytest.mark.parametrize("scenario", ["machine_tending", "torquestation_condensed"])
 def test_headless_cli_exits_clean(scenario):
     """`python -m petri --headless` runs without a port and exits 0."""
