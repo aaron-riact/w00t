@@ -102,7 +102,13 @@ transitions:
     label: "pick raw part"
     x: 200
     y: 140
-    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    # Declares the commands it dispatches. `$gripper` is the gripper this
+    # transition leased from gripper_free — same `$var` sense as `condition`.
+    phases:
+      - {command: {device: arm,      name: moveL, args: {target: source}}}
+      - {command: {device: $gripper, name: grasp, args: {action: grip}}}
+      - {command: {device: arm,      name: moveL, args: {target: station}}}
+      - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "$vise V1"
     consume:
       - {place: source,       bind: part}
@@ -206,5 +212,5 @@ marking:
   robot_free:
     - {resource: robot, id: R1}
   gripper_free:
-    - {resource: gripper, id: G1}
-    - {resource: gripper, id: G2}
+    - {resource: gripper, id: G1, device: gripper1}
+    - {resource: gripper, id: G2, device: gripper2}

@@ -537,8 +537,15 @@ def test_phase_resolved_does_not_leak_onto_transition(app):
 # WorldPhaseDriver integration                                               #
 # --------------------------------------------------------------------------- #
 
-def _make_world_app(app, scenario_id="torquestation_condensed"):
-    """Swap the app's session to use WorldPhaseDriver with matching world."""
+def _make_world_app(app, scenario_id="torquestation_goals"):
+    """Swap the app's session to use WorldPhaseDriver with matching world.
+
+    Defaults to the *unconverted* twin net: these tests drive the legacy
+    projection path (ExecutorResolver with no registry, world primitives
+    executed on tick). `torquestation_condensed` declares its own commands
+    for `pick`, so that transition no longer resolves to primitives and
+    belongs to the device-path tests instead.
+    """
     from world import CNC, Part, Vise, World
     from world.petri_driver import ExecutorResolver
     from world.server_driver import WorldPhaseDriver
@@ -1046,13 +1053,17 @@ def test_executor_resolver_emits_command_phase_with_registry():
 
 def test_executor_resolver_projects_pick_chain_to_device_commands():
     """With a registry, pick resolves to moveL -> grasp -> moveL -> grasp
-    phases that mirror the LoadRaw plan; without one it stays primitive."""
+    phases that mirror the LoadRaw plan; without one it stays primitive.
+
+    Uses the unconverted twin: `torquestation_condensed` declares pick's
+    commands itself, so it no longer goes through this projection path.
+    """
     from petri.scenarios import list_scenarios, load_scenario
     from world import CNC, Part, PartState, Vise, World
     from world.petri_driver import ExecutorResolver
     from world.server_driver import WorldPhaseDriver
 
-    net = load_scenario(list_scenarios()["torquestation_condensed"])
+    net = load_scenario(list_scenarios()["torquestation_goals"])
     w = World(cnc=CNC(), station=Vise("vA"), source=[Part("p1")])
     driver = WorldPhaseDriver(w)
     t = net.transitions["pick"]
@@ -1443,12 +1454,14 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
     driver.resolver.registry = reg
     session = Session(config, phase_driver=driver)
 
-    # Pre-fire, the snapshot shows the projected command chain, not the
-    # declared YAML phases (approach/grasp/retreat).
+    # Pre-fire, the snapshot shows the commands the net declares. The gripper
+    # is still `$gripper` because no lease has been taken yet — an honest
+    # unknown, where the old projection guessed a canonical gripper1 and could
+    # be contradicted by the gripper the net went on to allocate.
     snap = session.snapshot()
     pick = next(t for t in snap["net"]["transitions"] if t["id"] == "pick")
     assert [p["name"] for p in pick["phases"]] == [
-        "arm.moveL", "gripper1.grasp", "arm.moveL", "gripper1.grasp",
+        "arm.moveL", "$gripper.grasp", "arm.moveL", "$gripper.grasp",
     ]
     assert snap["phases_from"] == "executor"
 
