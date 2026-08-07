@@ -5,61 +5,14 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from petri.engine import PetriEngine
-from petri.net import DeviceCommand, Phase, Transition
+from petri.net import Phase, Transition
 from petri.scheduler import Choice, FirstAvailable, Scheduler
 from petri.scenarios import load_scenario
 from petri.tokens import Token
-from world import (
-    MoveTo, PickPart, PickSource, PlaceOutput, PlacePart, Process,
-    World, step,
-)
-from world.executor import (
-    CompoundAction, Extract, ExtractOutput, FetchVise, LoadRaw, LoadSemi,
-    Output, Shuttle, gripper_prims, plan,
-)
-
-TRANSITION_CMD: Dict[str, Callable[[World, Dict[str, Token]], CompoundAction]] = {
-    "unload_V1": lambda w, b: FetchVise(vise_id="vA"),
-    "unload_V2": lambda w, b: FetchVise(vise_id="vB"),
-    "pick":       lambda w, b: LoadRaw(),
-    "load":       lambda w, b: Shuttle(),
-    "load_V1":    lambda w, b: Shuttle(),
-    "load_V2":    lambda w, b: Shuttle(),
-    "do_machine": lambda w, b: Process(),
-    "pick_part": lambda w, b: Extract(),
-    "place_held":  lambda w, b: LoadSemi(),
-    "place_done": lambda w, b: ExtractOutput(),
-}
-
-def _command_spec(p):
-    """Project one world-model action to a device command, or None when it
-    has no device equivalent (that transition stays primitive)."""
-    if isinstance(p, MoveTo):
-        return "arm", "moveL", {"target": p.target.name.lower()}
-    if isinstance(p, Process):
-        return "machine", "run", {}
-    if isinstance(p, (PickPart, PickSource)):
-        return f"gripper{p.gripper}", "grasp", {"action": "grip"}
-    if isinstance(p, (PlacePart, PlaceOutput)):
-        return f"gripper{p.gripper}", "grasp", {"action": "release"}
-    return None
-
-
-def _project_commands(prims, duration):
-    """Map a world-model plan to device command phases, or None when a step
-    has no device projection (that transition stays primitive)."""
-    phases = []
-    for p in prims:
-        spec = _command_spec(p)
-        if spec is None:
-            return None
-        device_id, name, args = spec
-        phases.append(Phase(
-            f"{device_id}.{name}", duration=duration,
-            command=DeviceCommand(device_id, name, args),
-        ))
-    return phases
-
+from device.base import Command, CommandStatus, DeviceError, DeviceRegistry
+from device.mock import mock_registry
+from world.factory import build_registry
+from world import World, step
 
 class PhaseResolver(ABC):
     @abstractmethod
@@ -75,48 +28,18 @@ class NoopResolver(PhaseResolver):
 
 
 class ExecutorResolver(PhaseResolver):
-    """Resolves phases from world-model actions, or from device commands
-    when a device registry is provisioned.
+    """Resolves a transition's declared phases, binding `$var` devices.
 
-    The world-model plan stays the single source of truth (it picks the
-    free gripper and orders the moves). With a registry, each plan step is
-    projected to a device command phase; steps without a device equivalent
-    (vise moves) keep the whole transition on primitives."""
+    Nets declare the commands they dispatch, so there is nothing left to
+    project: resolution is substitution. `registry` is retained because the
+    server driver hands one over when it provisions devices.
+    """
 
     def __init__(self, registry=None) -> None:
         self.registry = registry
 
     def get_phases(self, t, w, binding):
-        if any(p.command is not None for p in t.static_phases):
-            # Declares its own commands — resolve `$var` devices and run them.
-            # No projection, and no TRANSITION_CMD entry needed.
-            return [p.bind(binding) for p in t.static_phases]
-        builder = TRANSITION_CMD.get(t.id)
-        if builder is None:
-            return list(t.static_phases)
-        prims = plan(w, builder(w, binding))
-        if self.registry is not None:
-            duration = t.static_phases[0].duration if t.static_phases else 1
-            projected = _project_commands(prims, duration)
-            if projected is not None:
-                return projected
-        return [Phase(type(p).__name__, 1, primitives=(p,)) for p in prims]
-
-    def phases_for(self, t_id: str, duration: int):
-        """World-free shape of the phases transition `t_id` will run: canonical
-        gripper 1, device-command projection when a registry is provisioned,
-        else primitive names. Returns None for transitions not mapped here
-        (they run their declared phases). The shape never depends on world
-        state, so a pre-fire preview cannot flicker."""
-        builder = TRANSITION_CMD.get(t_id)
-        if builder is None:
-            return None
-        prims = gripper_prims(builder(None, {}), 1)
-        if self.registry is not None:
-            projected = _project_commands(prims, duration)
-            if projected is not None:
-                return projected
-        return [Phase(type(p).__name__, 1, primitives=(p,)) for p in prims]
+        return [p.bind(binding) for p in t.static_phases]
 
 
 class PetriWorldDriver:
@@ -126,12 +49,49 @@ class PetriWorldDriver:
         world: World,
         resolver: Optional[PhaseResolver] = None,
         scheduler: Optional[Scheduler] = None,
+        registry: Optional[DeviceRegistry] = None,
     ) -> None:
         self.net = net
         self.world = world
         self.engine = PetriEngine(net)
         self.resolver = resolver or ExecutorResolver()
         self.scheduler = scheduler or FirstAvailable()
+        # Synchronous counterpart of the server's DeviceMonitor. Declared
+        # command phases need something to issue and complete them; here that
+        # is done inline, so the devices must finish at issue (duration 0).
+        self.registry = registry or self._build_registry()
+
+    def _build_registry(self) -> DeviceRegistry:
+        if self.net.world_spec:
+            return build_registry(
+                self.net.world_spec, self.world,
+                machine_duration=0, arm_duration=0, gripper_duration=0,
+            )
+        return mock_registry(self.net.devices, duration=0)
+
+    def _run_command(self, inst) -> bool:
+        """Issue the current phase's command and complete it. False if the
+        command failed (the instance is failed with the reason)."""
+        cmd = inst.phases[inst.phase_index].command
+        try:
+            device = self.registry.get(cmd.device_id)
+            handle = device.issue(Command(cmd.name, cmd.args))
+        except DeviceError as e:
+            self.engine.fail(inst.id, str(e))
+            return False
+        result = handle.result()
+        if result is None:
+            self.engine.fail(
+                inst.id,
+                f"{cmd.device_id}.{cmd.name} did not finish at issue — the "
+                f"headless driver needs zero-duration devices",
+            )
+            return False
+        if result.status is not CommandStatus.SUCCEEDED:
+            self.engine.fail(inst.id, result.message or "command failed")
+            return False
+        self.engine.complete_phase(inst.id)
+        return True
 
     def step(self) -> Optional[str]:
         # Prune done instances so their stale phase_index doesn't trip
@@ -155,7 +115,12 @@ class PetriWorldDriver:
         )
 
         while inst.state == "running":
-            for prim in phases[inst.phase_index].primitives:
+            phase = inst.phases[inst.phase_index]
+            if phase.command is not None:
+                if not self._run_command(inst):
+                    break
+                continue          # command phases advance on completion, not tick
+            for prim in phase.primitives:
                 step(self.world, prim)
             self.engine.tick()
         return t.id

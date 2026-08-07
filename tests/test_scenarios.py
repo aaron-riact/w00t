@@ -33,6 +33,14 @@ def _drive_to_completion(eng: PetriEngine, sched, max_ticks: int = 2000) -> int:
             t, consumed = choice
             eng.fire(t.id, [tok.id for tok in consumed])
             quiet = 0
+        # These tests exercise net logic with a bare engine — no session, so
+        # no DeviceMonitor. Stand in for it: a declared command phase has
+        # nothing to dispatch to here, so complete it immediately. Without
+        # this a converted net stalls, since command phases never tick down.
+        for inst in list(eng.instances.values()):
+            if (inst.state.value == "running"
+                    and inst.phases[inst.phase_index].command is not None):
+                eng.complete_phase(inst.id)
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
             quiet += 1
@@ -496,7 +504,9 @@ def test_goals_net_executor_driver_output_only_done() -> None:
 
     net = load_scenario(SCENARIOS["torquestation_goals"])
     w = World(
-        cnc=CNC(bay1=None, bay2=Vise("vB")),
+        # chuck clamped, as world.factory builds it — machine.run refuses a
+        # released chuck, where the raw Process() primitive never checked.
+        cnc=CNC(bay1=None, bay2=Vise("vB"), chuck=True),
         station=Vise("vA"),
         source=[Part(f"p{i+1}") for i in range(4)],
     )

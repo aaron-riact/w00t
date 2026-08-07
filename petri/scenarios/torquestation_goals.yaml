@@ -87,7 +87,9 @@ transitions:
     label: "unload V1 from CNC"
     x: 480
     y: 120
-    phases: [{name: grasp, duration: 1}]
+    phases:
+      - {command: {device: arm, name: moveL, args: {target: cnc, fork: pick, vise: vA}}}
+      - {command: {device: arm, name: moveL, args: {target: station, fork: place}}}
     condition: "!station, @goal EXTRACT | !station, @goal REFILL_V1"
     consume:
       - {place: machine_v1, bind: held, unpack: {vise: vise}}
@@ -100,7 +102,9 @@ transitions:
     label: "unload V2 from CNC"
     x: 480
     y: 340
-    phases: [{name: grasp, duration: 1}]
+    phases:
+      - {command: {device: arm, name: moveL, args: {target: cnc, fork: pick, vise: vB}}}
+      - {command: {device: arm, name: moveL, args: {target: station, fork: place}}}
     condition: "!station, @goal V2_OUT | !station, @goal V2_IN"
     consume:
       - {place: machine_v2, bind: held, unpack: {vise: vise}}
@@ -113,7 +117,11 @@ transitions:
     label: "pick raw part"
     x: 200
     y: 140
-    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    phases:
+      - {command: {device: arm,      name: moveL, args: {target: source}}}
+      - {command: {device: $gripper, name: grasp, args: {action: grip}}}
+      - {command: {device: arm,      name: moveL, args: {target: station}}}
+      - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "?station.vise, ?!station.part, @goal FEED_V1"
     consume:
       - {place: source,       bind: part}
@@ -129,7 +137,9 @@ transitions:
     label: "load vise to CNC"
     x: 330
     y: 300
-    phases: [{name: place, duration: 1}]
+    phases:
+      - {command: {device: arm, name: moveL, args: {target: station, fork: pick}}}
+      - {command: {device: arm, name: moveL, args: {target: cnc, fork: place}}}
     condition: "?station.vise=V1, ?!machine_v1.vise=V1, @goal LOAD_V1 | ?station.vise=V2, ?!machine_v2.vise=V2, @goal LOAD_V2"
     consume:
       - {place: station,    bind: held, unpack: {vise: vise, "?part": part}}
@@ -143,7 +153,8 @@ transitions:
     label: "machine"
     x: 680
     y: 230
-    phases: [{name: cut, duration: 2}]
+    phases:
+      - {command: {device: machine, name: run}}
     condition: "@goal MACHINE"
     consume:
       - {place: machine_v1, bind: v1, unpack: {vise: vise1, "?part": part1}}
@@ -156,7 +167,8 @@ transitions:
     label: "pick part"
     x: 340
     y: 50
-    phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
+    phases:
+      - {command: {device: $gripper, name: grasp, args: {action: grip}}}
     condition: "?station.part.state=semi, ?station.vise=V1, @goal EXTRACT | ?station.part.state=done, ?station.vise=V2, @goal V2_OUT"
     consume:
       - {place: station,      bind: held, unpack: {vise: vise, "?part": part}}
@@ -171,7 +183,8 @@ transitions:
     label: "place held"
     x: 340
     y: -10
-    phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
+    phases:
+      - {command: {device: $gripper, name: grasp, args: {action: release}}}
     condition: "?station.vise=V2, ?!station.part, $part.state=semi, @goal V2_IN"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
@@ -186,7 +199,10 @@ transitions:
     label: "place done part"
     x: 750
     y: 320
-    phases: [{name: approach, duration: 1}, {name: release, duration: 1}, {name: retreat, duration: 1}]
+    phases:
+      - {command: {device: arm,      name: moveL, args: {target: output}}}
+      - {command: {device: $gripper, name: grasp, args: {action: release}}}
+      - {command: {device: arm,      name: moveL, args: {target: station}}}
     condition: "$part.state=done, @goal V2_OUT"
     consume:
       - {place: holding,      bind: held, unpack: {gripper: gripper, part: part}}
@@ -235,5 +251,5 @@ marking:
   robot_free:
     - {resource: robot, id: R1}
   gripper_free:
-    - {resource: gripper, id: G1}
-    - {resource: gripper, id: G2}
+    - {resource: gripper, id: G1, device: gripper1}
+    - {resource: gripper, id: G2, device: gripper2}
