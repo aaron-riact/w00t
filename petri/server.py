@@ -108,6 +108,9 @@ class PhaseDriver(ABC):
         pass
 
     def before_tick(self, engine: PetriEngine) -> None:
+        """Per-tick work for a backend that needs it (e.g. pumping a
+        transport). No backend implements it today — world primitives used
+        to run here, and now nothing does."""
         pass
 
     def reset(self) -> None:

@@ -9,7 +9,6 @@ from petri.net import Phase, Transition
 from petri.server import PhaseDriver
 from petri.tokens import Token
 from device.base import DeviceRegistry
-from world import step
 from world.factory import DEFAULT_WORLD_SPEC, build_registry
 from world.petri_driver import PhaseResolver, ExecutorResolver
 
@@ -72,13 +71,6 @@ class WorldPhaseDriver(PhaseDriver):
     @property
     def source_name(self) -> str:
         return "executor" if isinstance(self.resolver, ExecutorResolver) else "yaml"
-
-    def before_tick(self, engine: PetriEngine) -> None:
-        for inst in list(engine.instances.values()):
-            if inst.state != "running":
-                continue
-            for prim in inst.phases[inst.phase_index].primitives:
-                step(self.world, prim)
 
     def log_state(self, engine: PetriEngine) -> None:
         w = self.world

@@ -635,7 +635,7 @@ def test_executor_resolver_falls_back_to_declared_phases():
     )
     phases = ExecutorResolver().get_phases(net.transitions["machine_A"], w, {})
     assert [p.name for p in phases] == ["rough", "finish"]
-    assert all(p.primitives == () for p in phases)
+    assert all(p.command is None for p in phases)
 
 
 def test_world_phase_driver_tick_does_not_fire(app):
@@ -653,7 +653,7 @@ def test_world_phase_driver_tick_does_not_fire(app):
 
 
 def test_world_phase_driver_logs_on_tick(app, caplog):
-    """before_tick emits a log line with world state after executing prims."""
+    """Each tick emits a world-state status line via the driver's log_state."""
     from world.server_driver import WorldPhaseDriver
     import logging
 

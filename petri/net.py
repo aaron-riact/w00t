@@ -34,8 +34,8 @@ class NodeLayout:
 class DeviceCommand:
     """A device command a phase issues via the device registry.
 
-    Set at resolve time (never in YAML): the resolver maps a transition to
-    a concrete device + command when the session has a device registry.
+    Declared in the scenario. `device_id` and any arg may be a `$var`
+    reference to a resource the transition leases; see `Phase.bind`.
     """
     device_id: str
     name: str
@@ -52,15 +52,11 @@ class Phase:
 
     A phase with `command` set stalls on tick the same way, advancing only
     when the device command terminates (driven by the DeviceMonitor).
-
-    `primitives` holds world-model action instances to execute when this
-    phase runs. Populated by the PhaseResolver at fire time; empty in YAML.
     """
     name: str
     duration: int = 1
     manual: bool = False
     command: Optional[DeviceCommand] = None
-    primitives: tuple = ()
 
     def bind(self, binding: Mapping[str, Token]) -> "Phase":
         """Resolve `$var` references against a transition's binding.

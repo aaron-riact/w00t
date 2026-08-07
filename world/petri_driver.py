@@ -12,7 +12,7 @@ from petri.tokens import Token
 from device.base import Command, CommandStatus, DeviceError, DeviceRegistry
 from device.mock import mock_registry
 from world.factory import build_registry
-from world import World, step
+from world import World
 
 class PhaseResolver(ABC):
     @abstractmethod
@@ -115,12 +115,9 @@ class PetriWorldDriver:
         )
 
         while inst.state == "running":
-            phase = inst.phases[inst.phase_index]
-            if phase.command is not None:
+            if inst.phases[inst.phase_index].command is not None:
                 if not self._run_command(inst):
                     break
                 continue          # command phases advance on completion, not tick
-            for prim in phase.primitives:
-                step(self.world, prim)
             self.engine.tick()
         return t.id
