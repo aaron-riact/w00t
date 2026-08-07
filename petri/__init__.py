@@ -8,7 +8,9 @@ Layers:
     petri.builder      Flow builder + sugar (consume / emit / emit_pack).
     petri.scheduler    Pluggable strategies for auto-fire mode.
     petri.scenarios    Scenario loader (YAML).
-    petri.server       FastAPI app + SSE + static frontend.
+    petri.layout       Node position log (append-only JSONL, last write wins).
+    petri.runtime      Session + DeviceMonitor + pump. Transport-free.
+    petri.server       FastAPI app + SSE + static frontend, over a Session.
 """
 
 from .tokens import Token, ResourceToken, pack

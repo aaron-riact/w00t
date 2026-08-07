@@ -1,0 +1,494 @@
+"""The engine runtime — a Session, its device monitor, and the pump.
+
+Transport-free by construction: nothing here knows about HTTP. `petri.server`
+wraps a Session in FastAPI routes and an SSE stream; `petri.headless` drives
+the same Session straight to stdout. Both are harnesses over this module.
+
+A Session owns one PetriEngine plus the machinery that keeps it moving:
+
+    PhaseDriver     pluggable backend supplying the devices commands go to
+    DeviceMonitor   issues command phases and completes them when they land
+    pump_loop       the server-side timer that ticks (and optionally fires)
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import traceback
+import uuid
+from abc import ABC
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Mapping, Optional
+
+from .engine import InstanceState, PetriEngine, TransitionInstance
+from .layout import LAYOUT_DIR, load_layout
+from .net import Transition
+from .scenarios import load_scenario, override_source_parts
+from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
+from .tokens import Token
+from device.base import (
+    Command, CommandHandle, CommandStatus, DeviceError, DeviceRegistry, provision,
+)
+from device.mock import mock_registry
+
+
+logger = logging.getLogger(__name__)
+
+
+SCHEDULERS: Dict[str, type[Scheduler]] = {
+    "first": FirstAvailable,
+    "random": RandomChoice,
+    "round_robin": RoundRobin,
+}
+
+
+class UnknownScenario(LookupError):
+    """A scenario id that is not in the session's catalogue.
+
+    A plain exception rather than an HTTPException: the Session is driven
+    headless as well as over HTTP, and only the route knows what a 404 is.
+    """
+
+
+def _resolve_binding(
+    engine: PetriEngine, t: Transition, token_ids: Optional[List[str]] = None,
+) -> tuple[List[Token], dict]:
+    """Resolve transition *t*'s first (or matching) enabled binding.
+
+    Returns ``(consumed, binding)`` the same way ``engine.fire`` would
+    pick them internally.  Exists so the phase driver can inspect the
+    binding *before* the engine consumes the tokens.
+    """
+    bindings = engine.enabled_bindings(t)
+    if not bindings:
+        raise RuntimeError(f"transition '{t.id}' is not enabled")
+    consumed, binding = bindings[0]
+    if token_ids is not None:
+        wanted = list(token_ids)
+        for cands, b in bindings:
+            if [tok.id for tok in cands] == wanted:
+                consumed, binding = cands, b
+                break
+    return consumed, binding
+
+
+# --------------------------------------------------------------------------- #
+# PhaseDriver — pluggable transition execution backend                        #
+# --------------------------------------------------------------------------- #
+
+class PhaseDriver(ABC):
+    """Pluggable backend for a Session — resolves phases and executes them.
+
+    Participates in the fire/tick lifecycle:
+
+        after_fire(inst)                       post-fire notification
+        before_tick(engine)                    advance current phase work
+        enrich_snapshot(snapshot) → snapshot   add backend-specific state
+
+    A backend supplies the devices commands are dispatched to, and reports
+    on whatever sits behind them. It has no say in what phases a transition
+    runs: those are declared by the net and resolved by `Phase.bind`.
+
+    `source_name` names what is behind the devices; the UI shows it beside
+    the phase count."""
+
+    source_name = "stand-ins"
+
+    def after_fire(self, inst: TransitionInstance) -> None:
+        pass
+
+    def before_tick(self, engine: PetriEngine) -> None:
+        """Per-tick work for a backend that needs it (e.g. pumping a
+        transport). No backend implements it today — world primitives used
+        to run here, and now nothing does."""
+        pass
+
+    def reset(self) -> None:
+        """Reset backend state so a subsequent simulation starts clean."""
+        pass
+
+    def log_state(self, engine: PetriEngine) -> None:
+        """Emit a human-readable status line (e.g. world state)."""
+        pass
+
+    def enrich_snapshot(self, snapshot: Dict[str, Any]) -> Dict[str, Any]:
+        return snapshot
+
+
+class NullBackend(PhaseDriver):
+    """No backend. The Session fills the registry with stand-ins, so commands
+    still dispatch and complete — they just actuate nothing."""
+
+
+class DeviceMonitor:
+    """Issues and awaits device commands for command-backed phases.
+
+    For every running instance whose current phase carries a `Phase.command`,
+    issues the command through the device registry and spawns a watcher that
+    completes (or fails) the phase when the command terminates. Live command
+    progress is surfaced to the snapshot.
+
+    `dispatch()` must be called with `session._lock` held whenever the engine
+    state may have started a new command phase (after a fire, after a pump
+    tick that fired via the scheduler, after a phase completion, after reset).
+    """
+
+    def __init__(self, session: "Session", registry: DeviceRegistry) -> None:
+        self.session = session
+        self.registry = registry
+        self._in_flight: Dict[str, "CommandHandle"] = {}
+        self._tasks: set[asyncio.Task] = set()
+
+    def dispatch(self) -> None:
+        engine = self.session.engine
+        for inst in engine.instances.values():
+            if inst.id in self._in_flight:
+                continue
+            if inst.state is not InstanceState.RUNNING:
+                continue
+            if inst.phase_index >= len(inst.phases):
+                continue
+            phase = inst.phases[inst.phase_index]
+            if phase.command is None:
+                continue
+            try:
+                device = self.registry.get(phase.command.device_id)
+                handle = device.issue(Command(phase.command.name, phase.command.args))
+            except DeviceError as e:
+                engine.fail(inst.id, str(e))
+                continue
+            self._in_flight[inst.id] = handle
+            task = asyncio.create_task(self._watch(inst.id, handle))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _watch(self, instance_id: str, handle: "CommandHandle") -> None:
+        result = await handle.wait()
+        async with self.session._lock:
+            self._in_flight.pop(instance_id, None)
+            inst = self.session.engine.instances.get(instance_id)
+            if inst is None or inst.state is not InstanceState.RUNNING:
+                return
+            if result.status is CommandStatus.SUCCEEDED:
+                self.session.engine.complete_phase(instance_id)
+            else:
+                self.session.engine.fail(
+                    instance_id, result.message or "command failed"
+                )
+            self.dispatch()
+            self.session._publish()
+
+    def progress(self, instance_id: str) -> Optional[float]:
+        handle = self._in_flight.get(instance_id)
+        return handle.progress() if handle is not None else None
+
+    def cancel_all(self) -> None:
+        for handle in self._in_flight.values():
+            handle.cancel()
+        self._in_flight.clear()
+        for task in list(self._tasks):
+            task.cancel()
+
+
+# --------------------------------------------------------------------------- #
+# Session state                                                               #
+# --------------------------------------------------------------------------- #
+
+@dataclass
+class SessionConfig:
+    scenarios: Dict[str, Path]
+    initial_scenario: str
+    layout_dir: Path = LAYOUT_DIR
+
+
+class Session:
+    """One running engine + auto-loop. Hot-swappable scenarios via `reset`.
+
+    A `PhaseDriver` plugs in to customise phase resolution and execution
+    (e.g. world model primitives, hardware I/O).  Defaults to engine-only.
+    """
+
+    def __init__(
+        self,
+        config: SessionConfig,
+        phase_driver: Optional[PhaseDriver] = None,
+        goal_override: bool = False,
+        parts: Optional[int] = None,
+        phase_driver_factory: Optional[Callable[[str], Optional[PhaseDriver]]] = None,
+    ) -> None:
+        self.config = config
+        self.scenario_id: str = config.initial_scenario
+        self.parts: Optional[int] = parts
+        # A per-scenario driver factory rebuilds the phase driver (e.g. the
+        # world model) whenever the scenario changes. Without one, the
+        # driver given at construction is reused across resets.
+        self.phase_driver_factory = phase_driver_factory
+        if phase_driver_factory is not None:
+            phase_driver = phase_driver_factory(self.scenario_id)
+        self.phase_driver: PhaseDriver = phase_driver or NullBackend()
+        self.goal_override: bool = bool(goal_override)
+        self.engine: PetriEngine = self._build_engine(self.scenario_id)
+        self.engine.set_goal_override(self.goal_override)
+        # Every configuration has a registry, so every configuration dispatches
+        # commands the same way. The phase driver supplies one when it has a
+        # backend (WorldPhaseDriver's simulated adapters); otherwise the net's
+        # declared requirements are filled with stand-ins.
+        self.device_registry: DeviceRegistry = self._registry_for_driver()
+        self.device_monitor: DeviceMonitor = DeviceMonitor(
+            self, self.device_registry
+        )
+        self._provision_devices()
+        self.scheduler_name = "round_robin"
+        self.scheduler: Scheduler = SCHEDULERS[self.scheduler_name]()
+        # Pump (server-side timer) is orthogonal across two booleans:
+        #   running         — the timer ticks the engine at `tick_ms`
+        #   with_scheduler  — each tick the scheduler also fires one
+        #                     enabled transition
+        # → (False, _)        nothing happens automatically
+        # → (True, False)     "Run": time advances, no transitions fire
+        # → (True, True)      "Auto": full simulation
+        # The pump is shared across all clients (this is a multi-user
+        # system: any subscriber sees the same engine state via SSE).
+        self.running = False
+        self.with_scheduler = True
+        self.tick_ms = 250
+        self.pump_error: Optional[str] = None
+        self._pump_task: Optional[asyncio.Task[None]] = None
+        self._lock = asyncio.Lock()
+        # Async push: each subscriber gets a queue with the latest snapshot.
+        self._subscribers: List[asyncio.Queue[Dict[str, Any]]] = []
+        # Stable per-process identity. Baked into every snapshot so a client
+        # can detect when the backend was restarted underneath it (SSE
+        # auto-reconnects; a fresh Session means counters/state were reset).
+        self.session_id: str = uuid.uuid4().hex
+
+    # ------------------------------------------------------------------ #
+    def _build_engine(self, scenario_id: str) -> PetriEngine:
+        if scenario_id not in self.config.scenarios:
+            raise UnknownScenario(f"unknown scenario: {scenario_id}")
+        net = load_scenario(self.config.scenarios[scenario_id])
+        override_source_parts(net, self.parts)
+        layouts = load_layout(scenario_id)
+        if layouts:
+            net = net.with_layout(layouts)
+        return PetriEngine(net)
+
+    def _registry_for_driver(self) -> DeviceRegistry:
+        """The driver's own registry, or stand-ins for the net's requirements.
+
+        A configuration with no device backend still gets a registry, so a
+        declared command phase is dispatched and completed through the same
+        DeviceMonitor as a simulated or real one — it simply actuates nothing.
+        """
+        registry = getattr(self.phase_driver, "registry", None)
+        if registry is not None:
+            return registry
+        return mock_registry(self.engine.net.devices)
+
+    def _provision_devices(self) -> None:
+        """Validate and bind the net's declared device requirements."""
+        if self.engine.net.devices:
+            provision(self.device_registry, self.engine.net.devices)
+
+    # ------------------------------------------------------------------ #
+    # Firing helpers with phase resolution                                #
+    # ------------------------------------------------------------------ #
+    def _fire_phased(
+        self,
+        t: Transition,
+        consumed: List[Token],
+        binding: Optional[Mapping[str, Token]] = None,
+    ) -> TransitionInstance:
+        """Resolve phases via driver, then fire engine.
+
+        Pass *binding* when the caller already has the engine's own binding
+        for these tokens; otherwise it is derived from them.
+        """
+        if binding is None:
+            binding = PetriEngine.binding_for(t, consumed)
+        inst = self.engine.fire(
+            t.id, [tok.id for tok in consumed],
+            phases=[p.bind(binding) for p in t.static_phases],
+        )
+        self.phase_driver.after_fire(inst)
+        return inst
+
+    # ------------------------------------------------------------------ #
+    # Subscriber fan-out                                                  #
+    # ------------------------------------------------------------------ #
+    def subscribe(self) -> asyncio.Queue[Dict[str, Any]]:
+        q: asyncio.Queue[Dict[str, Any]] = asyncio.Queue(maxsize=8)
+        q.put_nowait(self.snapshot())
+        self._subscribers.append(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[Dict[str, Any]]) -> None:
+        try:
+            self._subscribers.remove(q)
+        except ValueError:
+            pass
+
+    def _publish(self) -> None:
+        snap = self.snapshot()
+        for q in list(self._subscribers):
+            # Drop oldest if the consumer is too slow — never block.
+            if q.full():
+                try: q.get_nowait()
+                except asyncio.QueueEmpty: pass
+            try: q.put_nowait(snap)
+            except asyncio.QueueFull: pass
+
+    # ------------------------------------------------------------------ #
+    # Snapshot                                                            #
+    # ------------------------------------------------------------------ #
+    def snapshot(self) -> Dict[str, Any]:
+        s = self.engine.snapshot()
+        s = self.phase_driver.enrich_snapshot(s)
+        s["session_id"] = self.session_id
+        s["scenario"] = self.scenario_id
+        s["scheduler"] = self.scheduler_name
+        s["running"] = self.running
+        s["with_scheduler"] = self.with_scheduler
+        s["pump_error"] = self.pump_error
+        s["phases_from"] = self.phase_driver.source_name
+        # Backwards-compatible alias: clients that still read `auto`
+        # see it iff a full simulation pump is running.
+        s["auto"] = self.running and self.with_scheduler
+        s["tick_ms"] = self.tick_ms
+        for inst in s.get("instances", []):
+            if inst.get("phase_command"):
+                prog = self.device_monitor.progress(inst["id"])
+                if prog is not None:
+                    inst["command_progress"] = prog
+        s["devices"] = [
+            {
+                "id": d.id,
+                "provider": d.provider,
+                "bound": self.device_registry.is_bound(d.id),
+                "commands": sorted(d.supported_commands()),
+            }
+            for d in sorted(self.device_registry.devices(), key=lambda d: d.id)
+        ]
+        return s
+
+    # ------------------------------------------------------------------ #
+    # Mutation API (called from FastAPI route handlers under self._lock)  #
+    # ------------------------------------------------------------------ #
+    def reset(self, scenario_id: Optional[str] = None) -> Optional[str]:
+        """Reset the engine. Returns an optional note when a factory was
+        configured but could not build a driver for the new scenario (e.g.
+        --world given but the net has no `world:` block)."""
+        self.device_monitor.cancel_all()
+        note: Optional[str] = None
+        if scenario_id is not None:
+            self.scenario_id = scenario_id
+            if self.phase_driver_factory is not None:
+                driver = self.phase_driver_factory(self.scenario_id)
+                if driver is None:
+                    note = (
+                        f"scenario {scenario_id!r} has no world: block — "
+                        f"ignoring --world (dispatching to stand-ins)"
+                    )
+                self.phase_driver = driver or NullBackend()
+        self.phase_driver.reset()
+        self.engine = self._build_engine(self.scenario_id)
+        self.engine.set_goal_override(self.goal_override)
+        # The driver rebuilt its world; re-read its (fresh) registry, or build
+        # fresh stand-ins for the new scenario's requirements.
+        self.device_registry = self._registry_for_driver()
+        self.device_monitor.registry = self.device_registry
+        self._provision_devices()
+        self.pump_error = None
+        return note
+
+    def set_scheduler(self, name: str) -> None:
+        if name not in SCHEDULERS:
+            raise ValueError(f"unknown scheduler: {name}")
+        self.scheduler_name = name
+        self.scheduler = SCHEDULERS[name]()
+
+
+# --------------------------------------------------------------------------- #
+# Pump loop                                                                    #
+# --------------------------------------------------------------------------- #
+#
+# One server-side timer per Session. While `running` is true the loop ticks
+# the engine at `tick_ms`, optionally also asking the scheduler to fire one
+# enabled transition each tick. Splitting the two responsibilities means
+# clients can advance time (e.g. to satisfy a min_age dwell guard) without
+# provoking the scheduler to fire other transitions.
+#
+# This is a multi-user system: every connected client observes the same
+# pump via the SSE stream; toggling Run / Auto from one tab affects all.
+
+def _step_once(session: "Session") -> None:
+    """One pump iteration: optionally fire a scheduled transition, then tick."""
+    if session.with_scheduler:
+        choice = session.scheduler.choose(session.engine.enabled_transitions())
+        if choice is not None:
+            t, consumed = choice
+            try:
+                session._fire_phased(t, consumed)
+            except RuntimeError:
+                logger.warning(
+                    "pump tried to fire %s but it was no longer enabled "
+                    "(likely raced with a manual fire)", t.id,
+                )
+    session.phase_driver.before_tick(session.engine)
+    session.engine.tick()
+    session.phase_driver.log_state(session.engine)
+    session.device_monitor.dispatch()
+
+
+def _is_idle(session: "Session") -> bool:
+    """Pump can stop autonomously only when nothing is happening AND
+    nothing further could happen via the scheduler.
+
+    Tick-only Run mode is deliberately not idle-sensitive: it is a
+    shared clock that should keep advancing until the user stops it, so
+    transitions fired later can progress automatically.
+    """
+    if not session.with_scheduler:
+        return False
+    eng = session.engine
+    running = any(i.state.value == "running" for i in eng.instances.values())
+    if running:
+        return False
+    return not eng.enabled_transitions()
+
+
+async def pump_loop(session: "Session") -> None:
+    try:
+        while session.running:
+            async with session._lock:
+                try:
+                    _step_once(session)
+                except Exception:
+                    session.pump_error = traceback.format_exc()
+                    logger.error(
+                        "pump crashed at tick %d:\n%s",
+                        session.engine.clock, session.pump_error,
+                    )
+                    session.running = False
+                if _is_idle(session):
+                    session.running = False
+                session._publish()
+                if not session.running:
+                    return
+            await asyncio.sleep(session.tick_ms / 1000.0)
+    except asyncio.CancelledError:
+        pass
+
+
+async def stop_pump(session: "Session") -> None:
+    session.running = False
+    task = session._pump_task
+    if task is not None:
+        task.cancel()
+        try:
+            await task
+        except BaseException:
+            pass
+        session._pump_task = None
+

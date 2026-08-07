@@ -94,7 +94,7 @@ def build_driver(
     """Compose build_world + build_registry into a WorldPhaseDriver.
 
     Imported lazily: WorldPhaseDriver lives in world.server_driver, which
-    depends on petri.server, which depends on petri.scenarios, which imports
+    depends on petri.runtime, which depends on petri.scenarios, which imports
     this module — a module-level import here would cycle.
     """
     from world.server_driver import WorldPhaseDriver

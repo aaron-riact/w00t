@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from petri.engine import PetriEngine, TransitionInstance
 from petri.net import Phase, Transition
-from petri.server import PhaseDriver
+from petri.runtime import PhaseDriver
 from petri.tokens import Token
 from device.base import DeviceRegistry
 from world.factory import DEFAULT_WORLD_SPEC, build_registry
