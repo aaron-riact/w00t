@@ -876,6 +876,28 @@ def test_session_provisions_world_driver_registry():
     assert phases[0].command is not None
 
 
+def test_session_rejects_bad_input_without_http_exceptions():
+    """A Session is driven headless as well as over HTTP, so its errors are
+    plain Python exceptions — only the route knows what a status code is."""
+    from petri.scenarios import list_scenarios
+    from petri.server import Session, SessionConfig, UnknownScenario
+
+    config = SessionConfig(scenarios=dict(list_scenarios()),
+                           initial_scenario="machine_tending")
+    session = Session(config)
+
+    with pytest.raises(UnknownScenario):
+        session.reset("no_such_scenario")
+    with pytest.raises(ValueError):
+        session.set_scheduler("no_such_scheduler")
+
+
+def test_routes_still_translate_session_errors(client):
+    """...and the routes keep translating them to the same status codes."""
+    assert client.post("/api/reset", json={"scenario": "nope"}).status_code == 404
+    assert client.post("/api/scheduler", json={"name": "nope"}).status_code == 400
+
+
 def test_snapshot_lists_devices_with_provider():
     """The snapshot exposes provisioned devices (id, provider, bound,
     commands) so the UI can label simulated vs real adapters."""

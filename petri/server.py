@@ -52,6 +52,14 @@ SCHEDULERS: Dict[str, type[Scheduler]] = {
 }
 
 
+class UnknownScenario(LookupError):
+    """A scenario id that is not in the session's catalogue.
+
+    A plain exception rather than an HTTPException: the Session is driven
+    headless as well as over HTTP, and only the route knows what a 404 is.
+    """
+
+
 def _resolve_binding(
     engine: PetriEngine, t: Transition, token_ids: Optional[List[str]] = None,
 ) -> tuple[List[Token], dict]:
@@ -335,7 +343,7 @@ class Session:
     # ------------------------------------------------------------------ #
     def _build_engine(self, scenario_id: str) -> PetriEngine:
         if scenario_id not in self.config.scenarios:
-            raise HTTPException(404, f"unknown scenario: {scenario_id}")
+            raise UnknownScenario(f"unknown scenario: {scenario_id}")
         net = load_scenario(self.config.scenarios[scenario_id])
         override_source_parts(net, self.parts)
         layouts = load_layout(scenario_id)
@@ -473,7 +481,7 @@ class Session:
 
     def set_scheduler(self, name: str) -> None:
         if name not in SCHEDULERS:
-            raise HTTPException(400, f"unknown scheduler: {name}")
+            raise ValueError(f"unknown scheduler: {name}")
         self.scheduler_name = name
         self.scheduler = SCHEDULERS[name]()
 
@@ -744,7 +752,10 @@ def create_app(
         session: Session = app.state.session
         await stop_pump(session)
         async with session._lock:
-            note = session.reset(req.scenario)
+            try:
+                note = session.reset(req.scenario)
+            except UnknownScenario as e:
+                raise HTTPException(404, str(e))
             session._publish()
             resp: Dict[str, Any] = {"status": "accepted"}
             if note:
@@ -754,7 +765,10 @@ def create_app(
     @app.post("/api/scheduler")
     async def set_scheduler(req: SchedulerRequest) -> Dict[str, Any]:
         session: Session = app.state.session
-        session.set_scheduler(req.name)
+        try:
+            session.set_scheduler(req.name)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         session._publish()
         return {"status": "accepted"}
 
