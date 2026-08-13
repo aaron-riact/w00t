@@ -720,3 +720,23 @@ def test_load_rejects_a_literal_device_that_is_not_declared(tmp_path: Path) -> N
             devices="  gripper1: [grasp]\n",
             phase="{command: {device: arm, name: moveL}}",
         ))
+
+
+def test_override_source_parts_keeps_merge_views_in_sync() -> None:
+    """The override goes through Place.add/remove — the sole maintainers of
+    merge views — so a merge over `source` sees the new stock, not the
+    tokens the YAML shipped with."""
+    from petri import Flow, MergeNode, consume, emit
+    from petri.scenarios import override_source_parts
+
+    f = Flow()
+    f.place("source"); f.place("other"); f.place("dst")
+    f.net.add_merge(MergeNode("m", inputs=("source", "other")))
+    f.transition("take", consume=[consume("m", "x")], produce=[emit("dst", "x")])
+    net = f.build()
+    net.places["source"].add(Token(data={"label": "OLD"}))
+
+    override_source_parts(net, 3)
+
+    assert [t.data["label"] for t in net.places["source"].tokens] == ["P1", "P2", "P3"]
+    assert sorted(t.data["label"] for t in net.merges["m"].tokens) == ["P1", "P2", "P3"]

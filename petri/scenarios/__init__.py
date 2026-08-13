@@ -268,10 +268,13 @@ def override_source_parts(net: PetriNet, parts: Optional[int]) -> None:
     src = net.places.get("source")
     if src is None:
         return
-    src.tokens = [
-        Token(data=MappingProxyType({"label": f"P{i+1}", "state": "raw"}))
-        for i in range(parts)
-    ]
+    # Through the marking API: Place.add/remove are the sole maintainers of
+    # merge views and the capacity check — assigning src.tokens directly
+    # left any merge over `source` staring at the old tokens.
+    for tok in list(src.tokens):
+        src.remove(tok)
+    for i in range(parts):
+        src.add(Token(data=MappingProxyType({"label": f"P{i+1}", "state": "raw"})))
 
 
 # --------------------------------------------------------------------------- #
