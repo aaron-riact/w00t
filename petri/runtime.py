@@ -147,6 +147,13 @@ class DeviceMonitor:
             except DeviceError as e:
                 engine.fail(inst.id, str(e))
                 continue
+            if handle.status() is CommandStatus.FAILED:
+                # Refused at issue (precondition): nothing moved, so there
+                # is nothing to watch — and nothing to latch below.
+                result = handle.result()
+                engine.fail(inst.id,
+                            result.message if result else "command refused")
+                continue
             # Latch only what the device accepted — a refused command never
             # moved anything, so it must not appear as the device's state.
             self._last[phase.command.device_id] = command

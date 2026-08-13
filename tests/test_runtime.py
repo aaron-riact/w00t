@@ -304,6 +304,46 @@ def test_a_refused_command_does_not_latch():
     assert monitor.last_command("arm") is None
 
 
+def test_a_command_refused_at_issue_fails_the_instance_and_never_latches():
+    """A precondition refusal returns a FAILED handle without raising.
+    dispatch must treat it like the raising path: fail the instance right
+    there, and never latch the command as 'what the device accepted'."""
+    from device.base import DeviceRegistry
+    from device.world import ArmDevice
+    from petri.builder import Flow, consume, emit
+    from petri.engine import PetriEngine
+    from petri.net import DeviceCommand, Phase
+    from petri.runtime import DeviceMonitor
+    from petri.tokens import Token
+    from world import CNC, World
+
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "mv",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("mv", command=DeviceCommand(
+            "arm", "moveL", {"target": "nowhere"}))],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("mv")
+
+    registry = DeviceRegistry()
+    registry.register(ArmDevice(World(cnc=CNC())))
+
+    class _EngineOnly:
+        engine = eng
+
+    monitor = DeviceMonitor(_EngineOnly(), registry)
+    monitor.dispatch()
+
+    assert inst.state.value == "failed"
+    assert "unknown target" in inst.error
+    assert monitor.last_command("arm") is None
+
+
 def test_reset_forgets_the_previous_run_s_commands():
     from petri import headless
 
