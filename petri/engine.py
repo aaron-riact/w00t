@@ -139,6 +139,7 @@ class PetriEngine:
         self._goal_rule_idx: Optional[int] = None
         self._goal_override: bool = False
         self._validate_goals()
+        self._sync_goal()
         self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
 
     # ------------------------------------------------------------------ #
@@ -200,6 +201,9 @@ class PetriEngine:
         }
 
     def _record_event(self, event: Event) -> Event:
+        # Every marking change flows through here — the one point where the
+        # goal latch may move, so the frame below captures the synced state.
+        self._sync_goal()
         self.events.append(event)
         self._pending_events.append(event.to_dict())
         self._history.append(self._capture_history_frame())
@@ -340,27 +344,29 @@ class PetriEngine:
     def _sync_goal(self) -> None:
         """Latch the goal from the decision table, or expire it.
 
-        Consult the table only when no goal is active (first match wins).
-        A latched goal clears when its own rule's `when` stops holding —
-        trigger-expiry — so the next consultation re-derives from the new
-        state. `_goal_override` bypasses gating but not latching.
+        Runs on mutation (`_record_event`), never on a read: which
+        transitions are enabled must not depend on how many times the
+        state has been observed. Expiry and re-latch happen in one call —
+        a latched goal clears when its own rule's `when` stops holding
+        (trigger-expiry), and the table is then consulted immediately
+        (first match wins), so one mutation converges to the new goal.
+        `_goal_override` bypasses gating but not latching.
         """
         if not self.net.goals:
             self._goal = None
             self._goal_rule_idx = None
             return
+        if self._goal is not None and self._goal_rule_idx is not None:
+            rule = self.net.goals[self._goal_rule_idx]
+            if not self._check_condition_str(rule.when, {}):
+                self._goal = None
+                self._goal_rule_idx = None
         if self._goal is None:
             for idx, rule in enumerate(self.net.goals):
                 if self._check_condition_str(rule.when, {}):
                     self._goal = rule.goal
                     self._goal_rule_idx = idx
                     break
-            return
-        if self._goal_rule_idx is not None:
-            rule = self.net.goals[self._goal_rule_idx]
-            if not self._check_condition_str(rule.when, {}):
-                self._goal = None
-                self._goal_rule_idx = None
 
     @property
     def goal(self) -> Optional[str]:
@@ -475,7 +481,6 @@ class PetriEngine:
     def enabled_transitions(
         self,
     ) -> List[Tuple[Transition, List[Tuple[List[Token], Dict[str, Token]]]]]:
-        self._sync_goal()
         return [
             (t, bindings)
             for t in self.net.transitions.values()

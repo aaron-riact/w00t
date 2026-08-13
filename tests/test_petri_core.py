@@ -2544,6 +2544,35 @@ def test_goal_table_consulted_only_when_no_goal_latched() -> None:
     assert [t.id for t, _ in eng.enabled_transitions()] == ["move"]
 
 
+def test_reading_enabled_transitions_does_not_move_the_goal_latch() -> None:
+    """Reads are reads: which transitions are enabled must not depend on how
+    many times the state has been observed. When one mutation expires a rule
+    and another rule now holds, the latch converges in that mutation — two
+    identical reads afterwards see the identical enabled set."""
+    f = Flow()
+    f.place("src"); f.place("alt"); f.place("dst")
+    f.transition("ta", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="@goal A")
+    f.transition("tb", consume=[consume("alt", "y")], produce=[emit("dst", "y")],
+                 condition="@goal B")
+    net = f.build()
+    net.goals = [
+        GoalRule(when="src", goal="A"),
+        GoalRule(when="alt", goal="B"),
+    ]
+    net.places["src"].add(Token(kind="part"))
+    net.places["alt"].add(Token(kind="part"))
+    eng = PetriEngine(net)
+    assert eng.goal == "A"
+
+    eng.fire("ta")                     # consumes src → rule A expires, B holds
+    assert eng.goal == "B"             # converged in the mutation itself
+    first = [t.id for t, _ in eng.enabled_transitions()]
+    second = [t.id for t, _ in eng.enabled_transitions()]
+    assert first == second == ["tb"]
+    assert eng.goal == "B"
+
+
 def test_goal_override_bypasses_gate_but_not_latch() -> None:
     net = _goal_net()
     net.places["src"].add(Token(kind="part"))
