@@ -111,7 +111,7 @@ function _updateButtonStates() {
   $("scheduler").disabled = disabled;
   $("scenarioPicker").disabled = disabled;
   for (const btn of document.querySelectorAll(".firelist button, #detailsBody .actions button")) {
-    btn.disabled = disabled;
+    btn.disabled = disabled || btn.dataset.deviceOwned === "1";
   }
 }
 
@@ -1314,11 +1314,17 @@ function updateRunningItem(li, inst, s) {
     `total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}`;
   const btn = li.querySelector("button");
   if (inst.phase_command) {
+    // The device owns this phase's completion; the row's button is a
+    // status, not a control. Marked so _updateButtonStates keeps it
+    // disabled when it re-enables everything on connection state.
     btn.textContent = "device ▸";
+    btn.dataset.deviceOwned = "1";
     btn.disabled = true;
     btn.className = "btn small";
   } else {
     btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
+    delete btn.dataset.deviceOwned;
+    btn.disabled = !state._sseConnected;
     btn.className = "btn small" + (isManual ? " primary" : "");
   }
   li.querySelector(".bar").style.width = `${pct}%`;
