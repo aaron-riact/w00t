@@ -201,10 +201,18 @@ def _after_run(w):
     MachineDevice(w).issue(Command("run"))
 
 
+def _run_trust(w, real=True):
+    """The barrier check as its caller will make it: the paths come from
+    the device that owns the command, never from a separate table."""
+    m = MachineDevice(w)
+    return trust_error(w, real=real, command_name="run",
+                       paths=m.precondition_paths(Command("run")))
+
+
 def test_trust_blocks_real_on_derived():
     w = ready_cnc()
     _after_run(w)
-    err = trust_error(w, real=True, command_name="run")
+    err = _run_trust(w)
     assert err is not None
     assert "machining" in err
 
@@ -212,30 +220,67 @@ def test_trust_blocks_real_on_derived():
 def test_trust_never_blocks_simulated():
     w = ready_cnc()
     _after_run(w)
-    assert trust_error(w, real=False, command_name="run") is None
+    assert _run_trust(w, real=False) is None
 
 
 def test_observe_unlocks():
     w = ready_cnc()
     _after_run(w)
     mark_observed(w, "cnc", "machining")
-    assert trust_error(w, real=True, command_name="run") is None
+    assert _run_trust(w) is None
 
 
 def test_override_unlocks_and_logs():
     w = ready_cnc()
     _after_run(w)
     override(w, "cnc", "machining", reason="operator verified")
-    assert trust_error(w, real=True, command_name="run") is None
+    assert _run_trust(w) is None
     assert w.overrides[("cnc", "machining")] == "operator verified"
 
 
 def test_trust_blocks_grasp_on_derived_arm_position():
     w = World(cnc=CNC(), station=Vise("vS", part=Part("p1", PartState.RAW)))
     ArmDevice(w).issue(Command("moveJ", {"target": "cnc"}))
-    err = trust_error(w, real=True, command_name="grasp")
+    g = GripperDevice("gripper1", w)
+    err = trust_error(w, real=True, command_name="grasp",
+                      paths=g.precondition_paths(Command("grasp")))
     assert err is not None
     assert "arm." in err
+
+
+def test_gripper_paths_name_their_own_jaw():
+    w = World(cnc=CNC())
+    paths = GripperDevice("gripper2", w).precondition_paths(Command("grasp"))
+    assert ("arm", "gripper2") in paths
+    assert ("arm", "gripper1") not in paths
+
+
+def test_fork_move_consults_the_supports():
+    """A fork move transfers a vise, so its paths include the fork and every
+    support it could touch; a plain move consults only the arm."""
+    w = World(cnc=CNC())
+    arm = ArmDevice(w)
+    plain = set(arm.precondition_paths(Command("moveL", {"target": "cnc"})))
+    fork = set(arm.precondition_paths(
+        Command("moveL", {"target": "cnc", "tcp": "fork"})))
+    assert ("station",) not in plain
+    assert {("arm", "fork"), ("station",),
+            ("cnc", "bay1"), ("cnc", "bay2")} <= fork
+
+
+def test_fork_transfer_marks_the_support_derived():
+    """The transfer moves a vise on or off a support — the trust barrier
+    must see that support as simulated state, not just the fork."""
+    w = World(cnc=CNC(bay1=Vise("vA")))
+    arm = ArmDevice(w)
+
+    handle = arm.issue(Command("moveL", {"target": "cnc", "tcp": "fork"}))
+    assert handle.status() is CommandStatus.SUCCEEDED
+    assert provenance_of(w, "cnc", "bay1") is DERIVED
+
+    handle = arm.issue(Command("moveL", {"target": "station", "tcp": "fork"}))
+    assert handle.status() is CommandStatus.SUCCEEDED
+    assert provenance_of(w, "station") is DERIVED
 
 
 def test_timed_command_whose_effect_raises_fails_instead_of_hanging():

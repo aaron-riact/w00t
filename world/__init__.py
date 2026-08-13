@@ -143,32 +143,23 @@ def override(w: World, *path: str, reason: str) -> None:
     w.overrides[path] = reason
 
 
-def precondition_paths(command_name: str) -> tuple:
-    """State paths a command's preconditions consult, for the trust barrier."""
-    if command_name == "run":
-        return (("cnc", "machining"), ("cnc", "door"), ("cnc", "chuck"),
-                ("cnc", "bay1"), ("cnc", "bay2"))
-    if command_name in ("door", "chuck"):
-        return (("cnc", "machining"),)
-    if command_name in ("moveJ", "moveL"):
-        return (("arm", "state"), ("arm", "position"))
-    if command_name in ("grasp", "release"):
-        return (("arm", "state"), ("arm", "position"), ("station",),
-                ("source",), ("output",), ("arm", "gripper1"),
-                ("arm", "gripper2"))
-    return ()
-
-
-def trust_error(w: World, *, real: bool, command_name: str) -> str | None:
+def trust_error(
+    w: World, *, real: bool, command_name: str,
+    paths: tuple[tuple[str, ...], ...],
+) -> str | None:
     """Why a *real* command may not proceed, or None if it may.
 
     Simulated commands are never blocked. A real command is blocked if any
     of its precondition paths is derived and not overridden. Unlock: observe
     the state (`mark_observed`), or override it explicitly (`override`).
+
+    `paths` come from the device that owns the command — each adapter
+    declares them beside its refusal logic (`Device.precondition_paths`),
+    so there is no second, hand-mirrored table here to fall out of sync.
     """
     if not real:
         return None
-    for path in precondition_paths(command_name):
+    for path in paths:
         if provenance_of(w, *path) is DERIVED and path not in w.overrides:
             return (
                 f"{command_name} depends on derived state "

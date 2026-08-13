@@ -348,21 +348,23 @@ def test_run_precondition_error_reports_blocking_path():
 
 def test_trust_error_only_blocks_real_devices():
     w = World(cnc=CNC())
+    paths = (("cnc", "door"),)
     mark_derived(w, "cnc", "door")
-    msg = trust_error(w, real=True, command_name="run")
+    msg = trust_error(w, real=True, command_name="run", paths=paths)
     assert msg is not None
-    assert trust_error(w, real=False, command_name="run") is None
+    assert trust_error(w, real=False, command_name="run", paths=paths) is None
     mark_observed(w, "cnc", "door")
-    assert trust_error(w, real=True, command_name="run") is None
+    assert trust_error(w, real=True, command_name="run", paths=paths) is None
     mark_derived(w, "cnc", "door")
     override(w, "cnc", "door", reason="verified by sight")
-    assert trust_error(w, real=True, command_name="run") is None
+    assert trust_error(w, real=True, command_name="run", paths=paths) is None
 
 
 def test_trust_error_ignores_paths_not_in_preconditions():
     w = World(cnc=CNC())
     mark_derived(w, "cnc", "part_count")
-    assert trust_error(w, real=True, command_name="run") is None
+    assert trust_error(w, real=True, command_name="run",
+                       paths=(("cnc", "door"),)) is None
 
 
 def test_advance_parts_ages_bay_parts():

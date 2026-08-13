@@ -63,11 +63,25 @@ class WorldDevice(Device):
         self._progress_steps = max(1, progress_steps)
         self._tasks = {}
 
+    #: State paths each command's preconditions consult, keyed by command
+    #: name and declared beside the refusal logic that reads them — the
+    #: trust barrier asks the device (`precondition_paths`), so there is
+    #: no second, hand-mirrored table to fall out of sync.
+    PRECONDITION_PATHS: dict = {}
+
     # ------------------------------------------------------------------ #
     # Subclass hooks                                                      #
     # ------------------------------------------------------------------ #
     def precondition_error(self, command: Command) -> Optional[str]:
         return None
+
+    def precondition_paths(self, command: Command) -> tuple:
+        """State paths this command's preconditions consult.
+
+        Overridden where the set depends on the command's arguments or the
+        device instance (which gripper, whether a move rides the fork).
+        """
+        return tuple(self.PRECONDITION_PATHS.get(command.name, ()))
 
     def begin(self, command: Command) -> None:
         """Start a command's observable effect (e.g. machining while running)."""
@@ -144,6 +158,13 @@ class WorldDevice(Device):
 class MachineDevice(WorldDevice):
     """The CNC. run is timed; door/chuck are trivial flips."""
 
+    PRECONDITION_PATHS = {
+        "run": (("cnc", "machining"), ("cnc", "door"), ("cnc", "chuck"),
+                ("cnc", "bay1"), ("cnc", "bay2")),
+        "door": (("cnc", "machining"),),
+        "chuck": (("cnc", "machining"),),
+    }
+
     def __init__(self, world: World, **kwargs) -> None:
         super().__init__("machine", MACHINE_CAPABILITIES, world, **kwargs)
 
@@ -200,9 +221,20 @@ class ArmDevice(WorldDevice):
     FORK_TCP = "fork"
     DEFAULT_TCPS = frozenset({FORK_TCP, "gripper1", "gripper2"})
 
+    _MOVE_PATHS = (("arm", "state"), ("arm", "position"))
+    #: A fork move also transfers a vise, so its effect consults the fork
+    #: and every support the vise could come from or go to.
+    _FORK_PATHS = _MOVE_PATHS + (
+        ("arm", "fork"), ("station",), ("cnc", "bay1"), ("cnc", "bay2"))
+
     def __init__(self, world: World, *, tcps=None, **kwargs) -> None:
         super().__init__("arm", ARM_CAPABILITIES, world, **kwargs)
         self.tcps = frozenset(self.DEFAULT_TCPS if tcps is None else tcps)
+
+    def precondition_paths(self, command: Command) -> tuple:
+        if command.args.get("tcp") == self.FORK_TCP:
+            return self._FORK_PATHS
+        return self._MOVE_PATHS
 
     def precondition_error(self, command: Command) -> Optional[str]:
         target = ARM_TARGETS.get(command.args.get("target", ""))
@@ -264,6 +296,15 @@ class ArmDevice(WorldDevice):
         else:
             step(w, PlaceVise())
         mark_derived(w, "arm", "fork")
+        # The transfer also moved a vise on or off a support — that support
+        # is now simulated state too. At the CNC both bays are marked: which
+        # one the vise used is the sim's choice, and over-marking only makes
+        # the barrier stricter.
+        if w.arm.position is ArmPos.STATION:
+            mark_derived(w, "station")
+        else:
+            mark_derived(w, "cnc", "bay1")
+            mark_derived(w, "cnc", "bay2")
 
 
 class GripperDevice(WorldDevice):
@@ -286,6 +327,13 @@ class GripperDevice(WorldDevice):
             raise ValueError(f"unknown gripper device {device_id!r}")
         super().__init__(device_id, GRIPPER_CAPABILITIES, world, **kwargs)
         self.gripper = int(device_id[-1])
+
+    def precondition_paths(self, command: Command) -> tuple:
+        base = (("arm", "state"), ("arm", "position"),
+                ("arm", f"gripper{self.gripper}"))
+        if command.name == "grasp":
+            return base + (("station",), ("source",))
+        return base + (("station",), ("output",))
 
     def precondition_error(self, command: Command) -> Optional[str]:
         w = self.world
