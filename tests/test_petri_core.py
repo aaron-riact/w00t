@@ -961,6 +961,52 @@ def test_phase_serializes_command_in_to_dict() -> None:
     assert "command" not in plain_t.to_dict()["phases"][0]
 
 
+def test_fail_returns_a_merge_consumed_token_to_its_input_place() -> None:
+    """Failure compensation must return a token consumed through a merge to
+    the concrete input place it came from — the merge is only a view."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("dst")
+    f.net.add_merge(MergeNode("m", inputs=("a", "b")))
+    f.transition(
+        "work",
+        consume=[consume("m", "x")],
+        produce=[emit("dst", "x")],
+        static_phases=[Phase("run", 2)],
+    )
+    tok = Token()
+    f.net.places["b"].add(tok)
+    eng = PetriEngine(f.build())
+    inst = eng.fire("work")
+    assert len(f.net.places["b"].tokens) == 0
+    eng.fail(inst.id, "device refused")
+    assert inst.state.value == "failed"
+    assert [t.id for t in f.net.places["b"].tokens] == [tok.id]
+    assert len(f.net.places["a"].tokens) == 0
+    assert [t.id for t in f.net.merges["m"].tokens] == [tok.id]
+
+
+def test_fail_refuses_a_finished_instance() -> None:
+    """A DONE instance already produced its outputs — failing it would
+    duplicate its consumed tokens back into the marking."""
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition(
+        "work",
+        consume=[consume("src", "x")],
+        produce=[emit("dst", "x")],
+        static_phases=[Phase("run", 1)],
+    )
+    f.net.places["src"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("work")
+    eng.tick()
+    assert inst.state.value == "done"
+    with pytest.raises(RuntimeError, match="not running"):
+        eng.fail(inst.id, "too late")
+    assert len(f.net.places["src"].tokens) == 0
+    assert len(f.net.places["dst"].tokens) == 1
+
+
 def test_merge_consumption_appears_in_snapshot_immediately() -> None:
     """When an async transition fires from a merge, the snapshot taken
     immediately after fire shows: the instance present, the consumed

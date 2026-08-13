@@ -6,7 +6,7 @@ completion time. There are no callbacks: scenarios are pure data.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from itertools import product
 from types import MappingProxyType
@@ -63,6 +63,9 @@ class TransitionInstance:
     transition_id: str
     binding: Dict[str, Token]
     consumed: List[Token]
+    # The concrete place each consumed token came from (a merge arc resolves
+    # to one of its inputs) — where a failure compensation returns it.
+    consumed_from: List[str] = field(default_factory=list)
     state: InstanceState = InstanceState.RUNNING
     phases: Tuple[Phase, ...] = ()
     phase_index: int = 0
@@ -148,17 +151,22 @@ class PetriEngine:
             return merge.tokens
         return self.net.places[place_id].tokens
 
-    def _consume_from_place(self, place_id: str, token: Token) -> None:
-        """Remove *token* from the owning place (resolving merges)."""
+    def _consume_from_place(self, place_id: str, token: Token) -> str:
+        """Remove *token* from the owning place (resolving merges).
+
+        Returns the concrete place the token was removed from — for an arc
+        on a merge that is one of the merge's inputs, and it is where a
+        failure compensation must return the token.
+        """
         merge = self.net.merges.get(place_id)
         if merge is None:
             self.net.places[place_id].remove(token)
-            return
+            return place_id
         for pid in merge.inputs:
             p = self.net.places[pid]
             if any(t.id == token.id for t in p.tokens):
                 p.remove(token)  # Place.remove also cleans merge view
-                return
+                return pid
         raise RuntimeError(
             f"token {token.id} not found in any input of merge {place_id}"
         )
@@ -507,14 +515,17 @@ class PetriEngine:
                     f"requested binding {wanted} is not enabled for '{transition_id}'"
                 )
 
-        for arc, tok in zip(t.consume, consumed):
+        consumed_from = [
             self._consume_from_place(arc.place, tok)
+            for arc, tok in zip(t.consume, consumed)
+        ]
 
         inst = TransitionInstance(
             id=uuid.uuid4().hex[:8],
             transition_id=t.id,
             binding=dict(binding),
             consumed=list(consumed),
+            consumed_from=consumed_from,
             phases=inst_phases,
             started_at=self.clock,
         )
@@ -646,13 +657,16 @@ class PetriEngine:
 
     def fail(self, instance_id: str, reason: str) -> None:
         inst = self.instances[instance_id]
+        if inst.state is not InstanceState.RUNNING:
+            # A DONE instance already produced its outputs; compensating it
+            # would duplicate the consumed tokens back into the marking.
+            raise RuntimeError(f"instance '{instance_id}' is not running")
         inst.state = InstanceState.FAILED
         inst.error = reason
         inst.finished_at = self.clock
-        # Compensate: return consumed tokens to their original places.
-        t = self.net.transitions[inst.transition_id]
-        for arc, tok in zip(t.consume, inst.consumed):
-            self.net.places[arc.place].add(tok)
+        # Compensate: return consumed tokens to the places they came from.
+        for pid, tok in zip(inst.consumed_from, inst.consumed):
+            self.net.places[pid].add(tok)
         self._record_event(Event(
             type="transition_failed",
             t=self.clock,
