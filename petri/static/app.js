@@ -55,7 +55,7 @@ const _post = async (url, body) => {
 };
 
 const api = {
-  fire:     (id, tokenIds)     => _post("/api/fire", { transition_id: id, token_ids: tokenIds }),
+  fire:     (id)               => _post("/api/fire", { transition_id: id }),
   tick:     ()                 => _post("/api/tick"),
   step:     ()                 => _post("/api/step"),
   reset:    (scenario)         => _post("/api/reset", scenario ? { scenario } : {}),
@@ -174,6 +174,16 @@ function _isArcHidden(arc) {
       || (state.resState >= 2 && arc.is_resource);
 }
 
+// The set of transition ids that render inside a macro box rather than as
+// standalone nodes.
+function _macroChildIds(net) {
+  const ids = new Set();
+  for (const m of (net.macro_transitions || [])) {
+    for (const cid of m.children) ids.add(cid);
+  }
+  return ids;
+}
+
 // Return the macro id that owns *tid*, or null if *tid* is not a macro child.
 function _macroOf(net, tid) {
   for (const m of (net.macro_transitions || [])) {
@@ -196,16 +206,10 @@ function _pulseFromEvents(s) {
       _accumulatedMaxSeq = ev.seq;
     }
     if (ev.type === "transition_fired") {
-      const consumed = ev.payload.consumed || [];
-      // Build composite matching synthHeldComposite so animated token
-      // and eventual held token are visually identical.
-      const parts = {};
-      let pi = 0;
-      for (const tok of consumed) {
-        const sub = tok.parts && Object.keys(tok.parts).length ? tok.parts : { [`_${pi++}`]: tok };
-        for (const [role, p] of Object.entries(sub)) parts[role] = p;
-      }
-      const animTok = { id: `anim:${ev.payload.instance_id}`, kind: "held", data: {}, parts };
+      // Same composite shape as the held token, so the animated token and
+      // the eventual held token are visually identical.
+      const animTok = synthComposite(
+        ev.payload.consumed, `anim:${ev.payload.instance_id}`);
       _pendingHeld.add(ev.payload.instance_id);
       let arcCount = 0;
       const done = () => {
@@ -323,8 +327,7 @@ function pulseArc(arc) {
   const src = nodeOf(state.live.net, arc.src);
   const dst = nodeOf(state.live.net, arc.dst);
   if (!src || !dst) return;
-  const [x1, y1] = arcEndpoints(src, dst, true);
-  const [x2, y2] = arcEndpoints(dst, src, false);
+  const [x1, y1, x2, y2] = arcEndpoints(src, dst);
   const len = Math.hypot(x2 - x1, y2 - y1);
   if (len < 1) return;
   const line = document.createElementNS(SVG_NS, "line");
@@ -349,8 +352,7 @@ function animateTokenAlongArc(arc, tokData, s, onDone) {
   const src = nodeOf(s.net, arc.src);
   const dst = nodeOf(s.net, arc.dst);
   if (!src || !dst) return false;
-  const [x1, y1] = arcEndpoints(src, dst, true);
-  const [x2, y2] = arcEndpoints(dst, src, false);
+  const [x1, y1, x2, y2] = arcEndpoints(src, dst);
   const len = Math.hypot(x2 - x1, y2 - y1);
   if (len < 1) return false;
   const g = document.createElementNS(SVG_NS, "g");
@@ -566,11 +568,7 @@ function _updateMerges(s) {
 
 
 function _buildTransitions(s) {
-  // Collect macro child IDs so we skip building standalone elements for them
-  const macroChildIds = new Set();
-  for (const m of (s.net.macro_transitions || [])) {
-    for (const cid of m.children) macroChildIds.add(cid);
-  }
+  const macroChildIds = _macroChildIds(s.net);
   const trG = $("transitions");
   for (const t of s.net.transitions) {
     if (macroChildIds.has(t.id)) continue;
@@ -602,11 +600,7 @@ function _buildTransitions(s) {
 
 function _updateTransitions(s) {
   const trG = $("transitions");
-  // Skip macro children (they render inside macro boxes)
-  const macroChildIds = new Set();
-  for (const m of (s.net.macro_transitions || [])) {
-    for (const cid of m.children) macroChildIds.add(cid);
-  }
+  const macroChildIds = _macroChildIds(s.net);
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
   const runningByTr = new Map();
   const failedByTr  = new Set();
@@ -1113,14 +1107,18 @@ function tokenTooltip(tok) {
 // consumed top-level token is unpacked into its own parts (if any) so
 // the resulting bubble shows one slice per real subject (e.g. part,
 // robot, cnc) rather than a top-level + duplicates.
-function synthHeldComposite(inst) {
+function synthComposite(consumed, id) {
   const parts = {};
   let i = 0;
-  for (const tok of (inst.consumed || [])) {
+  for (const tok of (consumed || [])) {
     const sub = tok.parts && Object.keys(tok.parts).length ? tok.parts : { [`_${i++}`]: tok };
     for (const [role, p] of Object.entries(sub)) parts[role] = p;
   }
-  return { id: `held:${inst.id}`, kind: "held", data: {}, parts };
+  return { id, kind: "held", data: {}, parts };
+}
+
+function synthHeldComposite(inst) {
+  return synthComposite(inst.consumed, `held:${inst.id}`);
 }
 
 function nodeOf(net, id) {
@@ -1252,45 +1250,35 @@ function renderTransitionList(s) {
     }
   }
 
+  // One skeleton per row kind; create and kind-change share it, and the
+  // per-snapshot update fills the blanks.
+  function buildRow(li, item) {
+    li.dataset.itemKind = item.kind;
+    if (item.kind === "inst") {
+      li.className = "running";
+      li.innerHTML =
+        `<div><span class="label"></span> <span class="meta"></span></div>` +
+        `<div class="actions"><button class="btn small" data-action="complete" data-iid="${item.inst.id}"></button></div>` +
+        `<div class="progress"><div class="bar"></div></div>`;
+    } else {
+      li.className = "enabled";
+      li.innerHTML =
+        `<div><span class="label"></span> <span class="meta"></span></div>` +
+        `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}">Fire ▸</button></div>`;
+    }
+  }
+
+  function updateRow(li, item) {
+    if (item.kind === "inst") updateRunningItem(li, item.inst, s);
+    else updateEnabledItem(li, item.en, s);
+  }
+
   _renderList(ul, items,
     item => item.key,
+    (li, item) => { buildRow(li, item); updateRow(li, item); },
     (li, item) => {
-      li.dataset.itemKind = item.kind;
-      if (item.kind === "inst") {
-        const inst = item.inst;
-        li.className = "running";
-        li.innerHTML =
-          `<div><span class="label"></span> <span class="meta"></span></div>` +
-          `<div class="actions"><button class="btn small" data-action="complete" data-iid="${inst.id}"></button></div>` +
-          `<div class="progress"><div class="bar"></div></div>`;
-        updateRunningItem(li, inst, s);
-      } else {
-        li.className = "enabled";
-        li.innerHTML =
-          `<div><span class="label"></span> <span class="meta"></span></div>` +
-          `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}">Fire ▸</button></div>`;
-        updateEnabledItem(li, item.en, s);
-      }
-    },
-    (li, item) => {
-      if (li.dataset.itemKind !== item.kind) {
-        li.dataset.itemKind = item.kind;
-        if (item.kind === "inst") {
-          const inst = item.inst;
-          li.className = "running";
-          li.innerHTML =
-            `<div><span class="label"></span> <span class="meta"></span></div>` +
-            `<div class="actions"><button class="btn small" data-action="complete" data-iid="${inst.id}"></button></div>` +
-            `<div class="progress"><div class="bar"></div></div>`;
-        } else {
-          li.className = "enabled";
-          li.innerHTML =
-            `<div><span class="label"></span> <span class="meta"></span></div>` +
-            `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}">Fire ▸</button></div>`;
-        }
-      }
-      if (item.kind === "inst") { updateRunningItem(li, item.inst, s); }
-      else { updateEnabledItem(li, item.en, s); }
+      if (li.dataset.itemKind !== item.kind) buildRow(li, item);
+      updateRow(li, item);
     },
   );
 }
@@ -1351,7 +1339,7 @@ function renderWorld(s) {
     if (!v) return `<span class="tag vise-empty">−</span>`;
     const cls = v.part ? `vise-${v.part.toLowerCase()}` : "vise-empty";
     const txt = v.part ? `${v.id}:${v.part}` : `${v.id}`;
-    return `<span class="tag ${cls}">${txt}</span>`;
+    return `<span class="tag ${cls}">${escapeHTML(txt)}</span>`;
   }
 
   body.innerHTML = `
@@ -1566,7 +1554,7 @@ function renderResources(s) {
       + (busy ? " busy" : "")
       + (manualSet.has(tok.resource_id) ? " manual" : "");
     li.title = `${tok.resource_type}: ${tok.resource_id}` + (busy ? " (busy)" : " (free)");
-    li.innerHTML = `<span class="swatch"></span><span>${tok.resource_id}</span>`;
+    li.innerHTML = `<span class="swatch"></span><span>${escapeHTML(tok.resource_id)}</span>`;
     li.addEventListener("click", () => selectNode("resource", tok.resource_id));
     list.appendChild(li);
   }
@@ -1597,7 +1585,7 @@ function drawEvents(events) {
       || JSON.stringify(e.payload).slice(0, 60);
     li.innerHTML =
       `<span class="t">#${seq}</span>` +
-      `<span><span class="k">${e.type}</span> ${escapeHTML(detail)}</span>`;
+      `<span><span class="k">${escapeHTML(e.type)}</span> ${escapeHTML(detail)}</span>`;
     li.addEventListener("click", () => scrubTo(seq + 1));
     ev.appendChild(li);
   }
@@ -1625,10 +1613,10 @@ function renderDetails(s) {
     title.textContent = `Place — ${p.label}`;
     body.innerHTML =
       `<dl>` +
-      `<dt>id</dt><dd>${p.id}</dd>` +
+      `<dt>id</dt><dd>${escapeHTML(p.id)}</dd>` +
       `<dt>capacity</dt><dd>${p.capacity ?? "∞"}</dd>` +
       `<dt>tokens</dt><dd>${toks.length}</dd>` +
-      (p.resource_pool ? `<dt>pool</dt><dd>${p.resource_pool}</dd>` : "") +
+      (p.resource_pool ? `<dt>pool</dt><dd>${escapeHTML(p.resource_pool)}</dd>` : "") +
       `</dl>` +
       `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre>`;
   } else if (sel.kind === "merge") {
@@ -1638,8 +1626,8 @@ function renderDetails(s) {
     title.textContent = `Merge — ${m.label}`;
     body.innerHTML =
       `<dl>` +
-      `<dt>id</dt><dd>${m.id}</dd>` +
-      `<dt>inputs</dt><dd>${m.inputs.join(", ")}</dd>` +
+      `<dt>id</dt><dd>${escapeHTML(m.id)}</dd>` +
+      `<dt>inputs</dt><dd>${escapeHTML(m.inputs.join(", "))}</dd>` +
       `<dt>tokens</dt><dd>${toks.length}</dd>` +
       `</dl>` +
       `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre>`;
@@ -1651,8 +1639,8 @@ function renderDetails(s) {
     title.textContent = `Transition — ${t.label}`;
     body.innerHTML =
       `<dl>` +
-      `<dt>id</dt><dd>${t.id}</dd>` +
-      (inst ? `<dt>instance</dt><dd>${inst.id}</dd>` : "") +
+      `<dt>id</dt><dd>${escapeHTML(t.id)}</dd>` +
+      (inst ? `<dt>instance</dt><dd>${escapeHTML(inst.id)}</dd>` : "") +
       `</dl>` +
       phaseStripHtml(t, inst, s) +
       (inst && inst.phase_command ? deviceCardHtml(s, inst) : "");
@@ -2028,21 +2016,10 @@ async function init() {
     const kind = node.getAttribute("data-kind");
     const id   = node.getAttribute("data-id");
 
-    if (kind === "transition") {
-      const s = viewState();
-      if (!s) return;
-      const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-      const runningTr = new Set((s.instances || [])
-        .filter(i => i.state === "running").map(i => i.transition_id));
-      const enabled = enabledIds.has(id) && !runningTr.has(id);
-      const canFire = enabled && state.scrubFrame === null && state._sseConnected;
-      if (canFire) {
-        fireTransition(id);
-      } else {
-        selectNode("transition", id);
-      }
-    } else if (kind === "macro-child") {
-      const tid = node.getAttribute("data-tid");
+    if (kind === "transition" || kind === "macro-child") {
+      // A macro child carries its transition id separately; otherwise the
+      // two behave identically.
+      const tid = kind === "macro-child" ? node.getAttribute("data-tid") : id;
       const s = viewState();
       if (!s) return;
       const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));

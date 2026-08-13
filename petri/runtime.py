@@ -377,9 +377,6 @@ class Session:
         s["with_scheduler"] = self.with_scheduler
         s["pump_error"] = self.pump_error
         s["phases_from"] = self.phase_driver.source_name
-        # Backwards-compatible alias: clients that still read `auto`
-        # see it iff a full simulation pump is running.
-        s["auto"] = self.running and self.with_scheduler
         s["tick_ms"] = self.tick_ms
         for inst in s.get("instances", []):
             if inst.get("phase_command"):
