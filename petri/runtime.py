@@ -207,7 +207,7 @@ class DeviceMonitor:
             if inst is None or inst.state is not InstanceState.RUNNING:
                 return
             if result is not None and result.status is CommandStatus.SUCCEEDED:
-                self.session.engine.complete_phase(instance_id)
+                self.session.engine.complete_command_phase(instance_id)
             else:
                 message = result.message if result is not None else ""
                 self.session.engine.fail(instance_id, message or "command failed")

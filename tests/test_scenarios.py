@@ -40,7 +40,7 @@ def _drive_to_completion(eng: PetriEngine, sched, max_ticks: int = 2000) -> int:
         for inst in list(eng.instances.values()):
             if (inst.state.value == "running"
                     and inst.phases[inst.phase_index].command is not None):
-                eng.complete_phase(inst.id)
+                eng.complete_command_phase(inst.id)
         running = any(i.state.value == "running" for i in eng.instances.values())
         if choice is None and not running:
             quiet += 1

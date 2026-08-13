@@ -785,9 +785,9 @@ def test_manual_phase_blocks_until_complete_phase_call() -> None:
     assert inst.state.value == "done"
 
 
-def test_command_phase_stalls_on_tick_and_completes_via_complete_phase() -> None:
+def test_command_phase_stalls_on_tick_and_completes_via_command_completion() -> None:
     """A device-command phase stalls on tick (like manual) and advances
-    only via an explicit complete_phase call (the DeviceMonitor's job)."""
+    only via complete_command_phase (the DeviceMonitor's job)."""
     f = Flow()
     f.place("a"); f.place("b")
     f.transition(
@@ -804,9 +804,49 @@ def test_command_phase_stalls_on_tick_and_completes_via_complete_phase() -> None
         eng.tick()                      # ticks do nothing — device gate
     assert inst.state.value == "running"
     assert inst.phase_remaining == -1
-    eng.complete_phase(inst.id)         # device finished
+    eng.complete_command_phase(inst.id)  # device finished
     assert inst.state.value == "done"
     assert len(f.net.places["b"].tokens) == 1
+
+
+def test_operator_cannot_complete_a_command_phase() -> None:
+    """The device owns a command phase's completion — complete_phase (the
+    operator's verb) must refuse it, or a click advances the net past
+    hardware that is still moving."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("cut", 2, command=DeviceCommand("machine", "run"))],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("machine")
+    with pytest.raises(RuntimeError, match="device-owned"):
+        eng.complete_phase(inst.id)
+    assert inst.phase_index == 0
+    assert inst.state.value == "running"
+
+
+def test_command_completion_refuses_a_non_command_phase() -> None:
+    """A device completion answers the command phase it was issued for; on
+    any other phase it would advance work the device never did."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("confirm", manual=True)],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("machine")
+    with pytest.raises(RuntimeError, match="not on a command phase"):
+        eng.complete_command_phase(inst.id)
+    assert inst.state.value == "running"
 
 
 def test_command_phase_is_not_instant_completed() -> None:
@@ -825,7 +865,7 @@ def test_command_phase_is_not_instant_completed() -> None:
     inst = eng.fire("machine")
     assert inst.state.value == "running"
     assert len(f.net.places["b"].tokens) == 0
-    eng.complete_phase(inst.id)
+    eng.complete_command_phase(inst.id)
     assert inst.state.value == "done"
 
 

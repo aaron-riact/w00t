@@ -573,10 +573,37 @@ class PetriEngine:
         return self.clock
 
     def complete_phase(self, instance_id: str) -> None:
-        """Operator-confirms the current phase finished."""
+        """Operator-confirms the current phase finished.
+
+        Refuses a command-backed phase: the device running the command owns
+        its completion (`complete_command_phase`), and an operator confirm
+        while hardware moves would advance the net past reality.
+        """
         inst = self.instances[instance_id]
         if inst.state is not InstanceState.RUNNING:
             raise RuntimeError(f"instance '{instance_id}' is not running")
+        phase = inst.phases[inst.phase_index]
+        if phase.command is not None:
+            raise RuntimeError(
+                f"phase '{phase.name}' of instance '{instance_id}' is "
+                f"device-owned; it completes when its command does"
+            )
+        self._advance_or_complete(inst)
+
+    def complete_command_phase(self, instance_id: str) -> None:
+        """The device reports its command finished — advance past it.
+
+        Requires the current phase to carry a command: if the instance is
+        on any other phase, the command this call answers is not the one
+        the net is waiting on, and advancing would skip a phase.
+        """
+        inst = self.instances[instance_id]
+        if inst.state is not InstanceState.RUNNING:
+            raise RuntimeError(f"instance '{instance_id}' is not running")
+        if inst.phases[inst.phase_index].command is None:
+            raise RuntimeError(
+                f"instance '{instance_id}' is not on a command phase"
+            )
         self._advance_or_complete(inst)
 
     def _advance_or_complete(self, inst: TransitionInstance) -> None:
