@@ -1495,28 +1495,28 @@ def test_merge_marking_shows_in_snapshot() -> None:
     assert kinds == {"a", "b"}
 
 
-def test_snapshot_includes_recent_events() -> None:
-    """Each snapshot carries only events since the previous snapshot."""
+def test_drain_events_hands_over_each_delta_once() -> None:
+    """The publisher drains deltas; a snapshot is a pure read that must not
+    steal them (a GET or a new subscriber would rob the SSE stream)."""
     f = Flow()
     f.place("a"); f.place("b")
     f.transition("t", consume=[consume("a", "x")], produce=[emit("b", "x")])
     f.net.places["a"].add(Token("part"))
     eng = PetriEngine(f.build())
 
-    snap = eng.snapshot()
-    assert snap["events"] == []  # no events before firing
+    assert eng.drain_events() == []
 
     eng.fire("t")
     snap = eng.snapshot()
-    assert len(snap["events"]) == 1
-    assert snap["events"][0]["type"] == "transition_fired"
-    assert snap["events"][0]["payload"]["transition_id"] == "t"
+    assert snap["events"] == []          # reading is not consuming
+    pending = eng.drain_events()
+    assert [e["type"] for e in pending] == ["transition_fired"]
+    assert pending[0]["payload"]["transition_id"] == "t"
+    assert eng.drain_events() == []      # handed over exactly once
 
     eng.tick()
-    snap = eng.snapshot()
-    assert len(snap["events"]) == 1                   # only the new tick's event
-    assert snap["events"][0]["type"] == "transition_completed"
-    assert snap["events"][0]["payload"]["transition_id"] == "t"
+    pending = eng.drain_events()
+    assert [e["type"] for e in pending] == ["transition_completed"]
 
 
 def test_merge_is_not_a_real_place() -> None:

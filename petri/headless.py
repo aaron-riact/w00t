@@ -82,11 +82,7 @@ async def run(
 
 
 def summarise(session: Session, out: TextIO = sys.stdout) -> None:
-    """Print the marking the run came to rest on.
-
-    Reads the places directly rather than through `engine.snapshot()`, which
-    drains the pending-event buffer the SSE stream feeds on.
-    """
+    """Print the marking the run came to rest on."""
     engine = session.engine
     print(f"\n  tick {engine.clock} · {len(engine.events)} events "
           f"· phases from {session.phase_driver.source_name}", file=out)

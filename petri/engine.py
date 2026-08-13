@@ -807,9 +807,19 @@ class PetriEngine:
             for t, bindings in self.enabled_transitions()
         ]
 
-    def snapshot(self) -> Dict[str, Any]:
+    def drain_events(self) -> List[Dict[str, Any]]:
+        """Hand over the events recorded since the last drain.
+
+        One consumer owns this — the Session's publish fan-out, which
+        attaches the delta to the snapshot it broadcasts. Everything else
+        reads `snapshot()`, which is a pure read: a GET or a second
+        subscriber must not steal deltas from the stream.
+        """
         pending = self._pending_events
         self._pending_events = []
+        return pending
+
+    def snapshot(self) -> Dict[str, Any]:
         return {
             "tick": self.clock,
             "net": self.net.to_dict(),
@@ -822,7 +832,9 @@ class PetriEngine:
             ],
             "enabled": self._enabled_snapshot(),
             "event_count": len(self.events),
-            "events": pending,
+            # Event deltas are attached by the publisher (`drain_events`);
+            # a snapshot is a pure read and carries none of its own.
+            "events": [],
             "manual_resources": sorted(self.manual_resources),
             "goal": self._goal,
             "goal_override": self._goal_override,

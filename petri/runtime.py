@@ -377,12 +377,17 @@ class Session:
             pass
 
     def _publish(self) -> None:
+        # The publisher is the event-delta buffer's one consumer: drain even
+        # with nobody listening, or the buffer grows for the life of a
+        # headless run.
+        pending = self.engine.drain_events()
         # Building a snapshot is the expensive part, and progress events now
         # publish several times per command. With nobody listening (a headless
         # run, or a server with no browser open) there is nothing to build for.
         if not self._subscribers:
             return
         snap = self.snapshot()
+        snap["events"] = pending
         for q in list(self._subscribers):
             # Drop oldest if the consumer is too slow — never block.
             if q.full():
