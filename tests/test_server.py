@@ -431,54 +431,6 @@ def test_default_phase_driver_preserves_behaviour(client):
         pytest.fail("pick never completed")
 
 
-def test_custom_phase_driver_after_fire_called(app):
-    """after_fire is called with the instance after engine.fire()."""
-    from petri.server import PhaseDriver, NullBackend
-
-    calls: list = []
-
-    class TrackingDriver(NullBackend):
-        def after_fire(self, inst):
-            calls.append(("after_fire", inst.id, inst.state))
-
-    app.state.session = app.state.session.__class__(
-        app.state.session.config,
-        phase_driver=TrackingDriver(),
-    )
-
-    with TestClient(app) as client:
-        r = client.post("/api/fire", json={"transition_id": "pick"}).json()
-        inst_id = r["instance_id"]
-
-    assert len(calls) == 1
-    assert calls[0][0] == "after_fire"
-    assert calls[0][1] == inst_id
-
-
-def test_custom_phase_driver_before_tick_called(app):
-    """before_tick is called each time the engine ticks."""
-    from petri.server import NullBackend
-
-    call_count = 0
-
-    class TrackingDriver(NullBackend):
-        def before_tick(self, engine):
-            nonlocal call_count
-            call_count += 1
-
-    app.state.session = app.state.session.__class__(
-        app.state.session.config,
-        phase_driver=TrackingDriver(),
-    )
-
-    with TestClient(app) as client:
-        client.post("/api/tick")
-        client.post("/api/tick")
-        client.post("/api/tick")
-
-    assert call_count == 3
-
-
 def test_custom_phase_driver_enrich_snapshot(app):
     """enrich_snapshot adds extra keys to the state response."""
     from petri.server import NullBackend
@@ -502,19 +454,16 @@ def test_create_app_accepts_phase_driver():
     """create_app accepts and wires in a custom PhaseDriver."""
     from petri.server import create_app, NullBackend
 
-    calls: list = []
-
     class TestDriver(NullBackend):
-        def before_tick(self, engine):
-            calls.append("tick")
+        def enrich_snapshot(self, snapshot):
+            snapshot["custom"] = True
+            return snapshot
 
     app = create_app(scenario="machine_tending", phase_driver=TestDriver())
-    assert app.state.session.phase_driver is not None
     assert isinstance(app.state.session.phase_driver, TestDriver)
 
     with TestClient(app) as client:
-        client.post("/api/tick")
-    assert calls == ["tick"]
+        assert client.get("/api/state").json()["custom"] is True
 
 
 def test_create_app_accepts_goal_override():
@@ -1348,7 +1297,7 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     from petri.server import PhaseDriver, Session, SessionConfig, pump_loop
 
     class ExplodingDriver(PhaseDriver):
-        def before_tick(self, engine):
+        def log_state(self, engine):
             raise AssertionError("boom: no vise at station")
 
     scenarios = dict(list_scenarios())

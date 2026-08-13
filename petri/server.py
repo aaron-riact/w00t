@@ -193,7 +193,6 @@ def create_app(
         """
         session: Session = app.state.session
         async with session._lock:
-            session.phase_driver.before_tick(session.engine)
             session.engine.tick()
             session.phase_driver.log_state(session.engine)
             # A tick can finish a timed phase and land on a command phase;

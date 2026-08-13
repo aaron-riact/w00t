@@ -55,31 +55,18 @@ class UnknownScenario(LookupError):
 # --------------------------------------------------------------------------- #
 
 class PhaseDriver(ABC):
-    """Pluggable backend for a Session — resolves phases and executes them.
+    """Pluggable backend for a Session.
 
-    Participates in the fire/tick lifecycle:
-
-        after_fire(inst)                       post-fire notification
-        before_tick(engine)                    advance current phase work
-        enrich_snapshot(snapshot) → snapshot   add backend-specific state
-
-    A backend supplies the devices commands are dispatched to, and reports
-    on whatever sits behind them. It has no say in what phases a transition
-    runs: those are declared by the net and resolved by `Phase.bind`.
+    A backend supplies the devices commands are dispatched to
+    (`registry`), and reports on whatever sits behind them
+    (`enrich_snapshot`, `log_state`). It has no say in what phases a
+    transition runs: those are declared by the net and bound by the
+    engine at fire time.
 
     `source_name` names what is behind the devices; the UI shows it beside
     the phase count."""
 
     source_name = "stand-ins"
-
-    def after_fire(self, inst: TransitionInstance) -> None:
-        pass
-
-    def before_tick(self, engine: PetriEngine) -> None:
-        """Per-tick work for a backend that needs it (e.g. pumping a
-        transport). No backend implements it today — world primitives used
-        to run here, and now nothing does."""
-        pass
 
     def reset(self) -> None:
         """Reset backend state so a subsequent simulation starts clean."""
@@ -333,15 +320,13 @@ class Session:
     def fire(
         self, transition_id: str, token_ids: Optional[List[str]] = None,
     ) -> TransitionInstance:
-        """Fire through the engine, then notify the phase driver.
+        """Fire through the engine.
 
         The engine resolves the binding and binds the phases itself; a
         stale `token_ids` (its tokens already consumed) raises rather than
         silently firing a different binding.
         """
-        inst = self.engine.fire(transition_id, token_ids)
-        self.phase_driver.after_fire(inst)
-        return inst
+        return self.engine.fire(transition_id, token_ids)
 
     # ------------------------------------------------------------------ #
     # Subscriber fan-out                                                  #
@@ -483,7 +468,6 @@ def _step_once(session: "Session") -> None:
                     "pump tried to fire %s but it was no longer enabled "
                     "(likely raced with a manual fire)", t.id,
                 )
-    session.phase_driver.before_tick(session.engine)
     session.engine.tick()
     session.phase_driver.log_state(session.engine)
     session.device_monitor.dispatch()
