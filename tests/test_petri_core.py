@@ -869,6 +869,80 @@ def test_command_phase_is_not_instant_completed() -> None:
     assert inst.state.value == "done"
 
 
+def test_later_manual_phase_blocks_instant_completion() -> None:
+    """A zero-duration first phase must not let fire() skip a manual phase
+    further down the list — the operator confirmation is the point."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[Phase("prep", 0), Phase("confirm", manual=True)],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("machine")
+    assert inst.state.value == "running"
+    assert len(f.net.places["b"].tokens) == 0
+    eng.tick()                          # prep (0) done → enter manual
+    for _ in range(20):
+        eng.tick()
+    assert inst.state.value == "running"
+    eng.complete_phase(inst.id)
+    assert inst.state.value == "done"
+    assert len(f.net.places["b"].tokens) == 1
+
+
+def test_later_command_phase_blocks_instant_completion() -> None:
+    """Same for a zero-duration command phase after a zero prep phase:
+    the device decides when it is done, never fire()."""
+    f = Flow()
+    f.place("a"); f.place("b")
+    f.transition(
+        "machine",
+        consume=[consume("a", "x")],
+        produce=[emit("b", "x")],
+        static_phases=[
+            Phase("prep", 0),
+            Phase("cut", 0, command=DeviceCommand("machine", "run")),
+        ],
+    )
+    f.net.places["a"].add(Token())
+    eng = PetriEngine(f.build())
+    inst = eng.fire("machine")
+    assert inst.state.value == "running"
+    eng.tick()                          # prep (0) done → enter command
+    assert inst.phase_index == 1
+    for _ in range(20):
+        eng.tick()
+    assert inst.state.value == "running"
+    eng.complete_command_phase(inst.id)
+    assert inst.state.value == "done"
+
+
+def test_gated_resource_blocks_instant_completion() -> None:
+    """An operator-gated resource stalls ticks; fire()'s instant path must
+    respect the same gate."""
+    f = Flow()
+    f.place("a"); f.place("b"); f.place("free")
+    f.transition(
+        "use",
+        consume=[consume("a", "x"), consume("free", "r")],
+        produce=[emit("b", "x"), emit("free", "r", is_return=True)],
+        static_phases=[Phase("run", 0)],
+    )
+    f.net.places["a"].add(Token())
+    ResourcePool(f.net.places["free"], "cnc").create(["CNC_A"])
+    eng = PetriEngine(f.build())
+    eng.set_manual_resource("CNC_A", True)
+    inst = eng.fire("use")
+    assert inst.state.value == "running"
+    eng.set_manual_resource("CNC_A", False)
+    eng.tick()
+    assert inst.state.value == "done"
+
+
 def test_phase_serializes_command_in_to_dict() -> None:
     f = Flow()
     f.place("a"); f.place("b")

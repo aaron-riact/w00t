@@ -532,9 +532,12 @@ class PetriEngine:
                 "phase": inst_phases[0].name,
             },
         ))
-        if (sum(0 if p.manual else p.duration for p in inst_phases) == 0
-                and not inst_phases[0].manual
-                and inst_phases[0].command is None):
+        # Instant completion only when nothing anywhere in the phase list
+        # needs time, an operator, a device, or a gated resource — a later
+        # manual/command phase is still a gate, not a zero duration.
+        if (all(not p.manual and p.command is None and p.duration <= 0
+                for p in inst_phases)
+                and not self._is_resource_gated(inst)):
             self._complete(inst)
         return inst
 
