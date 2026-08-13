@@ -283,6 +283,11 @@ class Session:
         # can detect when the backend was restarted underneath it (SSE
         # auto-reconnects; a fresh Session means counters/state were reset).
         self.session_id: str = uuid.uuid4().hex
+        # Engine generation, bumped by reset(). This is a multi-user system:
+        # any client can reset, and every other client's event log, SVG and
+        # animations derive from the generation that just died — the id lets
+        # them notice and start fresh, exactly as they do for a new session.
+        self.generation: int = 0
 
     # ------------------------------------------------------------------ #
     def _build_engine(self, scenario_id: str) -> PetriEngine:
@@ -373,6 +378,7 @@ class Session:
         s = self.engine.snapshot()
         s = self.phase_driver.enrich_snapshot(s)
         s["session_id"] = self.session_id
+        s["generation"] = self.generation
         s["scenario"] = self.scenario_id
         s["scheduler"] = self.scheduler_name
         s["running"] = self.running
@@ -434,6 +440,7 @@ class Session:
         self.device_monitor = DeviceMonitor(self, self.device_registry)
         self._provision_devices()
         self.pump_error = None
+        self.generation += 1
         return note
 
     def set_scheduler(self, name: str) -> None:

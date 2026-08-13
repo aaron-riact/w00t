@@ -122,6 +122,17 @@ def test_complete_phase_dispatches_the_command_phase_it_advances_onto(
         assert cmd is not None and cmd["name"] == "run"
 
 
+def test_reset_bumps_the_generation_every_client_can_see(client):
+    """Reset is shared state in a multi-user system. session_id survives a
+    reset (same process), so the snapshot needs a generation id for other
+    clients to notice their derived view just died."""
+    before = client.get("/api/state").json()
+    client.post("/api/reset", json={})
+    after = client.get("/api/state").json()
+    assert after["session_id"] == before["session_id"]
+    assert after["generation"] == before["generation"] + 1
+
+
 def test_fire_with_stale_token_ids_is_a_conflict_not_a_substitution(client):
     """token_ids whose tokens are gone (or never existed) must 409 — never
     silently fire whichever binding happens to be first."""

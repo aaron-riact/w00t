@@ -161,6 +161,11 @@ function _resetTransientView() {
   _lastEventSeq = -1;
   _pendingHeld.clear();
   _pendingProduced.clear();
+  // Device standing-state memory: a cancelled command must not survive a
+  // reset as a held "done · 100%" bar, nor a TCP chip from the old run.
+  _cmdSeen.clear();
+  _cmdDone.clear();
+  _tcpSeen.clear();
   state._svgBuilt = false;
 }
 
@@ -1882,13 +1887,16 @@ function connectSSE() {
   sse.addEventListener("state", (msg) => {
     state._sseConnected = true;
     const snap = JSON.parse(msg.data);
-    // Backend restarted underneath us (new process, counters reset). The
-    // event log, animations and SVG structure all derive from the old
-    // generation — drop them and render the fresh snapshot from scratch.
-    if (state.sessionId && snap.session_id !== state.sessionId) {
+    // Backend restarted underneath us (new process), or any client reset
+    // the shared engine (generation bumped). The event log, animations and
+    // SVG structure all derive from the generation that just died — drop
+    // them and render the fresh snapshot from scratch.
+    if ((state.sessionId && snap.session_id !== state.sessionId)
+        || (state.generation != null && snap.generation !== state.generation)) {
       _resetTransientView();
     }
     state.sessionId = snap.session_id;
+    state.generation = snap.generation;
     state.live = snap;
     // Re-apply any uncommitted drag positions so SSE does not snap nodes back.
     if (state.pendingLayout) {
