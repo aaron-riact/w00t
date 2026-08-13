@@ -998,7 +998,11 @@ function deviceCardHtml(s, inst) {
   if (!cmd) return "";
   const dev = (s.devices || []).find(d => d.id === cmd.device);
   const pct = Math.round((inst.command_progress ?? 0) * 100);
-  const bound = dev ? (dev.bound ? "bound" : "unbound") : "not provisioned";
+  const bound = dev
+    ? (dev.bound
+        ? { text: "bound", title: `Bound to the cell's ${dev.id} — when the plan says ${dev.id}, this is the device.` }
+        : { text: "unbound", title: "Not bound — the cell's plan doesn't talk about this device." })
+    : { text: "not provisioned", title: "The plan names a device that isn't here." };
   return `<div class="device-card">`
     + `<div class="device-head">`
     + `<span class="tag">${escapeHTML(cmd.device)}</span>`
@@ -1008,7 +1012,7 @@ function deviceCardHtml(s, inst) {
     + (Object.keys(cmd.args || {}).length
         ? `<pre class="device-args">${escapeHTML(JSON.stringify(cmd.args))}</pre>` : "")
     + `<div class="progress"><div class="bar" style="width:${pct}%"></div></div>`
-    + `<div class="device-status">${inst.state} · ${pct}% · ${bound}</div>`
+    + `<div class="device-status">${inst.state} · ${pct}% · <span title="${escapeHTML(bound.title)}">${escapeHTML(bound.text)}</span></div>`
     + (inst.error ? `<div class="device-error">${escapeHTML(inst.error)}</div>` : "")
     + `</div>`;
 }
@@ -1482,8 +1486,8 @@ function renderDevices(s) {
   body.innerHTML = devs.map(d => {
     const act = busy.get(d.id);
     const status = d.bound
-      ? `<span class="dev-status bound">● bound</span>`
-      : `<span class="dev-status unbound">○ unbound</span>`;
+      ? `<span class="dev-status bound" title="Bound to the cell's ${escapeHTML(d.id)} — when the plan says ${escapeHTML(d.id)}, this is the device.">● bound</span>`
+      : `<span class="dev-status unbound" title="Not bound — the cell's plan doesn't talk about this device.">○ unbound</span>`;
     const caps = (d.commands || []).map(c =>
       `<span class="cap">${escapeHTML(c)}</span>`).join("");
     const activity = activityHtml(d, act, now);
