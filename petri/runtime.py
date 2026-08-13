@@ -19,11 +19,10 @@ import uuid
 from abc import ABC
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .layout import LAYOUT_DIR, load_layout
-from .net import Transition
 from .scenarios import load_scenario, override_source_parts
 from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
 from .tokens import Token
@@ -49,28 +48,6 @@ class UnknownScenario(LookupError):
     A plain exception rather than an HTTPException: the Session is driven
     headless as well as over HTTP, and only the route knows what a 404 is.
     """
-
-
-def _resolve_binding(
-    engine: PetriEngine, t: Transition, token_ids: Optional[List[str]] = None,
-) -> tuple[List[Token], dict]:
-    """Resolve transition *t*'s first (or matching) enabled binding.
-
-    Returns ``(consumed, binding)`` the same way ``engine.fire`` would
-    pick them internally.  Exists so the phase driver can inspect the
-    binding *before* the engine consumes the tokens.
-    """
-    bindings = engine.enabled_bindings(t)
-    if not bindings:
-        raise RuntimeError(f"transition '{t.id}' is not enabled")
-    consumed, binding = bindings[0]
-    if token_ids is not None:
-        wanted = list(token_ids)
-        for cands, b in bindings:
-            if [tok.id for tok in cands] == wanted:
-                consumed, binding = cands, b
-                break
-    return consumed, binding
 
 
 # --------------------------------------------------------------------------- #
@@ -339,25 +316,18 @@ class Session:
             provision(self.device_registry, self.engine.net.devices)
 
     # ------------------------------------------------------------------ #
-    # Firing helpers with phase resolution                                #
+    # Firing                                                              #
     # ------------------------------------------------------------------ #
-    def _fire_phased(
-        self,
-        t: Transition,
-        consumed: List[Token],
-        binding: Optional[Mapping[str, Token]] = None,
+    def fire(
+        self, transition_id: str, token_ids: Optional[List[str]] = None,
     ) -> TransitionInstance:
-        """Resolve phases via driver, then fire engine.
+        """Fire through the engine, then notify the phase driver.
 
-        Pass *binding* when the caller already has the engine's own binding
-        for these tokens; otherwise it is derived from them.
+        The engine resolves the binding and binds the phases itself; a
+        stale `token_ids` (its tokens already consumed) raises rather than
+        silently firing a different binding.
         """
-        if binding is None:
-            binding = PetriEngine.binding_for(t, consumed)
-        inst = self.engine.fire(
-            t.id, [tok.id for tok in consumed],
-            phases=[p.bind(binding) for p in t.static_phases],
-        )
+        inst = self.engine.fire(transition_id, token_ids)
         self.phase_driver.after_fire(inst)
         return inst
 
@@ -493,7 +463,7 @@ def _step_once(session: "Session") -> None:
         if choice is not None:
             t, consumed = choice
             try:
-                session._fire_phased(t, consumed)
+                session.fire(t.id, [tok.id for tok in consumed])
             except RuntimeError:
                 logger.warning(
                     "pump tried to fire %s but it was no longer enabled "

@@ -32,7 +32,7 @@ from .layout import compress_layout, load_layout, save_layout
 from .scenarios import dump_scenario, list_scenarios, load_scenario
 from .runtime import (
     PhaseDriver, Session, SessionConfig, UnknownScenario,
-    _resolve_binding, _step_once, pump_loop, stop_pump,
+    _step_once, pump_loop, stop_pump,
 )
 # Re-exported for callers that still reach for these through the server.
 from .runtime import DeviceMonitor, NullBackend, SCHEDULERS  # noqa: F401
@@ -168,9 +168,16 @@ def create_app(
     async def fire(req: FireRequest) -> Dict[str, Any]:
         session: Session = app.state.session
         async with session._lock:
-            t = session.engine.net.transitions[req.transition_id]
-            consumed, binding = _resolve_binding(session.engine, t, req.token_ids)
-            inst = session._fire_phased(t, consumed, binding)
+            try:
+                inst = session.fire(req.transition_id, req.token_ids)
+            except KeyError:
+                raise HTTPException(
+                    404, f"unknown transition: {req.transition_id}")
+            except (RuntimeError, ValueError) as e:
+                # Not enabled, or the requested tokens are gone (consumed
+                # under the client's feet) — a conflict, never a silent
+                # fire of some other binding.
+                raise HTTPException(409, str(e))
             session.device_monitor.dispatch()
             session._publish()
             return {"status": "accepted", "instance_id": inst.id}

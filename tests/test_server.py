@@ -122,6 +122,21 @@ def test_complete_phase_dispatches_the_command_phase_it_advances_onto(
         assert cmd is not None and cmd["name"] == "run"
 
 
+def test_fire_with_stale_token_ids_is_a_conflict_not_a_substitution(client):
+    """token_ids whose tokens are gone (or never existed) must 409 — never
+    silently fire whichever binding happens to be first."""
+    before = client.get("/api/state").json()["event_count"]
+    r = client.post("/api/fire", json={"transition_id": "pick",
+                                       "token_ids": ["no-such-token"]})
+    assert r.status_code == 409
+    assert client.get("/api/state").json()["event_count"] == before
+
+
+def test_fire_unknown_transition_is_404(client):
+    r = client.post("/api/fire", json={"transition_id": "nonexistent"})
+    assert r.status_code == 404
+
+
 def test_fire_then_step_completes_pick(client):
     r = client.post("/api/fire", json={"transition_id": "pick"}).json()
     inst_id = r["instance_id"]
@@ -1200,7 +1215,7 @@ def test_session_device_monitor_runs_command_with_live_progress(tmp_path):
 
     async def run():
         async with session._lock:
-            inst = session._fire_phased(t, [tok])
+            inst = session.fire(t.id)
             session.device_monitor.dispatch()
         progress_seen = []
         for _ in range(300):
@@ -1276,7 +1291,7 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
 
     async def run():
         async with session._lock:
-            inst = session._fire_phased(t, consumed)
+            inst = session.fire(t.id, [tok.id for tok in consumed])
             session.device_monitor.dispatch()
         # Well inside the first command's duration (arm.moveL is 0.3s): the
         # chain is mid-step, not applied all at once.
@@ -1339,33 +1354,10 @@ def test_pump_crash_is_surfaced_not_silent(tmp_path, caplog):
     assert "boom: no vise at station" in caplog.text
 
 
-def test_engine_binding_for_matches_enabled_bindings():
-    """One derivation, owned by the engine, for callers that hold the consumed
-    tokens but not the binding. Unpacked composite roles are bound alongside
-    the whole token, exactly as enabled_bindings does it."""
-    from petri.builder import Flow, consume, emit
-    from petri.engine import PetriEngine as _Engine
-    from petri.net import InputArc
-    from petri.tokens import Token
-    binding_for = _Engine.binding_for
-
-    f = Flow()
-    f.place("held"); f.place("out")
-    t = f.transition(
-        "release",
-        consume=[InputArc("held", "pack", unpack={"part": "p", "tool": "g"})],
-        produce=[emit("out", "pack")],
-    )
-    part, tool = Token(kind="part"), Token(kind="tool")
-    pack = Token(kind="pack", parts={"part": part, "tool": tool})
-
-    b = binding_for(t, [pack])
-    assert b["pack"] is pack and b["p"] is part and b["g"] is tool
-
-
-def test_phase_bind_resolves_leased_device_from_binding():
+def test_fire_binds_leased_device_into_the_instance_phases():
     """`$gripper` resolves from the lease the net allocated — the device id
-    rides in the token's data, and `Phase.bind` dereferences it."""
+    rides in the token's data, and fire() binds it into the instance's
+    phases as part of resolving the binding. One derivation, one owner."""
     from petri.builder import Flow, consume, emit
     from petri.engine import PetriEngine as _Engine
     from petri.net import DeviceCommand, Phase
@@ -1373,22 +1365,22 @@ def test_phase_bind_resolves_leased_device_from_binding():
 
     f = Flow()
     f.place("a"); f.place("b"); f.place("gripper_free")
-    t = f.transition(
+    f.transition(
         "grab",
         consume=[consume("a", "x"), consume("gripper_free", "gripper")],
         produce=[emit("b", "x")],
         static_phases=[Phase("$gripper.grasp",
                              command=DeviceCommand("$gripper", "grasp"))],
     )
-    lease = ResourceToken(resource_type="gripper", resource_id="G2",
-                          data={"device": "gripper2"})
-    part = Token(kind="part")
+    f.net.places["a"].add(Token(kind="part"))
+    f.net.places["gripper_free"].add(
+        ResourceToken(resource_type="gripper", resource_id="G2",
+                      data={"device": "gripper2"}))
+    eng = _Engine(f.build())
+    inst = eng.fire("grab")
 
-    binding = _Engine.binding_for(t, [part, lease])
-    phases = [p.bind(binding) for p in t.static_phases]
-
-    assert phases[0].name == "gripper2.grasp"
-    assert phases[0].command.device_id == "gripper2"
+    assert inst.phases[0].name == "gripper2.grasp"
+    assert inst.phases[0].command.device_id == "gripper2"
 
 
 # --------------------------------------------------------------------------- #

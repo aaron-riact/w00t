@@ -467,8 +467,10 @@ def _make_pose(pose: str) -> PetriNet:
     for i in range(1, 5):
         net.places["source"].add(part(f"P{i}"))
     net.places["robot_free"].add(ResourceToken(resource_type="robot", resource_id="R1"))
-    net.places["gripper_free"].add(ResourceToken(resource_type="gripper", resource_id="G1"))
-    net.places["gripper_free"].add(ResourceToken(resource_type="gripper", resource_id="G2"))
+    net.places["gripper_free"].add(ResourceToken(
+        resource_type="gripper", resource_id="G1", data={"device": "gripper1"}))
+    net.places["gripper_free"].add(ResourceToken(
+        resource_type="gripper", resource_id="G2", data={"device": "gripper2"}))
     return net
 
 

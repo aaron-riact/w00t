@@ -218,20 +218,6 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Enabled bindings                                                    #
     # ------------------------------------------------------------------ #
-    @staticmethod
-    def binding_for(t: Transition, consumed: Sequence[Token]) -> Dict[str, Token]:
-        """The variable binding implied by *consumed*, same shape as the one
-        `enabled_bindings` builds. For callers holding the tokens but not the
-        binding the engine already computed."""
-        b: Dict[str, Token] = {}
-        for arc, tok in zip(t.consume, consumed):
-            b[arc.bind] = tok
-            if arc.unpack:
-                for role, var in arc.unpack.items():
-                    if role in tok.parts:
-                        b[var] = tok.parts[role]
-        return b
-
     def enabled_bindings(
         self, t: Transition,
     ) -> List[Tuple[List[Token], Dict[str, Token]]]:
@@ -494,15 +480,8 @@ class PetriEngine:
         self,
         transition_id: str,
         token_ids: Optional[Sequence[str]] = None,
-        phases: Optional[Sequence[Phase]] = None,
     ) -> TransitionInstance:
         t = self.net.transitions[transition_id]
-        inst_phases = tuple(phases) if phases is not None else tuple(t.static_phases)
-        if not inst_phases:
-            raise ValueError(
-                f"no phases resolved for transition '{transition_id}' — a phase "
-                f"driver returned an empty list; every instance needs at least one"
-            )
         self._sync_goal()
         bindings = self.enabled_bindings(t)
         if not bindings:
@@ -519,6 +498,11 @@ class PetriEngine:
                 raise RuntimeError(
                     f"requested binding {wanted} is not enabled for '{transition_id}'"
                 )
+
+        # Bind phases before consuming, so a bad `$var` reference leaves the
+        # marking untouched. The engine owns this: it resolved the binding,
+        # so it binds the phases — one derivation, no caller round-trip.
+        inst_phases = tuple(p.bind(binding) for p in t.static_phases)
 
         consumed_from = [
             self._consume_from_place(arc.place, tok)

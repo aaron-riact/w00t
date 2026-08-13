@@ -226,8 +226,8 @@ def test_a_state_read_does_not_steal_event_deltas_from_the_stream():
         queue.get_nowait()               # greeting
 
         async with session._lock:
-            t, bindings = session.engine.enabled_transitions()[0]
-            session._fire_phased(t, bindings[0][0])
+            t, _ = session.engine.enabled_transitions()[0]
+            session.fire(t.id)
             session.snapshot()           # the GET /api/state read
             session.subscribe().get_nowait()  # a second tab connecting
             session._publish()

@@ -679,42 +679,28 @@ def test_instance_snapshot_exposes_total_progress() -> None:
 
 
 def test_fire_phases_live_on_instance_not_transition() -> None:
-    """Resolved phases are carried by the instance; the transition's declared
+    """The instance carries its own bound phases; the transition's declared
     phases are never mutated by firing."""
     f = Flow()
-    f.place("a"); f.place("b")
+    f.place("a"); f.place("b"); f.place("gripper_free")
     t = f.transition(
-        "wash",
-        consume=[consume("a", "x")],
+        "grab",
+        consume=[consume("a", "x"), consume("gripper_free", "gripper")],
         produce=[emit("b", "x")],
-        static_phases=[Phase("soak", 3), Phase("rinse", 3)],
+        static_phases=[Phase("$gripper.grasp",
+                             command=DeviceCommand("$gripper", "grasp"))],
     )
     f.net.places["a"].add(Token())
+    f.net.places["gripper_free"].add(
+        ResourceToken(resource_type="gripper", resource_id="G1",
+                      data={"device": "gripper1"}))
     eng = PetriEngine(f.build())
 
-    inst = eng.fire("wash", phases=[Phase("short", duration=1)])
+    inst = eng.fire("grab")
 
-    assert inst.phases == (Phase("short", duration=1),)
-    assert [p.name for p in t.static_phases] == ["soak", "rinse"]
-    assert inst.to_dict()["phase_name"] == "short"
-
-
-def test_fire_rejects_an_empty_resolved_phase_list() -> None:
-    """A driver returning no phases is a driver bug, not an IndexError deep in
-    the engine — every instance needs at least one phase to be in."""
-    f = Flow()
-    f.place("a"); f.place("b")
-    f.transition(
-        "wash",
-        consume=[consume("a", "x")],
-        produce=[emit("b", "x")],
-        static_phases=[Phase("soak", 3)],
-    )
-    f.net.places["a"].add(Token())
-    eng = PetriEngine(f.build())
-
-    with pytest.raises(ValueError, match="no phases resolved"):
-        eng.fire("wash", phases=[])
+    assert inst.phases[0].command.device_id == "gripper1"
+    assert t.static_phases[0].command.device_id == "$gripper"
+    assert inst.to_dict()["phase_name"] == "gripper1.grasp"
 
 
 def test_transition_static_phases_are_immutable() -> None:
