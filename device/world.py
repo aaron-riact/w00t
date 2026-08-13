@@ -8,8 +8,8 @@ Each adapter is a `Device` speaking the confirmed vocabulary:
 
 Commands validate their preconditions (world-model owned), then apply
 their state *effect* to the shared World and mark the touched state
-DERIVED. `place_vise` / `fetch_vise` are too high-level for a device:
-they stay compound actions, composed from move+grasp in the executor.
+DERIVED. Vise transfer is not a command of its own: it follows from an
+arm move on the fork TCP (`ArmDevice._transfer_vise`).
 """
 from __future__ import annotations
 

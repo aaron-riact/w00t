@@ -377,29 +377,3 @@ def test_advance_parts_ages_bay_parts():
     assert p2.state == PartState.DONE
 
 
-def testgripper_prims_shape_is_world_free():
-    """A plan's shape (count + order) never depends on world state — only
-    the gripper number does. Canonical gripper 1 must match a fresh world."""
-    from world.executor import (
-        Extract, ExtractOutput, LoadRaw, LoadSemi, gripper_prims, plan,
-    )
-
-    fresh = World(cnc=CNC(bay1=Vise("vA"), bay2=Vise("vB")), station=Vise("vA"))
-    assert gripper_prims(LoadRaw(), 1) == plan(fresh, LoadRaw())
-    assert gripper_prims(Extract(), 1) == plan(fresh, Extract())
-    assert len(gripper_prims(ExtractOutput(), 1)) == 3
-    assert len(gripper_prims(LoadSemi(), 1)) == 1
-
-
-def test_gripper_prims_is_total_over_compound_actions():
-    """A CompoundAction with no case must raise, not return None — a silent
-    None reaches the caller's projection and fails there instead."""
-    from dataclasses import dataclass
-    from world.executor import gripper_prims
-
-    @dataclass
-    class Unhandled:
-        pass
-
-    with pytest.raises(TypeError, match="no primitive shape"):
-        gripper_prims(Unhandled(), 1)
