@@ -971,9 +971,43 @@ def test_fail_returns_a_merge_consumed_token_to_its_input_place() -> None:
     assert [t.id for t in f.net.merges["m"].tokens] == [tok.id]
 
 
-def test_fail_refuses_a_finished_instance() -> None:
-    """A DONE instance already produced its outputs — failing it would
-    duplicate its consumed tokens back into the marking."""
+def test_done_instances_leave_the_live_set_but_failed_stay() -> None:
+    """The marking is the state: a done instance's outputs are in the
+    marking and its record is the transition_completed event — carrying it
+    further would grow every tick scan, history frame and snapshot for the
+    life of the run. A failed instance is an unresolved condition the
+    operator must still see, so it stays."""
+    f = Flow()
+    f.place("src"); f.place("dst")
+    f.transition(
+        "work",
+        consume=[consume("src", "x")],
+        produce=[emit("dst", "x")],
+        static_phases=[Phase("run", 1)],
+    )
+    f.net.places["src"].add(Token())
+    f.net.places["src"].add(Token())
+    eng = PetriEngine(f.build())
+
+    done = eng.fire("work")
+    eng.tick()
+    assert done.state.value == "done"
+    assert done.id not in eng.instances
+
+    failed = eng.fire("work")
+    eng.fail(failed.id, "device refused")
+    assert failed.id in eng.instances
+
+    # Frames and snapshots follow the same rule.
+    frame = eng.history_frame(len(eng.events) - 1)
+    assert [i["state"] for i in frame["instances"]] == ["failed"]
+    assert [i["state"] for i in eng.snapshot()["instances"]] == ["failed"]
+
+
+def test_fail_cannot_touch_a_finished_instance() -> None:
+    """A DONE instance already produced its outputs and left the live set —
+    failing it must not duplicate its consumed tokens back into the
+    marking."""
     f = Flow()
     f.place("src"); f.place("dst")
     f.transition(
@@ -987,7 +1021,7 @@ def test_fail_refuses_a_finished_instance() -> None:
     inst = eng.fire("work")
     eng.tick()
     assert inst.state.value == "done"
-    with pytest.raises(RuntimeError, match="not running"):
+    with pytest.raises(KeyError):
         eng.fail(inst.id, "too late")
     assert len(f.net.places["src"].tokens) == 0
     assert len(f.net.places["dst"].tokens) == 1
@@ -1032,10 +1066,11 @@ def test_merge_consumption_appears_in_snapshot_immediately() -> None:
     for _ in range(5):
         eng.tick()
 
-    # After completion: output token arrives, instance done.
+    # After completion: output token arrives; the done instance has left
+    # the live set (its record is the transition_completed event).
     snap = eng.snapshot()
     assert len(f.net.places["dst"].tokens) == 1
-    assert snap["instances"][0]["state"] == "done"
+    assert snap["instances"] == []
 
 
 def test_async_transition_does_not_drop_output_tokens_before_completion() -> None:

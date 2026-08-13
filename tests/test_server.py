@@ -154,7 +154,8 @@ def test_fire_then_step_completes_pick(client):
     for _ in range(20):
         client.post("/api/step")
         state = client.get("/api/state").json()
-        if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+        # A done instance leaves the live set (failed ones linger).
+        if all(i["id"] != inst_id for i in state["instances"]):
             return
     pytest.fail("pick never completed")
 
@@ -420,11 +421,11 @@ def test_default_phase_driver_preserves_behaviour(client):
     inst = next(i for i in state["instances"] if i["id"] == inst_id)
     assert inst["phase_index"] >= 1
 
-    # Step until done.
+    # Step until done (a done instance leaves the live set).
     for _ in range(30):
         client.post("/api/step")
         state = client.get("/api/state").json()
-        if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+        if all(i["id"] != inst_id for i in state["instances"]):
             break
     else:
         pytest.fail("pick never completed")
@@ -593,7 +594,7 @@ def test_world_phase_driver_completes_cycle(app):
         for _ in range(20):
             client.post("/api/tick")
             state = client.get("/api/state").json()
-            if any(i["id"] == inst_id and i["state"] == "done" for i in state["instances"]):
+            if all(i["id"] != inst_id for i in state["instances"]):
                 break
         else:
             pytest.fail("pick never completed")
@@ -1232,16 +1233,16 @@ def test_session_device_monitor_runs_command_with_live_progress(tmp_path):
         for _ in range(300):
             await asyncio.sleep(0.01)
             snap = session.snapshot()
-            i = next(x for x in snap["instances"] if x["id"] == inst.id)
-            if i["state"] != "running":
-                return inst, progress_seen, i
+            i = next((x for x in snap["instances"] if x["id"] == inst.id), None)
+            if i is None or i["state"] != "running":
+                return inst, progress_seen
             if "command_progress" in i:
                 progress_seen.append(i["command_progress"])
         raise RuntimeError("command phase never completed")
 
-    inst, progress_seen, final = asyncio.run(run())
-    assert final["state"] == "done"
-    assert final.get("phase_command") is True
+    inst, progress_seen = asyncio.run(run())
+    assert inst.state.value == "done"
+    assert inst.phases[inst.phase_index].command is not None
     assert len(progress_seen) > 0
     assert any(0.0 < p < 1.0 for p in progress_seen)  # live intermediate progress
     assert len(session.engine.net.places["b"].tokens) == 1
@@ -1316,13 +1317,13 @@ def test_session_device_monitor_drives_pick_chain(tmp_path):
         for _ in range(300):
             await asyncio.sleep(0.01)
             snap = session.snapshot()
-            i = next(x for x in snap["instances"] if x["id"] == inst.id)
-            if i["state"] != "running":
-                return inst, i
+            i = next((x for x in snap["instances"] if x["id"] == inst.id), None)
+            if i is None or i["state"] != "running":
+                return inst
         raise RuntimeError("pick chain never completed")
 
-    inst, final = asyncio.run(run())
-    assert final["state"] == "done"
+    inst = asyncio.run(run())
+    assert inst.state.value == "done"
     assert log == [
         # `tcp` resolved from the same lease as the grasping device, so the
         # move positions the tool point of the gripper that then actuates.
@@ -1418,15 +1419,19 @@ def test_no_backend_runs_declared_command_phases_through_the_monitor():
     app = create_app(scenario="torquestation_condensed")
     with TestClient(app) as c:
         iid = c.post("/api/fire", json={"transition_id": "pick"}).json()["instance_id"]
+        phases = None
         for _ in range(40):
             st = c.get("/api/state").json()
-            inst = next(i for i in st["instances"] if i["id"] == iid)
-            if inst["state"] != "running":
+            inst = next((i for i in st["instances"] if i["id"] == iid), None)
+            if inst is None:          # done instances leave the live set
                 break
+            assert inst["state"] == "running", f"failed at {inst['phase_name']}"
+            phases = [p["name"] for p in inst["phases"]]
             time.sleep(0.05)
+        else:
+            pytest.fail(f"stalled at {inst['phase_name']}")
 
-    assert inst["state"] == "done", f"stalled at {inst['phase_name']}"
-    assert [p["name"] for p in inst["phases"]] == [
+    assert phases == [
         "arm.moveL", "gripper1.grasp", "arm.moveL", "gripper1.release",
     ]
     assert "world" not in st          # no world model behind the stand-ins

@@ -703,6 +703,12 @@ class PetriEngine:
             produced.append((arc.place, tok))
         inst.state = InstanceState.DONE
         inst.finished_at = self.clock
+        # A done instance is history, not state: its outputs are in the
+        # marking and its record is the transition_completed event. Keeping
+        # it would grow `instances` — and every tick, dispatch scan, frame
+        # and snapshot over it — for the life of the run. FAILED instances
+        # stay: an unresolved condition the operator must still see.
+        del self.instances[inst.id]
         self._record_event(Event(
             type="transition_completed",
             t=self.clock,
