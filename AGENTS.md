@@ -1,6 +1,8 @@
 # Principles
 
-Every change must satisfy all three:
+> Design principles — *why* the code has the shape it is — live in
+> `PRINCIPLES.md`. This file is the *change discipline*: every change
+> must satisfy all three:
 
 ## 1. Conceptually correct
 
