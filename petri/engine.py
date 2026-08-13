@@ -636,14 +636,8 @@ class PetriEngine:
         )
 
     # ------------------------------------------------------------------ #
-    # Forced completion / failure                                        #
+    # Failure                                                            #
     # ------------------------------------------------------------------ #
-    def complete_now(self, instance_id: str) -> None:
-        inst = self.instances[instance_id]
-        if inst.state is not InstanceState.RUNNING:
-            raise RuntimeError(f"instance '{instance_id}' is not running")
-        self._complete(inst)
-
     def fail(self, instance_id: str, reason: str) -> None:
         inst = self.instances[instance_id]
         if inst.state is not InstanceState.RUNNING:

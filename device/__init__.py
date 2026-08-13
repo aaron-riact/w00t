@@ -15,7 +15,6 @@ from .base import (
     Device,
     DeviceError,
     DeviceRegistry,
-    DeviceUnavailable,
     PreconditionError,
     UnknownCommand,
     UnknownDevice,
@@ -28,11 +27,8 @@ from .world import (
     WorldDevice,
 )
 
-from world import CommandBlocked
-
 __all__ = [
     "Command",
-    "CommandBlocked",
     "CommandEvent",
     "CommandHandle",
     "CommandResult",
@@ -41,7 +37,6 @@ __all__ = [
     "Device",
     "DeviceError",
     "DeviceRegistry",
-    "DeviceUnavailable",
     "PreconditionError",
     "UnknownCommand",
     "UnknownDevice",

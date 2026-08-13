@@ -230,20 +230,17 @@ class UnknownCommand(DeviceError):
     pass
 
 
-class DeviceUnavailable(DeviceError):
-    """A device is known but not bound (disconnected / not provisioned)."""
-
-
 class CapabilityError(DeviceError):
     """A net-declared requirement is not satisfied by the provisioned device."""
 
 
 class DeviceRegistry:
-    """Addressable device collection; owns the bind/unbind lifecycle.
+    """Addressable device collection.
 
     The host registers devices and hands the registry to the runtime.
     `provision` validates a net's declared requirements and binds them —
-    loudly, before anything moves.
+    loudly, before anything moves. Bound is a display hint (the UI badge);
+    it never gates dispatch.
     """
 
     def __init__(self) -> None:
@@ -255,11 +252,6 @@ class DeviceRegistry:
             raise DeviceError(f"device '{device.id}' already registered")
         self._devices[device.id] = device
         return device
-
-    def unregister(self, device_id: str) -> None:
-        self._require(device_id)
-        del self._devices[device_id]
-        self._bound.discard(device_id)
 
     def get(self, device_id: str) -> Device:
         self._require(device_id)
@@ -274,10 +266,6 @@ class DeviceRegistry:
     def bind(self, device_id: str) -> None:
         self._require(device_id)
         self._bound.add(device_id)
-
-    def unbind(self, device_id: str) -> None:
-        self._require(device_id)
-        self._bound.discard(device_id)
 
     def is_bound(self, device_id: str) -> bool:
         return device_id in self._bound
