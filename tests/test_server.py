@@ -58,6 +58,70 @@ def test_history_endpoint(client):
 # Mutation API                                                                #
 # --------------------------------------------------------------------------- #
 
+_COMMAND_AFTER_GATE_YAML = """
+name: dispatch_check
+devices:
+  mach: [run]
+places:
+  src: {{x: 0, y: 0}}
+  dst: {{x: 100, y: 0}}
+transitions:
+  work:
+    x: 50
+    y: 0
+    phases:
+      - {first_phase}
+      - {{command: {{device: mach, name: run}}}}
+    consume:
+      - {{place: src, bind: x}}
+    produce:
+      - {{place: dst, ref: x}}
+marking:
+  src:
+    - {{label: P1}}
+"""
+
+
+def _dispatch_check_client(tmp_path, monkeypatch, first_phase):
+    path = tmp_path / "dispatch_check.yaml"
+    path.write_text(_COMMAND_AFTER_GATE_YAML.format(first_phase=first_phase))
+    monkeypatch.setattr(
+        "petri.server.list_scenarios", lambda: {"dispatch_check": path})
+    return TestClient(create_app(scenario="dispatch_check"))
+
+
+def _mach_last_command(client):
+    state = client.get("/api/state").json()
+    return next(d for d in state["devices"] if d["id"] == "mach")["last_command"]
+
+
+def test_tick_dispatches_the_command_phase_it_advances_onto(
+        tmp_path, monkeypatch):
+    """With the pump off, a manual /api/tick that finishes a timed phase and
+    lands on a command phase must issue the command — otherwise the instance
+    stalls forever (command phases do not tick down)."""
+    with _dispatch_check_client(
+            tmp_path, monkeypatch, "{name: prep, duration: 1}") as client:
+        client.post("/api/fire", json={"transition_id": "work"})
+        assert _mach_last_command(client) is None
+        client.post("/api/tick")     # prep done → command phase begins
+        cmd = _mach_last_command(client)
+        assert cmd is not None and cmd["name"] == "run"
+
+
+def test_complete_phase_dispatches_the_command_phase_it_advances_onto(
+        tmp_path, monkeypatch):
+    """Same for the operator confirming a manual phase whose successor is a
+    command phase."""
+    with _dispatch_check_client(
+            tmp_path, monkeypatch, "{name: confirm, manual: true}") as client:
+        r = client.post("/api/fire", json={"transition_id": "work"}).json()
+        assert _mach_last_command(client) is None
+        client.post(f"/api/complete-phase/{r['instance_id']}")
+        cmd = _mach_last_command(client)
+        assert cmd is not None and cmd["name"] == "run"
+
+
 def test_fire_then_step_completes_pick(client):
     r = client.post("/api/fire", json={"transition_id": "pick"}).json()
     inst_id = r["instance_id"]

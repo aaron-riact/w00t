@@ -189,6 +189,9 @@ def create_app(
             session.phase_driver.before_tick(session.engine)
             session.engine.tick()
             session.phase_driver.log_state(session.engine)
+            # A tick can finish a timed phase and land on a command phase;
+            # the monitor's contract says dispatch after any such advance.
+            session.device_monitor.dispatch()
             session._publish()
             return {"status": "accepted"}
 
@@ -214,6 +217,8 @@ def create_app(
                 session.engine.complete_phase(instance_id)
             except (KeyError, RuntimeError) as e:
                 raise HTTPException(400, str(e))
+            # The confirmed phase's successor may be a command phase.
+            session.device_monitor.dispatch()
             session._publish()
             return {"status": "accepted"}
 
