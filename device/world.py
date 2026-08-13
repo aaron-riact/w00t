@@ -17,8 +17,9 @@ import asyncio
 from typing import Optional, Set
 
 from world import (
-    ArmPos, MoveTo, World, advance_parts, mark_derived, run_precondition_error,
-    step, PickPart, PickSource, PickVise, PlaceOutput, PlacePart, PlaceVise,
+    ArmPos, ArmState, MoveTo, World, advance_parts, mark_derived,
+    run_precondition_error, step,
+    PickPart, PickSource, PickVise, PlaceOutput, PlacePart, PlaceVise,
 )
 from .base import (
     Command, CommandHandle, Device, PreconditionError,
@@ -71,6 +72,15 @@ class WorldDevice(Device):
     def begin(self, command: Command) -> None:
         """Start a command's observable effect (e.g. machining while running)."""
 
+    def abort(self, command: Command) -> None:
+        """Undo `begin`'s observable effect.
+
+        Runs when a command ends without completing — cancelled, or its
+        completion raised. Without it a standing effect outlives its
+        command: a cancelled `machine.run` left `machining` latched, and
+        door, chuck and run were refused forever.
+        """
+
     def complete(self, command: Command) -> None:
         """Apply the command's effect."""
         raise NotImplementedError
@@ -87,9 +97,18 @@ class WorldDevice(Device):
             return handle
         self.begin(command)
         if self._duration <= 0:
-            self.complete(command)
             handle._start()
-            handle._succeed()
+            try:
+                self.complete(command)
+            except Exception as e:
+                # Same failure report as the timed path: a world-model
+                # violation is this device's refusal, not the caller's
+                # crash — a raw escape here killed the pump in server mode
+                # and the whole run in headless mode.
+                self.abort(command)
+                handle._fail(f"{type(e).__name__}: {e}")
+            else:
+                handle._succeed()
         else:
             task = asyncio.get_running_loop().create_task(self._drive(handle))
             self._tasks[handle] = task
@@ -110,12 +129,13 @@ class WorldDevice(Device):
             self.complete(handle.command)
             handle._succeed()
         except asyncio.CancelledError:
-            pass
+            self.abort(handle.command)
         except Exception as e:
             # A world-model violation raised by `complete` is this device's
             # failure report — surface it as a failed command. Letting it
             # escape orphans the task and the handle never terminates, so
             # every waiter hangs forever.
+            self.abort(handle.command)
             handle._fail(f"{type(e).__name__}: {e}")
         finally:
             self._tasks.pop(handle, None)
@@ -138,6 +158,13 @@ class MachineDevice(WorldDevice):
     def begin(self, command: Command) -> None:
         if command.name == "run":
             self.world.cnc.machining = True
+            mark_derived(self.world, "cnc", "machining")
+
+    def abort(self, command: Command) -> None:
+        if command.name == "run":
+            # A run that never completed machined nothing: parts do not
+            # advance, and the spindle stops.
+            self.world.cnc.machining = False
             mark_derived(self.world, "cnc", "machining")
 
     def complete(self, command: Command) -> None:
@@ -192,10 +219,27 @@ class ArmDevice(WorldDevice):
         # command real hardware takes happily.
         return None
 
+    def begin(self, command: Command) -> None:
+        # The arm is busy for the whole flight of the move: every "arm is
+        # not idle" precondition — this device's and the grippers' — must
+        # see the motion, or a concurrent grasp checks stale state at the
+        # old pose.
+        self.world.arm.state = ArmState.MOVING
+        mark_derived(self.world, "arm", "state")
+
+    def abort(self, command: Command) -> None:
+        # The move ended without completing; the sim has no mid-way pose,
+        # so the arm stops where it last verifiably stood.
+        self.world.arm.state = ArmState.IDLE
+        mark_derived(self.world, "arm", "state")
+
     def complete(self, command: Command) -> None:
         target = ARM_TARGETS.get(command.args.get("target", ""))
         if target is None:
             raise PreconditionError(self.id, command.name, "unknown target")
+        # The motion is over before its effect lands; `step` owns the
+        # marking-true state change and asserts on an idle arm.
+        self.world.arm.state = ArmState.IDLE
         step(self.world, MoveTo(target))
         if command.args.get("tcp") == self.FORK_TCP:
             self._transfer_vise(command)

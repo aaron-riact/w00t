@@ -276,3 +276,70 @@ def test_arm_accepts_a_move_to_where_it_already_is():
 
     assert handle.status() is CommandStatus.SUCCEEDED
     assert w.arm.position is ArmPos.STATION
+
+
+def test_zero_duration_world_violation_fails_the_handle_not_the_caller():
+    """The synchronous (zero-duration) path reports a world-model violation
+    exactly as the timed path does: a FAILED handle, never a raw exception.
+    Headless always runs zero durations — an escape here killed the whole
+    run where server mode failed one instance."""
+    from device.world import ArmDevice
+
+    w = World(cnc=CNC())                    # no vise anywhere
+    arm = ArmDevice(w)                      # duration 0 → synchronous
+    handle = arm.issue(Command("moveL", {"target": "cnc", "tcp": "fork"}))
+
+    assert handle.status() is CommandStatus.FAILED
+    assert "no vise in either CNC bay" in handle.result().message
+    assert w.arm.idle                       # begin's MOVING was undone
+
+
+def test_cancelled_run_does_not_wedge_the_machine():
+    """`begin` latches `machining`; only `complete` cleared it. A cancelled
+    run must release it, or door/chuck/run are refused forever."""
+    import asyncio
+
+    w = ready_cnc()
+    m = MachineDevice(w, duration=0.2)
+
+    async def scenario():
+        handle = m.issue(Command("run"))
+        await asyncio.sleep(0.05)
+        assert w.cnc.machining is True
+        handle.cancel()
+        await asyncio.sleep(0.05)           # let the drive task unwind
+        assert handle.status() is CommandStatus.CANCELED
+        assert w.cnc.machining is False
+        # A cancelled run machined nothing.
+        assert w.cnc.bay1.part.state is PartState.RAW
+        door = m.issue(Command("door", {"action": "open"}))
+        result = await asyncio.wait_for(door.wait(), timeout=2.0)
+        assert result.status is CommandStatus.SUCCEEDED
+
+    asyncio.run(scenario())
+
+
+def test_arm_motion_is_observable_and_refuses_concurrent_commands():
+    """A timed move holds the arm MOVING for its whole flight: the 'arm is
+    not idle' preconditions must see the motion, or a concurrent grasp
+    checks stale state at the old pose."""
+    import asyncio
+
+    w = World(cnc=CNC(), source=[Part("p1")])
+    arm = ArmDevice(w, duration=0.2)
+    grip = GripperDevice("gripper1", w)
+
+    async def scenario():
+        handle = arm.issue(Command("moveL", {"target": "source"}))
+        await asyncio.sleep(0.05)
+        assert not w.arm.idle               # the flight is visible
+        refused = arm.issue(Command("moveL", {"target": "cnc"}))
+        assert refused.status() is CommandStatus.FAILED
+        assert "arm is not idle" in refused.result().message
+        grasp = grip.issue(Command("grasp"))
+        assert grasp.status() is CommandStatus.FAILED
+        result = await asyncio.wait_for(handle.wait(), timeout=2.0)
+        assert result.status is CommandStatus.SUCCEEDED
+        assert w.arm.idle and w.arm.position is ArmPos.SOURCE
+
+    asyncio.run(scenario())
