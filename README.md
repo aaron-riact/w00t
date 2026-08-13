@@ -13,7 +13,8 @@ code; just places, transitions, arcs, phases and tokens.
 ## Quick start
 
 ```bash
-.venv/bin/pip install -e .                  # or install fastapi sse-starlette pyyaml uvicorn
+python -m venv .venv
+.venv/bin/pip install -e .                  # -e '.[dev]' to also run the tests
 .venv/bin/python -m petri                   # → http://127.0.0.1:8000
 ```
 

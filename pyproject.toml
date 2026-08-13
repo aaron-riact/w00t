@@ -1,0 +1,32 @@
+[project]
+name = "petri"
+version = "0.2.0"
+description = "Coloured Petri-net runner with a live SVG front-end, for discrete-event manufacturing cells"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi",
+    "sse-starlette",
+    "pyyaml",
+    "ruamel.yaml",
+    "uvicorn",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest",
+    "pytest-timeout",
+    "httpx",          # fastapi.testclient
+]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+# The net runner, its scenario catalogue, the device port, and the
+# simulated plant behind it — the four packages the runtime imports.
+packages = ["petri", "petri.scenarios", "device", "world"]
+
+[tool.setuptools.package-data]
+petri = ["static/*"]
+"petri.scenarios" = ["*.yaml"]
