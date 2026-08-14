@@ -163,7 +163,8 @@ petri/
 ## Tests
 
 ```bash
-.venv/bin/pytest         # 97 tests across engine, scenarios, server
+.venv/bin/pytest         # engine, scenarios, server
+node --test 'tests/js/**/*.test.mjs'   # the static front-end's pure logic (net/activity indexes)
 ```
 
 The SSE end-to-end test (`tests/test_server.py::test_sse_stream_yields_initial_snapshot`)
