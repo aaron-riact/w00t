@@ -16,6 +16,7 @@ import {
   nodeOf, markingFor, macroChildIds, macroOf, isArcHidden,
 } from "./net-index.js";
 import { activityIndex, macroHasActive } from "./activity-index.js";
+import { setAttrIfChanged } from "./set-attr.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -421,22 +422,22 @@ function _updateArcs(s, act) {
       || macroChildrenActive(a.dst) || macroChildrenActive(a.src);
     const line = arcsG._lines.get(i);
     if (!line) return;
-    line.setAttribute("x1", x1); line.setAttribute("y1", y1);
-    line.setAttribute("x2", x2); line.setAttribute("y2", y2);
+    setAttrIfChanged(line, "x1", x1); setAttrIfChanged(line, "y1", y1);
+    setAttrIfChanged(line, "x2", x2); setAttrIfChanged(line, "y2", y2);
     line.classList.toggle("live", live);
     // Label positions follow the arc.
     if (a.min_age) {
       const lbl = arcsG._ageLabels.get(i);
       if (lbl) {
-        lbl.setAttribute("x", x1 + (x2 - x1) * 0.65);
-        lbl.setAttribute("y", y1 + (y2 - y1) * 0.65 - 6);
+        setAttrIfChanged(lbl, "x", x1 + (x2 - x1) * 0.65);
+        setAttrIfChanged(lbl, "y", y1 + (y2 - y1) * 0.65 - 6);
       }
     }
     if (a.guard) {
       const lbl = arcsG._guardLabels.get(i);
       if (lbl) {
-        lbl.setAttribute("x", x1 + (x2 - x1) * 0.35);
-        lbl.setAttribute("y", y1 + (y2 - y1) * 0.35 + 6);
+        setAttrIfChanged(lbl, "x", x1 + (x2 - x1) * 0.35);
+        setAttrIfChanged(lbl, "y", y1 + (y2 - y1) * 0.35 + 6);
       }
     }
   });
@@ -475,7 +476,7 @@ function _updatePlaces(s) {
   for (const p of s.net.places) {
     const g = placesG._byId.get(p.id);
     if (!g) continue;
-    g.setAttribute("transform", `translate(${p.layout.x},${p.layout.y})`);
+    setAttrIfChanged(g, "transform", `translate(${p.layout.x},${p.layout.y})`);
     const toks = markingFor(s, p.id);
     const pendingIds = _pendingProduced.get(p.id);
     const shown = pendingIds ? toks.filter(t => !pendingIds.has(t.id)) : toks;
@@ -530,7 +531,7 @@ function _updateMerges(s) {
   for (const m of (s.net.merges || [])) {
     const g = mergesG._byId.get(m.id);
     if (!g) continue;
-    g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
+    setAttrIfChanged(g, "transform", `translate(${m.layout.x},${m.layout.y})`);
     const toks = mergeMarkingFor(s, m.id);
     const selected = state.selection?.kind === "merge" && state.selection.id === m.id;
     const path = g.querySelector(".merge");
@@ -586,7 +587,7 @@ function _updateTransitions(s, act) {
     if (childTids.has(t.id)) continue;
     const g = trG._byId.get(t.id);
     if (!g) continue;
-    g.setAttribute("transform", `translate(${t.layout.x},${t.layout.y})`);
+    setAttrIfChanged(g, "transform", `translate(${t.layout.x},${t.layout.y})`);
 
     const insts = act.runningByTr.get(t.id) || [];
     const inst = insts[0];
@@ -705,16 +706,16 @@ function _updateGroups(s) {
     const bounds = computeGroupBounds(g, s);
     for (const rect of [vis, hit]) {
       if (!rect) continue;
-      rect.setAttribute("x", bounds.x);
-      rect.setAttribute("y", bounds.y);
-      rect.setAttribute("width", bounds.w);
-      rect.setAttribute("height", bounds.h);
+      setAttrIfChanged(rect, "x", bounds.x);
+      setAttrIfChanged(rect, "y", bounds.y);
+      setAttrIfChanged(rect, "width", bounds.w);
+      setAttrIfChanged(rect, "height", bounds.h);
     }
     vis.classList.toggle("selected",
       state.selection?.kind === "group" && state.selection.id === g.id);
     if (lbl) {
-      lbl.setAttribute("x", bounds.x + 10);
-      lbl.setAttribute("y", bounds.y + 18);
+      setAttrIfChanged(lbl, "x", bounds.x + 10);
+      setAttrIfChanged(lbl, "y", bounds.y + 18);
     }
   }
 }
@@ -812,7 +813,7 @@ function _updateMacroTransitions(s, act) {
     const g = macrosG._byId.get(m.id);
     if (!g) continue;
 
-    g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
+    setAttrIfChanged(g, "transform", `translate(${m.layout.x},${m.layout.y})`);
 
     // Macro box highlights when any child is enabled
     const hasAnyEnabled = m.children.some(cid => act.isEnabled(cid));
