@@ -12,6 +12,10 @@
 // so they never get lost when the SVG is re-rendered.  A soft 150 ms
 // debounce prevents duplicate fire requests without a hard lockout.
 
+import {
+  nodeOf, markingFor, macroChildIds, macroOf, isArcHidden,
+} from "./net-index.js";
+
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -170,26 +174,7 @@ function _resetTransientView() {
 }
 
 function _isArcHidden(arc) {
-  return (state.resState >= 1 && arc.is_return)
-      || (state.resState >= 2 && arc.is_resource);
-}
-
-// The set of transition ids that render inside a macro box rather than as
-// standalone nodes.
-function _macroChildIds(net) {
-  const ids = new Set();
-  for (const m of (net.macro_transitions || [])) {
-    for (const cid of m.children) ids.add(cid);
-  }
-  return ids;
-}
-
-// Return the macro id that owns *tid*, or null if *tid* is not a macro child.
-function _macroOf(net, tid) {
-  for (const m of (net.macro_transitions || [])) {
-    if (m.children.includes(tid)) return m.id;
-  }
-  return null;
+  return isArcHidden(arc, state.resState);
 }
 
 function _pulseFromEvents(s) {
@@ -221,7 +206,7 @@ function _pulseFromEvents(s) {
         if (animateTokenAlongArc(arc, tok, s, cb)) arcCount++;
       };
       // Map child transitions to their parent macro for arc lookup
-      const firedMacro = _macroOf(s.net, ev.payload.transition_id);
+      const firedMacro = macroOf(s.net, ev.payload.transition_id);
       const dstId = firedMacro || ev.payload.transition_id;
       for (const arc of s.net.arcs) {
         if (arc.dst === dstId && arc.kind === "in" && !_isArcHidden(arc)) {
@@ -245,7 +230,7 @@ function _pulseFromEvents(s) {
         if (!_pendingProduced.has(p.place)) _pendingProduced.set(p.place, new Set());
         _pendingProduced.get(p.place).add(p.token.id);
       }
-      const firedMacro = _macroOf(s.net, ev.payload.transition_id);
+      const firedMacro = macroOf(s.net, ev.payload.transition_id);
       const srcId = firedMacro || ev.payload.transition_id;
       const animated = new Set();
       for (const arc of s.net.arcs) {
@@ -368,12 +353,6 @@ function animateTokenAlongArc(arc, tokData, s, onDone) {
     if (t < 1) requestAnimationFrame(frame); else { g.remove(); if (onDone) onDone(); }
   })(t0);
   return true;
-}
-
-function markingFor(s, placeId) {
-  if (s._historyMarking) return s._historyMarking[placeId] || [];
-  const p = s.net.places.find(p => p.id === placeId);
-  return p ? p.tokens : [];
 }
 
 function _buildArcs(s) {
@@ -568,10 +547,10 @@ function _updateMerges(s) {
 
 
 function _buildTransitions(s) {
-  const macroChildIds = _macroChildIds(s.net);
+  const childTids = macroChildIds(s.net);
   const trG = $("transitions");
   for (const t of s.net.transitions) {
-    if (macroChildIds.has(t.id)) continue;
+    if (childTids.has(t.id)) continue;
     const g = el("g", {
       transform: `translate(${t.layout.x},${t.layout.y})`,
       "data-id": t.id, "data-kind": "transition",
@@ -600,7 +579,7 @@ function _buildTransitions(s) {
 
 function _updateTransitions(s) {
   const trG = $("transitions");
-  const macroChildIds = _macroChildIds(s.net);
+  const childTids = macroChildIds(s.net);
   const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
   const runningByTr = new Map();
   const failedByTr  = new Set();
@@ -613,7 +592,7 @@ function _updateTransitions(s) {
   }
 
   for (const t of s.net.transitions) {
-    if (macroChildIds.has(t.id)) continue;
+    if (childTids.has(t.id)) continue;
     const g = trG.querySelector(`[data-id="${t.id}"]`);
     if (!g) continue;
     g.setAttribute("transform", `translate(${t.layout.x},${t.layout.y})`);
@@ -1119,13 +1098,6 @@ function synthComposite(consumed, id) {
 
 function synthHeldComposite(inst) {
   return synthComposite(inst.consumed, `held:${inst.id}`);
-}
-
-function nodeOf(net, id) {
-  return net.places.find(p => p.id === id)
-      || (net.merges && net.merges.find(m => m.id === id))
-      || net.transitions.find(t => t.id === id)
-      || (net.macro_transitions && net.macro_transitions.find(m => m.id === id));
 }
 
 function arcEndpoints(src, dst) {
