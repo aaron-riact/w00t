@@ -15,6 +15,7 @@
 import {
   nodeOf, markingFor, macroChildIds, macroOf, isArcHidden,
 } from "./net-index.js";
+import { activityIndex, macroHasActive } from "./activity-index.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -297,11 +298,12 @@ function render() {
     _buildGroups(s);
     state._svgBuilt = true;
   }
-  _updateArcs(s);
+  const act = activityIndex(s);
+  _updateArcs(s, act);
   _updatePlaces(s);
   _updateMerges(s);
-  _updateTransitions(s);
-  _updateMacroTransitions(s);
+  _updateTransitions(s, act);
+  _updateMacroTransitions(s, act);
   _updateGroups(s);
   renderSidebar(s);
   renderMeta(s);
@@ -392,38 +394,28 @@ function _buildArcs(s) {
   }
 }
 
-function _updateArcs(s) {
+function _updateArcs(s, act) {
   const arcsG = $("arcs");
   const placesG = $("places");
   arcsG.classList.toggle("hide-returns", state.resState >= 1);
   arcsG.classList.toggle("hide-resources", state.resState >= 2);
   placesG.classList.toggle("hide-resources", state.resState >= 2);
 
-  const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-  const runningTr  = new Set((s.instances || [])
-    .filter(i => i.state === "running").map(i => i.transition_id));
-
-  // Index macro children so we can highlight arcs to/from macros
   const macroChildren = new Map();
   for (const m of (s.net.macro_transitions || [])) {
     macroChildren.set(m.id, new Set(m.children));
   }
-  const macroHasActive = (id) => {
-    const children = macroChildren.get(id);
-    if (!children) return false;
-    for (const cid of children) {
-      if (enabledIds.has(cid) || runningTr.has(cid)) return true;
-    }
-    return false;
-  };
+  const macroChildrenActive = (id) =>
+    macroHasActive({ children: macroChildren.get(id) || [] }, act);
 
   for (const a of s.net.arcs) {
     const src = nodeOf(s.net, a.src);
     const dst = nodeOf(s.net, a.dst);
     if (!src || !dst) continue;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
-    const live = runningTr.has(a.dst) || runningTr.has(a.src) || enabledIds.has(a.dst)
-      || macroHasActive(a.dst) || macroHasActive(a.src);
+    const live = act.runningSet.has(a.dst) || act.runningSet.has(a.src)
+      || act.enabledSet.has(a.dst)
+      || macroChildrenActive(a.dst) || macroChildrenActive(a.src);
     const line = arcsG.querySelector(`line[data-src="${a.src}"][data-dst="${a.dst}"]`);
     if (!line) continue;
     line.setAttribute("x1", x1); line.setAttribute("y1", y1);
@@ -577,19 +569,9 @@ function _buildTransitions(s) {
   }
 }
 
-function _updateTransitions(s) {
+function _updateTransitions(s, act) {
   const trG = $("transitions");
   const childTids = macroChildIds(s.net);
-  const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-  const runningByTr = new Map();
-  const failedByTr  = new Set();
-  for (const i of (s.instances || [])) {
-    if (i.state === "running") {
-      if (!runningByTr.has(i.transition_id)) runningByTr.set(i.transition_id, []);
-      runningByTr.get(i.transition_id).push(i);
-    }
-    if (i.state === "failed")  failedByTr.add(i.transition_id);
-  }
 
   for (const t of s.net.transitions) {
     if (childTids.has(t.id)) continue;
@@ -597,10 +579,10 @@ function _updateTransitions(s) {
     if (!g) continue;
     g.setAttribute("transform", `translate(${t.layout.x},${t.layout.y})`);
 
-    const insts = runningByTr.get(t.id) || [];
+    const insts = act.runningByTr.get(t.id) || [];
     const inst = insts[0];
-    const enabled = enabledIds.has(t.id) && !inst;
-    const failed  = failedByTr.has(t.id);
+    const enabled = act.isEnabled(t.id);
+    const failed  = act.failedSet.has(t.id);
     const manualPending = inst && instManual(inst) && inst.phase_remaining < 0;
 
     const cls = ["transition"];
@@ -810,17 +792,8 @@ function _buildMacroTransitions(s) {
   }
 }
 
-function _updateMacroTransitions(s) {
+function _updateMacroTransitions(s, act) {
   const macrosG = $("macros");
-
-  const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-  const runningByTr = new Map();
-  for (const i of (s.instances || [])) {
-    if (i.state === "running") {
-      if (!runningByTr.has(i.transition_id)) runningByTr.set(i.transition_id, []);
-      runningByTr.get(i.transition_id).push(i);
-    }
-  }
 
   for (const m of (s.net.macro_transitions || [])) {
     const g = macrosG.querySelector(`[data-id="${m.id}"]`);
@@ -829,7 +802,7 @@ function _updateMacroTransitions(s) {
     g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
 
     // Macro box highlights when any child is enabled
-    const hasAnyEnabled = m.children.some(cid => enabledIds.has(cid) && !runningByTr.has(cid));
+    const hasAnyEnabled = m.children.some(cid => act.isEnabled(cid));
     const macroRects = g.querySelectorAll("rect.macro, rect.macro-bg");
     macroRects.forEach(r => r.classList.toggle("has-enabled", hasAnyEnabled));
 
@@ -837,10 +810,10 @@ function _updateMacroTransitions(s) {
       const btnG = g.querySelector(`[data-kind="macro-child"][data-tid="${childId}"]`);
       if (!btnG) continue;
 
-      const enabled = enabledIds.has(childId) && !runningByTr.has(childId);
-      const insts = runningByTr.get(childId) || [];
+      const enabled = act.isEnabled(childId);
+      const insts = act.runningByTr.get(childId) || [];
       const inst = insts[0];
-      const failed = (s.instances || []).some(i => i.transition_id === childId && i.state === "failed");
+      const failed = act.failedSet.has(childId);
 
       const cls = ["macro-btn"];
       if (enabled)        cls.push("enabled");
@@ -859,7 +832,7 @@ function _updateMacroTransitions(s) {
     const phaseEl = g.querySelector("text.macro-phase");
     const barBg  = g.querySelector("rect.macro-bar-bg");
     const barFg  = g.querySelector("rect.macro-bar-fill");
-    const runningChild = m.children.map(cid => ({cid, inst: (runningByTr.get(cid) || [])[0]})).find(x => x.inst);
+    const runningChild = m.children.map(cid => ({cid, inst: (act.runningByTr.get(cid) || [])[0]})).find(x => x.inst);
     if (runningChild) {
       const { inst } = runningChild;
       const isManual = instManual(inst);
@@ -1994,10 +1967,7 @@ async function init() {
       const tid = kind === "macro-child" ? node.getAttribute("data-tid") : id;
       const s = viewState();
       if (!s) return;
-      const enabledIds = new Set((s.enabled || []).map(e => e.transition_id));
-      const runningTr = new Set((s.instances || [])
-        .filter(i => i.state === "running").map(i => i.transition_id));
-      const enabled = enabledIds.has(tid) && !runningTr.has(tid);
+      const enabled = activityIndex(s).isEnabled(tid);
       const canFire = enabled && state.scrubFrame === null && state._sseConnected;
       if (canFire) {
         fireTransition(tid);
