@@ -359,10 +359,13 @@ function animateTokenAlongArc(arc, tokData, s, onDone) {
 
 function _buildArcs(s) {
   const arcsG = $("arcs");
-  for (const a of s.net.arcs) {
+  arcsG._lines = new Map();      // arc index -> line element
+  arcsG._ageLabels = new Map();  // arc index -> "≥N" text element
+  arcsG._guardLabels = new Map();// arc index -> guard text element
+  s.net.arcs.forEach((a, i) => {
     const src = nodeOf(s.net, a.src);
     const dst = nodeOf(s.net, a.dst);
-    if (!src || !dst) continue;
+    if (!src || !dst) return;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
     const isMergeIn = a.kind === "merge_in";
     const cls = isMergeIn ? "arc merge-in"
@@ -370,27 +373,27 @@ function _buildArcs(s) {
       : a.is_resource ? "arc resource"
       : "arc";
     const marker = isMergeIn ? "url(#arrow)" : a.is_return ? "url(#arrow-return)" : "url(#arrow)";
-    arcsG.appendChild(el("line", {
-      "data-src": a.src, "data-dst": a.dst,
+    arcsG._lines.set(i, el("line", {
       x1, y1, x2, y2, class: cls,
       "marker-end": marker,
     }));
     if (a.min_age) {
       const lx = x1 + (x2 - x1) * 0.65;
       const ly = y1 + (y2 - y1) * 0.65 - 6;
-      arcsG.appendChild(el("text", {
-        "data-label-for": `${a.src}→${a.dst}`,
+      arcsG._ageLabels.set(i, el("text", {
         class: "arc-label age-label", x: lx, y: ly, text: `≥${a.min_age}`,
       }));
     }
     if (a.guard) {
       const lx = x1 + (x2 - x1) * 0.35;
       const ly = y1 + (y2 - y1) * 0.35 + 6;
-      arcsG.appendChild(el("text", {
-        "data-label-for": `${a.src}→${a.dst}`,
+      arcsG._guardLabels.set(i, el("text", {
         class: "arc-label guard-label", x: lx, y: ly, text: a.guard,
       }));
     }
+  });
+  for (const el of [arcsG._lines, arcsG._ageLabels, arcsG._guardLabels]) {
+    for (const node of el.values()) arcsG.appendChild(node);
   }
 }
 
@@ -408,39 +411,40 @@ function _updateArcs(s, act) {
   const macroChildrenActive = (id) =>
     macroHasActive({ children: macroChildren.get(id) || [] }, act);
 
-  for (const a of s.net.arcs) {
+  s.net.arcs.forEach((a, i) => {
     const src = nodeOf(s.net, a.src);
     const dst = nodeOf(s.net, a.dst);
-    if (!src || !dst) continue;
+    if (!src || !dst) return;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
     const live = act.runningSet.has(a.dst) || act.runningSet.has(a.src)
       || act.enabledSet.has(a.dst)
       || macroChildrenActive(a.dst) || macroChildrenActive(a.src);
-    const line = arcsG.querySelector(`line[data-src="${a.src}"][data-dst="${a.dst}"]`);
-    if (!line) continue;
+    const line = arcsG._lines.get(i);
+    if (!line) return;
     line.setAttribute("x1", x1); line.setAttribute("y1", y1);
     line.setAttribute("x2", x2); line.setAttribute("y2", y2);
     line.classList.toggle("live", live);
     // Label positions follow the arc.
     if (a.min_age) {
-      const lbl = arcsG.querySelector(`text.age-label[data-label-for="${a.src}→${a.dst}"]`);
+      const lbl = arcsG._ageLabels.get(i);
       if (lbl) {
         lbl.setAttribute("x", x1 + (x2 - x1) * 0.65);
         lbl.setAttribute("y", y1 + (y2 - y1) * 0.65 - 6);
       }
     }
     if (a.guard) {
-      const lbl = arcsG.querySelector(`text.guard-label[data-label-for="${a.src}→${a.dst}"]`);
+      const lbl = arcsG._guardLabels.get(i);
       if (lbl) {
         lbl.setAttribute("x", x1 + (x2 - x1) * 0.35);
         lbl.setAttribute("y", y1 + (y2 - y1) * 0.35 + 6);
       }
     }
-  }
+  });
 }
 
 function _buildPlaces(s) {
   const placesG = $("places");
+  placesG._byId = new Map();
   for (const p of s.net.places) {
     const g = el("g", {
       transform: `translate(${p.layout.x},${p.layout.y})`,
@@ -455,6 +459,7 @@ function _buildPlaces(s) {
       class: "place-label", x: 0, y: PLACE_R + 14, text: p.label,
     }));
     g.appendChild(el("g", { class: "place-tokens" }));
+    placesG._byId.set(p.id, g);
     placesG.appendChild(g);
   }
 }
@@ -468,7 +473,7 @@ function _updatePlaces(s) {
     }
   }
   for (const p of s.net.places) {
-    const g = placesG.querySelector(`[data-id="${p.id}"]`);
+    const g = placesG._byId.get(p.id);
     if (!g) continue;
     g.setAttribute("transform", `translate(${p.layout.x},${p.layout.y})`);
     const toks = markingFor(s, p.id);
@@ -498,6 +503,7 @@ function mergeMarkingFor(s, mergeId) {
 
 function _buildMerges(s) {
   const mergesG = $("merges");
+  mergesG._byId = new Map();
   for (const m of (s.net.merges || [])) {
     const g = el("g", {
       transform: `translate(${m.layout.x},${m.layout.y})`,
@@ -512,6 +518,7 @@ function _buildMerges(s) {
       class: "merge-label", x: 0, y: MERGE_R + 14, text: m.label,
     }));
     g.appendChild(el("g", { class: "merge-tokens" }));
+    mergesG._byId.set(m.id, g);
     mergesG.appendChild(g);
   }
 }
@@ -521,7 +528,7 @@ function _updateMerges(s) {
   const mergesG = $("merges");
   if (!mergesG) return;
   for (const m of (s.net.merges || [])) {
-    const g = mergesG.querySelector(`[data-id="${m.id}"]`);
+    const g = mergesG._byId.get(m.id);
     if (!g) continue;
     g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
     const toks = mergeMarkingFor(s, m.id);
@@ -541,6 +548,7 @@ function _updateMerges(s) {
 function _buildTransitions(s) {
   const childTids = macroChildIds(s.net);
   const trG = $("transitions");
+  trG._byId = new Map();
   for (const t of s.net.transitions) {
     if (childTids.has(t.id)) continue;
     const g = el("g", {
@@ -565,6 +573,7 @@ function _buildTransitions(s) {
       class: "transition-phase", x: 0, y: 12,
     }));
     g.appendChild(el("g", { class: "transition-dynamic" }));
+    trG._byId.set(t.id, g);
     trG.appendChild(g);
   }
 }
@@ -575,7 +584,7 @@ function _updateTransitions(s, act) {
 
   for (const t of s.net.transitions) {
     if (childTids.has(t.id)) continue;
-    const g = trG.querySelector(`[data-id="${t.id}"]`);
+    const g = trG._byId.get(t.id);
     if (!g) continue;
     g.setAttribute("transform", `translate(${t.layout.x},${t.layout.y})`);
 
@@ -672,16 +681,18 @@ function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScal
 
 function _buildGroups(s) {
   const groupsG = $("groups");
+  groupsG._byId = new Map();
   for (const g of (s.net.groups || [])) {
     const vis = el("rect", { class: "group-box", "data-id": g.id });
-    groupsG.appendChild(vis);
     const hit = el("rect", {
       class: "group-hit node",
       "data-id": g.id, "data-kind": "group",
     });
-    groupsG.appendChild(hit);
     const lbl = el("text", { class: "group-label", "data-id": g.id });
     lbl.textContent = g.label || "";
+    groupsG._byId.set(g.id, { vis, hit, lbl });
+    groupsG.appendChild(vis);
+    groupsG.appendChild(hit);
     groupsG.appendChild(lbl);
   }
 }
@@ -689,8 +700,7 @@ function _buildGroups(s) {
 function _updateGroups(s) {
   const groupsG = $("groups");
   for (const g of (s.net.groups || [])) {
-    const hit = groupsG.querySelector(`rect.group-hit[data-id="${g.id}"]`);
-    const vis = groupsG.querySelector(`rect.group-box[data-id="${g.id}"]`);
+    const { vis, hit, lbl } = groupsG._byId.get(g.id) || {};
     if (!hit) continue;
     const bounds = computeGroupBounds(g, s);
     for (const rect of [vis, hit]) {
@@ -702,7 +712,6 @@ function _updateGroups(s) {
     }
     vis.classList.toggle("selected",
       state.selection?.kind === "group" && state.selection.id === g.id);
-    const lbl = groupsG.querySelector(`text.group-label[data-id="${g.id}"]`);
     if (lbl) {
       lbl.setAttribute("x", bounds.x + 10);
       lbl.setAttribute("y", bounds.y + 18);
@@ -722,6 +731,7 @@ const MACRO_BTN_GAP = 8;
 
 function _buildMacroTransitions(s) {
   const macrosG = $("macros");
+  macrosG._byId = new Map();
   for (const m of (s.net.macro_transitions || [])) {
     const g = el("g", {
       transform: `translate(${m.layout.x},${m.layout.y})`,
@@ -765,6 +775,7 @@ function _buildMacroTransitions(s) {
     const totalW = n * MACRO_BTN_W + (n - 1) * MACRO_BTN_GAP;
     const startX = -totalW / 2;
     const btnY = MACRO_H / 2 - MACRO_BTN_H - 6;
+    const btns = g._btns = new Map();
 
     m.children.forEach((childId, i) => {
       const bx = startX + i * (MACRO_BTN_W + MACRO_BTN_GAP);
@@ -785,9 +796,11 @@ function _buildMacroTransitions(s) {
         x: MACRO_BTN_W / 2, y: MACRO_BTN_H / 2 + 4,
         "text-anchor": "middle",
       }));
+      btns.set(childId, btnG);
       g.appendChild(btnG);
     });
 
+    macrosG._byId.set(m.id, g);
     macrosG.appendChild(g);
   }
 }
@@ -796,7 +809,7 @@ function _updateMacroTransitions(s, act) {
   const macrosG = $("macros");
 
   for (const m of (s.net.macro_transitions || [])) {
-    const g = macrosG.querySelector(`[data-id="${m.id}"]`);
+    const g = macrosG._byId.get(m.id);
     if (!g) continue;
 
     g.setAttribute("transform", `translate(${m.layout.x},${m.layout.y})`);
@@ -807,7 +820,7 @@ function _updateMacroTransitions(s, act) {
     macroRects.forEach(r => r.classList.toggle("has-enabled", hasAnyEnabled));
 
     for (const childId of m.children) {
-      const btnG = g.querySelector(`[data-kind="macro-child"][data-tid="${childId}"]`);
+      const btnG = g._btns.get(childId);
       if (!btnG) continue;
 
       const enabled = act.isEnabled(childId);
@@ -824,7 +837,7 @@ function _updateMacroTransitions(s, act) {
       rect.setAttribute("class", cls.join(" "));
 
       const lbl = btnG.querySelector("text.macro-btn-label");
-      const child = s.net.transitions.find(t => t.id === childId);
+      const child = nodeOf(s.net, childId);
       lbl.textContent = child ? child.label : childId;
     }
 
