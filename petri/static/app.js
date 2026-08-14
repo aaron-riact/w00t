@@ -17,6 +17,7 @@ import {
 } from "./net-index.js";
 import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
+import { freshTransient } from "./transient.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -41,6 +42,7 @@ const state = {
   _sseConnected: false,
   sessionId: null,    // backend Session id — changes when the server restarts
   scenarios: {},
+  transient: freshTransient(), // everything that dies on reset — see transient.js
 };
 
 // --------------------------------------------------------------------------- //
@@ -147,13 +149,6 @@ function viewState() {
 // Arc-pulse animation — driven directly from snapshot events                  //
 // --------------------------------------------------------------------------- //
 
-let _lastEventSeq = -1;
-let _pendingHeld = new Set();       // instance IDs whose held token is still animating in
-let _pendingProduced = new Map();   // placeId → Set of token IDs still animating out
-let _accumulatedEvents = [];        // full event log, grown from SSE deltas
-let _accumulatedMaxSeq = -1;        // highest seq we've appended
-let _bootstrapping = false;         // guard for the one-time /api/events fetch
-
 // Drop everything that derives from a specific engine generation — event
 // log, animations, SVG structure, selection. Called when the scenario
 // changes and when a backend restart is detected, so the next snapshot
@@ -161,17 +156,10 @@ let _bootstrapping = false;         // guard for the one-time /api/events fetch
 function _resetTransientView() {
   state.selection = null;
   state.scrubFrame = null;
-  _accumulatedEvents = [];
-  _accumulatedMaxSeq = -1;
-  _bootstrapping = false;
-  _lastEventSeq = -1;
-  _pendingHeld.clear();
-  _pendingProduced.clear();
-  // Device standing-state memory: a cancelled command must not survive a
-  // reset as a held "done · 100%" bar, nor a TCP chip from the old run.
-  _cmdSeen.clear();
-  _cmdDone.clear();
-  _tcpSeen.clear();
+  // Replace the whole transient object: event-log accumulation, token/arc
+  // animations, and device standing-state memory (TCP chips, held "done"
+  // bars) must not survive a reset from the old run.
+  state.transient = freshTransient();
   state._svgBuilt = false;
 }
 
@@ -180,28 +168,28 @@ function _isArcHidden(arc) {
 }
 
 function _pulseFromEvents(s) {
-  if (s.event_count === 0 || _lastEventSeq >= s.event_count) {
-    _lastEventSeq = -1;
-    _pendingHeld.clear();
-    _pendingProduced.clear();
+  if (s.event_count === 0 || state.transient.lastEventSeq >= s.event_count) {
+    state.transient.lastEventSeq = -1;
+    state.transient.pendingHeld.clear();
+    state.transient.pendingProduced.clear();
   }
   for (const ev of (s.events || [])) {
-    if (ev.seq <= _lastEventSeq) continue;
-    _lastEventSeq = ev.seq;
-    if (ev.seq > _accumulatedMaxSeq) {
-      _accumulatedEvents.push(ev);
-      _accumulatedMaxSeq = ev.seq;
+    if (ev.seq <= state.transient.lastEventSeq) continue;
+    state.transient.lastEventSeq = ev.seq;
+    if (ev.seq > state.transient.accumulatedMaxSeq) {
+      state.transient.accumulatedEvents.push(ev);
+      state.transient.accumulatedMaxSeq = ev.seq;
     }
     if (ev.type === "transition_fired") {
       // Same composite shape as the held token, so the animated token and
       // the eventual held token are visually identical.
       const animTok = synthComposite(
         ev.payload.consumed, `anim:${ev.payload.instance_id}`);
-      _pendingHeld.add(ev.payload.instance_id);
+      state.transient.pendingHeld.add(ev.payload.instance_id);
       let arcCount = 0;
       const done = () => {
         if (--arcCount > 0) return;
-        _pendingHeld.delete(ev.payload.instance_id);
+        state.transient.pendingHeld.delete(ev.payload.instance_id);
         render();
       };
       const animate = (arc, tok, cb) => {
@@ -224,13 +212,13 @@ function _pulseFromEvents(s) {
           }
         }
       }
-      if (arcCount === 0) { _pendingHeld.delete(ev.payload.instance_id); }
+      if (arcCount === 0) { state.transient.pendingHeld.delete(ev.payload.instance_id); }
     } else if (ev.type === "transition_completed") {
       const produced = ev.payload.produced || [];
       const producedPlaces = new Set(produced.map(p => p.place));
       for (const p of produced) {
-        if (!_pendingProduced.has(p.place)) _pendingProduced.set(p.place, new Set());
-        _pendingProduced.get(p.place).add(p.token.id);
+        if (!state.transient.pendingProduced.has(p.place)) state.transient.pendingProduced.set(p.place, new Set());
+        state.transient.pendingProduced.get(p.place).add(p.token.id);
       }
       const firedMacro = macroOf(s.net, ev.payload.transition_id);
       const srcId = firedMacro || ev.payload.transition_id;
@@ -245,10 +233,10 @@ function _pulseFromEvents(s) {
           const placeId = prod.place;
           const tokId = prod.token.id;
           const done = () => {
-            const set = _pendingProduced.get(placeId);
+            const set = state.transient.pendingProduced.get(placeId);
             if (set) {
               set.delete(tokId);
-              if (set.size === 0) _pendingProduced.delete(placeId);
+              if (set.size === 0) state.transient.pendingProduced.delete(placeId);
             }
             render();
           };
@@ -259,10 +247,10 @@ function _pulseFromEvents(s) {
       // never get a done() — release them now so they are not stuck hidden.
       for (const p of produced) {
         if (animated.has(p.token.id)) continue;
-        const set = _pendingProduced.get(p.place);
+        const set = state.transient.pendingProduced.get(p.place);
         if (set) {
           set.delete(p.token.id);
-          if (set.size === 0) _pendingProduced.delete(p.place);
+          if (set.size === 0) state.transient.pendingProduced.delete(p.place);
         }
       }
     }
@@ -274,20 +262,20 @@ function render() {
   if (!s || !s.net) return;
   if (!s._scrubbed && state.live) {
     _pulseFromEvents(s);
-    if (_accumulatedEvents.length < s.event_count && !_bootstrapping) {
-      console.warn("event log gap", { have: _accumulatedEvents.length, want: s.event_count });
-      _bootstrapping = true;
+    if (state.transient.accumulatedEvents.length < s.event_count && !state.transient.bootstrapping) {
+      console.warn("event log gap", { have: state.transient.accumulatedEvents.length, want: s.event_count });
+      state.transient.bootstrapping = true;
       api.events().then(r => {
-        _accumulatedEvents = r.events;
-        _accumulatedMaxSeq = r.count - 1;
-        _bootstrapping = false;
+        state.transient.accumulatedEvents = r.events;
+        state.transient.accumulatedMaxSeq = r.count - 1;
+        state.transient.bootstrapping = false;
         render();
-      }).catch(() => { _bootstrapping = false; });
+      }).catch(() => { state.transient.bootstrapping = false; });
     }
   } else if (s._scrubbed) {
-    _lastEventSeq = -1;
-    _pendingHeld.clear();
-    _pendingProduced.clear();
+    state.transient.lastEventSeq = -1;
+    state.transient.pendingHeld.clear();
+    state.transient.pendingProduced.clear();
   }
   if (!state._svgBuilt) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("macros")); clear($("groups"));
@@ -478,7 +466,7 @@ function _updatePlaces(s) {
     if (!g) continue;
     setAttrIfChanged(g, "transform", `translate(${p.layout.x},${p.layout.y})`);
     const toks = markingFor(s, p.id);
-    const pendingIds = _pendingProduced.get(p.id);
+    const pendingIds = state.transient.pendingProduced.get(p.id);
     const shown = pendingIds ? toks.filter(t => !pendingIds.has(t.id)) : toks;
     const selected = state.selection?.kind === "place" && state.selection.id === p.id;
     const circle = g.querySelector("circle");
@@ -642,7 +630,7 @@ function _updateTransitions(s, act) {
       const heldY  = -TR_H / 2 - HELD_R - 4;
       insts.forEach((i, idx) => {
         const cx = baseX + idx * stride;
-        if (!_pendingHeld.has(i.id)) {
+        if (!state.transient.pendingHeld.has(i.id)) {
           drawSingleToken(dyn, synthHeldComposite(i), cx, heldY, HELD_R);
         }
       });
@@ -1156,7 +1144,6 @@ function _renderList(ul, items, getId, createItem, updateItem) {
 // never moves.  New transitions appear at the top; existing rows stay
 // in place and just change appearance (enabled ↔ running) until they
 // leave the system.
-const _transitionOrder = [];
 
 function renderTransitionList(s) {
   const ul = $("transitionList");
@@ -1172,7 +1159,7 @@ function renderTransitionList(s) {
 
   if (!total) {
     ul.innerHTML = "";
-    _transitionOrder.length = 0;
+    state.transient.transitionOrder.length = 0;
     const li = document.createElement("li");
     li.className = "muted small"; li.textContent = "(none)";
     ul.appendChild(li);
@@ -1181,10 +1168,10 @@ function renderTransitionList(s) {
 
   // Maintain stable insertion order — new transitions prepended.
   for (const tid of activeTids) {
-    if (!_transitionOrder.includes(tid)) _transitionOrder.unshift(tid);
+    if (!state.transient.transitionOrder.includes(tid)) state.transient.transitionOrder.unshift(tid);
   }
-  for (let i = _transitionOrder.length - 1; i >= 0; i--) {
-    if (!activeTids.has(_transitionOrder[i])) _transitionOrder.splice(i, 1);
+  for (let i = state.transient.transitionOrder.length - 1; i >= 0; i--) {
+    if (!activeTids.has(state.transient.transitionOrder[i])) state.transient.transitionOrder.splice(i, 1);
   }
 
   const enMap = new Map(en.map(e => [e.transition_id, e]));
@@ -1197,7 +1184,7 @@ function renderTransitionList(s) {
   // Build items: one primary entry per transition (key t:{tid}), plus
   // extra entries for overlapping instances (key i:{instance_id}).
   const items = [];
-  for (const tid of _transitionOrder) {
+  for (const tid of state.transient.transitionOrder) {
     const group = instGroups.get(tid);
     if (group) {
       items.push({ kind: "inst", inst: group[0], key: `t:${tid}`, tid });
@@ -1328,7 +1315,6 @@ function renderWorld(s) {
 // animation, because renderDevices rebuilds its nodes on every snapshot and
 // an animation would restart with each one.
 const TCP_FLASH_MS = 900;
-const _tcpSeen = new Map();     // device id -> {tcp, at}
 let _tcpFlashTimer = null;
 
 function tcpChipHtml(dev, now) {
@@ -1336,12 +1322,12 @@ function tcpChipHtml(dev, now) {
   const tcp = args && typeof args.tcp === "string" ? args.tcp : "";
   if (!tcp) {
     // Forget it, so the same TCP flashes again after a reset.
-    _tcpSeen.delete(dev.id);
+    state.transient.tcpSeen.delete(dev.id);
     return "";
   }
-  const seen = _tcpSeen.get(dev.id);
-  if (!seen || seen.tcp !== tcp) _tcpSeen.set(dev.id, { tcp, at: now });
-  const fresh = now - _tcpSeen.get(dev.id).at < TCP_FLASH_MS;
+  const seen = state.transient.tcpSeen.get(dev.id);
+  if (!seen || seen.tcp !== tcp) state.transient.tcpSeen.set(dev.id, { tcp, at: now });
+  const fresh = now - state.transient.tcpSeen.get(dev.id).at < TCP_FLASH_MS;
   return `<span class="tcp${fresh ? " changed" : ""}" title="tool centre point">`
     + `<i>tcp</i>${escapeHTML(tcp)}</span>`;
 }
@@ -1355,22 +1341,20 @@ function tcpChipHtml(dev, now) {
 // Using only the dead time at the head of the next command means this can
 // never mask live progress.
 const CMD_DONE_MS = 400;
-const _cmdSeen = new Map();     // device id -> {key, cmd, err}
-const _cmdDone = new Map();     // device id -> {at, cmd}
 let _deviceRepaintTimer = null;
 
 function activityHtml(dev, act, now) {
   const key = act ? act.key : null;
-  const prev = _cmdSeen.get(dev.id);
+  const prev = state.transient.cmdSeen.get(dev.id);
   if (prev && prev.key !== key && !prev.err) {
     // A failure reports itself in the error line; only a success needs
     // holding, because only a success disappears silently.
-    _cmdDone.set(dev.id, { at: now, cmd: prev.cmd });
+    state.transient.cmdDone.set(dev.id, { at: now, cmd: prev.cmd });
   }
-  if (act) _cmdSeen.set(dev.id, { key, cmd: act.cmd, err: act.error });
-  else _cmdSeen.delete(dev.id);
+  if (act) state.transient.cmdSeen.set(dev.id, { key, cmd: act.cmd, err: act.error });
+  else state.transient.cmdSeen.delete(dev.id);
 
-  const done = _cmdDone.get(dev.id);
+  const done = state.transient.cmdDone.get(dev.id);
   if (done && now - done.at < CMD_DONE_MS && (!act || act.pct === 0)) {
     return `<div class="dev-activity done">`
       + `<span class="cmd">${escapeHTML(done.cmd)}</span>`
@@ -1378,7 +1362,7 @@ function activityHtml(dev, act, now) {
       + `<div class="progress"><div class="bar" style="width:100%"></div></div>`
       + `</div>`;
   }
-  if (done) _cmdDone.delete(dev.id);
+  if (done) state.transient.cmdDone.delete(dev.id);
 
   if (!act) return `<div class="dev-activity muted">idle</div>`;
   return `<div class="dev-activity">`
@@ -1397,8 +1381,8 @@ function scheduleDeviceRepaint(now) {
     const left = window - (now - at);
     if (left > 0) soonest = Math.min(soonest, left);
   };
-  for (const { at } of _tcpSeen.values()) soon(at, TCP_FLASH_MS);
-  for (const { at } of _cmdDone.values()) soon(at, CMD_DONE_MS);
+  for (const { at } of state.transient.tcpSeen.values()) soon(at, TCP_FLASH_MS);
+  for (const { at } of state.transient.cmdDone.values()) soon(at, CMD_DONE_MS);
   clearTimeout(_deviceRepaintTimer);
   if (soonest === Infinity) return;
   _deviceRepaintTimer = setTimeout(() => {
@@ -1526,7 +1510,7 @@ function collectComposite(tok, visit) {
 
 function renderEvents(s) {
   $("eventCount").textContent = `(${s.event_count || 0})`;
-  drawEvents(_accumulatedEvents);
+  drawEvents(state.transient.accumulatedEvents);
 }
 
 function drawEvents(events) {
