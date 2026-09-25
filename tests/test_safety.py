@@ -310,3 +310,37 @@ def test_a_workflow_names_its_preference() -> None:
     assert load_workflow(list_workflows()["torquestation_routing"]).prefer == "next_delivery"
     with pytest.raises(ValueError, match="unknown preference 'fastest'"):
         SafeSet(TORQUESTATION, prefer="fastest")
+
+
+# --------------------------------------------------------------------------- #
+# Examples an author can look at                                              #
+# --------------------------------------------------------------------------- #
+
+def test_a_state_is_drawn_as_a_history_frame(safe) -> None:
+    frame = safe.frame(safe.start)
+    assert set(frame) >= {"tick", "marking", "enabled", "instances"}
+    assert [t["parts"]["vise"]["resource_id"] for t in frame["marking"]["station"]] == ["V1"]
+    assert all("age" in t for toks in frame["marking"].values() for t in toks)
+    assert {e["transition_id"] for e in frame["enabled"]} >= {"load", "pick"}
+    assert frame["description"] == safe.describe(safe.start)
+
+
+def test_the_summary_carries_the_report_with_examples_to_draw(routed) -> None:
+    summary = routed.summary()
+    assert summary["scenario"] == "torquestation_goals"
+    assert [r["rule"] for r in summary["rules"]] == ROUTING
+    assert [r["removes"] for r in summary["rules"]] == [46, 23, 23, 46]
+    assert summary["stranded"] == 6 and summary["start_can_produce"]
+    for entry in summary["refused"]:
+        # A refused move's example draws that move held, with its reason.
+        assert entry["example"]["held"] == {entry["transition"]: entry["reason"]}
+        assert entry["transition"] in {e["transition_id"] for e in entry["example"]["enabled"]}
+
+
+def test_examples_are_the_state_with_the_least_work_in_flight(routed) -> None:
+    """Of the 16 states where cutting would finish V1's semi in V1, the
+    example is the one with nothing else going on: that one part, both
+    vises in the CNC, grippers free."""
+    entry = next(e for e in routed.summary()["refused"] if e["transition"] == "do_machine")
+    assert entry["example"]["description"] == (
+        "gripper_free G1 G2 · machine_v1 V1[semi] · machine_v2 V2 · robot_free R1")

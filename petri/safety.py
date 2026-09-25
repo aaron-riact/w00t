@@ -116,11 +116,13 @@ class SafeSet:
         self.start = self.key(start)
         self.never = list(never)
         # state -> {(transition, next state)}: every firing the physics allows.
-        self.moves, self._delivering, example = self._explore(start)
+        # _examples: one concrete marking per state, to test rules on and to
+        # draw the state with.
+        self.moves, self._delivering, self._examples = self._explore(start)
         # Which rules each state breaks. A rule the start breaks is a
         # contradiction in the setup, not a state to avoid.
         self.broken: Dict[Key, List[str]] = {}
-        for k, marking in example.items():
+        for k, marking in self._examples.items():
             engine = self._load(marking)
             hit = [rule for rule in self.never if engine.holds(rule)]
             if hit:
@@ -222,18 +224,23 @@ class SafeSet:
                 groups.setdefault((tid, reason), []).append(k)
         return dict(sorted(groups.items()))
 
+    def _removed_by(self, rule: str) -> List[Key]:
+        return [k for k, hit in self.broken.items() if rule in hit]
+
+    def _stranded(self) -> List[Key]:
+        """Safe on the physics alone, doomed only by the rules."""
+        return [k for k in self.moves
+                if k not in self.broken and k in self.physics_safe and k not in self.safe]
+
     def report(self) -> str:
         """What the physics allows, what each rule removes, what is left."""
         lines = [f"{len(self.moves)} states the physics allows; "
                  f"{len(self.moves) - len(self.physics_safe)} doomed by the physics alone"]
         for rule in self.never:
-            n = sum(rule in hit for hit in self.broken.values())
-            lines.append(f"  never {rule}: removes {n} states")
-        kept = len(self.moves) - len(self.broken)
-        stranded = [k for k in self.moves
-                    if k not in self.broken and k in self.physics_safe and k not in self.safe]
+            lines.append(f"  never {rule}: removes {len(self._removed_by(rule))} states")
         if self.never:
-            lines.append(f"{kept} states left; {len(stranded)} of them doomed only by the rules")
+            lines.append(f"{len(self.moves) - len(self.broken)} states left; "
+                         f"{len(self._stranded())} of them doomed only by the rules")
         lines.append("the start can keep producing" if self.start in self.safe
                      else "THE START CANNOT KEEP PRODUCING under these rules")
         refused = self.refused()
@@ -241,8 +248,41 @@ class SafeSet:
             lines.append("moves the filter refuses:")
         for (tid, reason), states in refused.items():
             lines.append(f"  {tid}  {reason}  (in {len(states)} states), e.g.")
-            lines.append(f"      {self.describe(states[0])}")
+            lines.append(f"      {self.describe(_simplest(states))}")
         return "\n".join(lines)
+
+    def summary(self) -> Dict[str, object]:
+        """The report as data, each example a frame the UI can draw."""
+        return {
+            "scenario": self.scenario,
+            "states": len(self.moves),
+            "doomed_by_physics": len(self.moves) - len(self.physics_safe),
+            "rules": [
+                {"rule": rule, "removes": len(ks),
+                 "example": self.frame(_simplest(ks)) if ks else None}
+                for rule in self.never for ks in [self._removed_by(rule)]
+            ],
+            "stranded": len(self._stranded()),
+            "start_can_produce": self.start in self.safe,
+            "prefer": self.prefer,
+            "refused": [
+                {"transition": tid, "reason": reason, "states": len(ks),
+                 "example": self.frame(_simplest(ks), held={tid: reason})}
+                for (tid, reason), ks in self.refused().items()
+            ],
+        }
+
+    def frame(self, key: Key, held: Optional[Dict[str, str]] = None) -> Dict[str, object]:
+        """A state shaped like a history frame, so the UI draws it the way it
+        draws a scrubbed one. `held` names a move to draw held — the move a
+        refused-move example is about. Supply shows the one raw part the
+        model keeps; delivered parts are not drawn."""
+        snap = self._load(self._examples[key]).snapshot()
+        marking = {p["id"]: [{**t, "age": 0} for t in p["tokens"]]
+                   for p in snap["net"]["places"]}
+        marking.update(snap["merge_marking"])
+        return {"tick": 0, "marking": marking, "enabled": snap["enabled"],
+                "instances": [], "held": held or {}, "description": self.describe(key)}
 
     # ------------------------------------------------------------------ #
     # Runtime                                                             #
@@ -313,6 +353,20 @@ class SafeSet:
             return (1 if delivered else 1 + self.to_delivery.get(after, here)) <= here
 
         return _keep(allowed, on_a_shortest_path)
+
+
+def _parts(shape: Hashable) -> int:
+    """Parts in a token shape: the non-resource tokens with nothing inside."""
+    if shape[0] == "R":
+        return 0
+    return sum(_parts(p) for _, p in shape[3]) if shape[3] else 1
+
+
+def _simplest(keys: Sequence[Key]) -> Key:
+    """The easiest example to read: fewest parts in the cell, then fewest
+    tokens — free resources count for less than work in flight."""
+    return min(keys, key=lambda k: (sum(_parts(t) for _, toks in k for t in toks),
+                                    sum(len(toks) for _, toks in k), k))
 
 
 def _keep(enabled: List[EnabledEntry], test) -> List[EnabledEntry]:
