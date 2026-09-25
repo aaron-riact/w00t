@@ -302,3 +302,11 @@ def test_progress_delivers_without_a_goal_table(routed, seed) -> None:
     engine = _run(routed, seed, filtered=True, prefer=True, scheduler=RoundRobin())
     assert routed.is_safe(engine)
     assert len(engine.net.places["output"].tokens) >= 4
+
+
+def test_a_workflow_names_its_preference() -> None:
+    from petri.safety import list_workflows, load_workflow
+
+    assert load_workflow(list_workflows()["torquestation_routing"]).prefer == "next_delivery"
+    with pytest.raises(ValueError, match="unknown preference 'fastest'"):
+        SafeSet(TORQUESTATION, prefer="fastest")

@@ -480,3 +480,42 @@ def test_a_workflow_applies_only_to_its_own_net():
 def test_an_unknown_workflow_fails_at_startup():
     with pytest.raises(ValueError, match="unknown workflow 'nope'"):
         _torquestation_session(workflow="nope")
+
+
+def test_a_preferring_workflow_runs_the_cell_without_a_goal_table():
+    """With the goal table lifted, round robin over the allowed moves
+    shuffles forever. The workflow's preference delivers every part."""
+    from petri.runtime import pump_loop
+
+    async def run():
+        session = _torquestation_session(workflow="torquestation_routing",
+                                         stand_in_duration=0.0)
+        session.running = True
+        session.tick_ms = 1
+        await pump_loop(session, max_steps=400)
+        return session
+
+    session = asyncio.run(run())
+    assert len(session.engine.net.places["output"].tokens) == 4
+    # Went idle once supply ran out, well before max_steps would stop it.
+    assert session.engine.clock < 400
+
+
+def test_an_active_goal_table_wins_over_the_workflows_preference():
+    """Both answer which allowed move comes next; with the goal table on,
+    the workflow only holds moves back and the goal table chooses."""
+    from petri.runtime import pump_loop
+
+    async def run():
+        session = _torquestation_session(workflow="torquestation_routing",
+                                         stand_in_duration=0.0)
+        session.goal_override = False
+        session.engine.set_goal_override(False)
+        assert session.scheduled() == session.allowed()
+        session.running = True
+        session.tick_ms = 1
+        await pump_loop(session, max_steps=400)
+        return session
+
+    session = asyncio.run(run())
+    assert len(session.engine.net.places["output"].tokens) == 4

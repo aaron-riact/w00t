@@ -56,7 +56,9 @@ Move = Tuple[str, Key]          # (transition id, the state it leads to)
 # Workflows live apart from nets: a workflow names the net it trims, so no
 # scenario file changes and nothing that runs a scenario ever reads one.
 WORKFLOW_DIR = Path(__file__).parent / "workflows"
-WORKFLOW_KEYS = {"net", "description", "never"}
+WORKFLOW_KEYS = {"net", "description", "never", "prefer"}
+# What a workflow may ask the pump to prefer among the moves it allows.
+PREFERENCES = {"next_delivery"}   # the next delivery in the fewest moves
 
 
 def _shape(tok: Token) -> Hashable:
@@ -87,7 +89,10 @@ class SafeSet:
     """The safe states of a scenario, computed once by exhaustive search."""
 
     def __init__(self, path: Path, *, source: str = "source",
-                 never: Sequence[str] = ()) -> None:
+                 never: Sequence[str] = (), prefer: Optional[str] = None) -> None:
+        if prefer is not None and prefer not in PREFERENCES:
+            raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
+        self.prefer = prefer
         net = load_scenario(path)
         self.scenario = path.stem   # the scenario id this is the analysis of
         # Every transition completes the moment it fires: time is forgotten.
@@ -344,7 +349,8 @@ def load_workflow(path: Path) -> SafeSet:
     if raw.get("net") not in scenarios:
         raise ValueError(f"{path.name}: net {raw.get('net')!r} is not a scenario "
                          f"(known: {sorted(scenarios)})")
-    return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []])
+    return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []],
+                   prefer=raw.get("prefer"))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:

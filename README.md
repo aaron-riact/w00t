@@ -223,6 +223,12 @@ filter. A move it refuses is shown **held** — dashed on the graph, its
 reason in the sidebar — and a held fire over HTTP is a 409 with the
 reason. Without the flag nothing changes.
 
+A workflow may also say `prefer: next_delivery`: the pump then takes only
+moves on a shortest path to the next delivery, which keeps the cell
+producing with the goal table lifted (`--no-goals`). It is serial — one
+part every 15 ticks on torquestation, where the goal table pipelines to
+about 6 — and an active goal table wins over it.
+
 ## Multi-firing transitions
 
 A transition with N enabled bindings can have N concurrent firings

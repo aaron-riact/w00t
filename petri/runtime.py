@@ -338,6 +338,23 @@ class Session:
         enabled = self.engine.enabled_transitions()
         return self.safety.filter(self.engine, enabled) if self.safety else enabled
 
+    def scheduled(self) -> List[EnabledEntry]:
+        """What the pump's scheduler chooses from: the allowed moves, narrowed
+        by the workflow's preference. Empty with nothing running means no
+        delivery is left to make — supply ran out — and the pump idles
+        rather than wander.
+
+        A goal table and a preference answer the same question — which
+        allowed move next — and an active goal table is the author's
+        explicit answer, so it wins: the preference applies only where the
+        net has no goal table or it is lifted."""
+        allowed = self.allowed()
+        if self.safety is None or self.safety.prefer is None:
+            return allowed
+        if self.engine.net.goals and not self.engine.goal_override:
+            return allowed
+        return self.safety.progress(self.engine, allowed)
+
     def held(self) -> Dict[str, str]:
         """Enabled transitions the workflow holds back, and why."""
         if self.safety is None:
@@ -504,7 +521,7 @@ class Session:
 def _step_once(session: "Session") -> None:
     """One pump iteration: optionally fire a scheduled transition, then tick."""
     if session.with_scheduler:
-        choice = session.scheduler.choose(session.allowed())
+        choice = session.scheduler.choose(session.scheduled())
         if choice is not None:
             t, consumed = choice
             try:
@@ -533,7 +550,7 @@ def _is_idle(session: "Session") -> bool:
     running = any(i.state.value == "running" for i in eng.instances.values())
     if running:
         return False
-    return not session.allowed()
+    return not session.scheduled()
 
 
 async def pump_loop(session: "Session", max_steps: Optional[int] = None) -> None:
