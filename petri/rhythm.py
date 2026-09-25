@@ -18,10 +18,17 @@ moves the safe set allows are taken, judged on the state once everything
 running has landed, as the runtime filter judges them.
 
 Part identity, supply and delivered parts are forgotten as in the safe set.
+
+The best rhythm is then the cycle of steps delivering the most parts per
+tick — a maximum mean cycle — found with Howard's policy iteration. Its
+result is also a best step from every state: the gain (parts per tick the
+cell can sustain from there) and, among steps of equal gain, the one that
+gets there soonest (the bias).
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from typing import Dict, Hashable, List, Optional, Tuple
 import uuid
 
@@ -34,6 +41,67 @@ from .tokens import Token
 Action = Optional[Tuple[str, Tuple[Hashable, ...]]]  # (transition, consumed shapes); None = wait
 TimedKey = Tuple[Key, Tuple[Hashable, ...]]
 Step = Tuple[Action, TimedKey, int]                  # (action, next state, parts delivered)
+
+
+def _howard(steps: Dict[TimedKey, List[Step]]) -> Tuple[
+        Dict[TimedKey, Fraction], Dict[TimedKey, Fraction], Dict[TimedKey, int]]:
+    """Howard's policy iteration for the maximum mean cycle, every step one
+    tick long and worth the parts it delivers. Exact: gains are fractions.
+
+    Returns per state its gain, its bias, and the index of a best step.
+    Improves the gain first, then — among steps of equal gain — the bias,
+    and changes a state's step only when strictly better, so it ends."""
+    policy = {v: max(range(len(s)), key=lambda i: s[i][2]) for v, s in steps.items()}
+    while True:
+        gain, bias = _evaluate(steps, policy)
+        changed = False
+        for v, s in steps.items():
+            best = max(range(len(s)), key=lambda i: gain[s[i][1]])
+            if gain[s[best][1]] > gain[v]:
+                policy[v], changed = best, True
+        if changed:
+            continue
+        for v, s in steps.items():
+            value = lambda i: s[i][2] - gain[v] + bias[s[i][1]]
+            best = max((i for i in range(len(s)) if gain[s[i][1]] == gain[v]), key=value)
+            if value(best) > bias[v]:
+                policy[v], changed = best, True
+        if not changed:
+            return gain, bias, policy
+
+
+def _evaluate(steps: Dict[TimedKey, List[Step]], policy: Dict[TimedKey, int]) -> Tuple[
+        Dict[TimedKey, Fraction], Dict[TimedKey, Fraction]]:
+    """Gain and bias of a policy: each state follows its one chosen step, so
+    the policy graph is a set of cycles with trees running into them."""
+    succ = {v: steps[v][policy[v]] for v in steps}
+    gain: Dict[TimedKey, Fraction] = {}
+    bias: Dict[TimedKey, Fraction] = {}
+    state: Dict[TimedKey, int] = {}          # 1 = on the current walk, 2 = done
+    for root in steps:
+        walk = []
+        v = root
+        while v not in state:
+            state[v] = 1
+            walk.append(v)
+            v = succ[v][1]
+        if state[v] == 1:                    # closed a new cycle at v
+            loop = walk[walk.index(v):]
+            g = Fraction(sum(succ[u][2] for u in loop), len(loop))
+            gain[v], bias[v] = g, Fraction(0)
+            for u in reversed(loop[1:]):
+                w = succ[u][1]
+                gain[u], bias[u] = g, succ[u][2] - g + bias[w]
+            walk = walk[:walk.index(v)]
+        for u in reversed(walk):             # trees run into what is known
+            w = succ[u][1]
+            gain[u], bias[u] = gain[w], succ[u][2] - gain[w] + bias[w]
+        for u in walk:
+            state[u] = 2
+        for u in list(state):
+            if state[u] == 1:
+                state[u] = 2
+    return gain, bias
 
 
 @dataclass(frozen=True)
@@ -65,6 +133,39 @@ class Rhythm:
         self.start = self.key(start)
         # _examples: one concrete timed state per key, to draw or reload it.
         self.steps, self._examples = self._explore(start)
+        # gain: parts per tick sustainable from each state; bias: how much
+        # sooner than a steady rhythm it gets there; policy: a best step.
+        self.gain, self.bias, self.policy = _howard(self.steps)
+        self.best = self.gain[self.start]
+
+    def cycle(self) -> Tuple[List[Step], List[Step]]:
+        """The best policy followed from the start: the steps that lead in,
+        then the steps of the cycle it settles into — the cell's rhythm."""
+        seen: Dict[TimedKey, int] = {}
+        path: List[Step] = []
+        k = self.start
+        while k not in seen:
+            seen[k] = len(path)
+            step = self.steps[k][self.policy[k]]
+            path.append(step)
+            k = step[1]
+        return path[:seen[k]], path[seen[k]:]
+
+    def report(self) -> str:
+        lead_in, loop = self.cycle()
+        parts = sum(d for _, _, d in loop)
+        lines = [f"best steady state: {parts} part{'s' if parts != 1 else ''} every "
+                 f"{len(loop)} ticks ({float(self.best) * 100:.1f} per 100 ticks), "
+                 f"after {len(lead_in)} ticks of lead-in",
+                 "the rhythm, one cycle:"]
+        tick = 0
+        for action, _, delivered in loop:
+            if action is not None:
+                lines.append(f"  +{tick:<3} {action[0]}")
+            if delivered:
+                lines.append(f"  +{tick:<3} {'part' if delivered == 1 else f'{delivered} parts'} delivered")
+            tick += 1
+        return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
     # Timed state                                                         #

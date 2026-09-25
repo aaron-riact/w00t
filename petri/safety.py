@@ -473,6 +473,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     safe = (load_workflow(workflows[name]) if name in workflows
             else SafeSet(scenarios[name]))
     print(safe.report())
+    if safe.ticks is not None:
+        from .rhythm import Rhythm        # rhythm builds on this module
+        print(Rhythm(safe).report())
 
 
 def _moves_to_delivery(
