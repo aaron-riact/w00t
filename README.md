@@ -106,6 +106,7 @@ petri/
 | `GET  /api/stream`                           | **SSE** stream of snapshots (push)            |
 | `GET  /api/layout?scenario=…`                | Saved layout for a scenario                   |
 | `GET  /api/safety`                           | Workflow report, with example frames          |
+| `GET  /api/workflows?scenario=…`             | Workflows written for a net                   |
 | `POST /api/fire`                             | Fire a transition                             |
 | `POST /api/tick`                             | Advance time by one tick (no firing)          |
 | `POST /api/step`                             | Fire one scheduler choice **and** tick        |

@@ -392,6 +392,13 @@ def list_workflows(directory: Path = WORKFLOW_DIR) -> Dict[str, Path]:
     return {p.stem: p for p in sorted(directory.glob("*.yaml"))}
 
 
+def workflows_for(scenario_id: str, directory: Path = WORKFLOW_DIR) -> List[str]:
+    """The workflows written for a net — read from their `net:` key alone,
+    without analysing anything."""
+    return [name for name, path in list_workflows(directory).items()
+            if (yaml.safe_load(path.read_text()) or {}).get("net") == scenario_id]
+
+
 def load_workflow(path: Path) -> SafeSet:
     """The safe set of the net a workflow names, trimmed by its rules."""
     raw = yaml.safe_load(path.read_text()) or {}

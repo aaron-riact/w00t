@@ -1457,3 +1457,10 @@ def test_the_safety_report_is_served_with_frames_to_draw():
         assert body["refused"] and all("marking" in e["example"] for e in body["refused"])
     with TestClient(create_app(scenario="torquestation_goals")) as c:
         assert c.get("/api/safety").status_code == 404
+
+
+def test_the_workflows_written_for_a_net_are_listed():
+    with TestClient(create_app(scenario="torquestation_goals")) as c:
+        assert c.get("/api/workflows").json() == {
+            "scenario": "torquestation_goals", "workflows": ["torquestation_routing"]}
+        assert c.get("/api/workflows?scenario=machine_tending").json()["workflows"] == []

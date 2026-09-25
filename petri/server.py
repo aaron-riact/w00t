@@ -29,6 +29,7 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from .layout import compress_layout, load_layout, save_layout
+from .safety import workflows_for
 from .scenarios import dump_scenario, list_scenarios, load_scenario
 from .runtime import (
     PhaseDriver, Session, SessionConfig, UnknownScenario,
@@ -142,6 +143,13 @@ def create_app(
             return app.state.session.engine.history_frame(seq)
         except IndexError as e:
             raise HTTPException(404, str(e))
+
+    @app.get("/api/workflows")
+    async def get_workflows(scenario: Optional[str] = None) -> Dict[str, Any]:
+        """The workflows written for a scenario's net — what --workflow could
+        name, so the UI can say a workflow exists when none is active."""
+        sid = scenario or app.state.session.scenario_id
+        return {"scenario": sid, "workflows": workflows_for(sid)}
 
     @app.get("/api/safety")
     async def get_safety() -> Dict[str, Any]:
