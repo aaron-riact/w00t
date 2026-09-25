@@ -344,3 +344,32 @@ def test_examples_are_the_state_with_the_least_work_in_flight(routed) -> None:
     entry = next(e for e in routed.summary()["refused"] if e["transition"] == "do_machine")
     assert entry["example"]["description"] == (
         "gripper_free G1 G2 · machine_v1 V1[semi] · machine_v2 V2 · robot_free R1")
+
+
+# --------------------------------------------------------------------------- #
+# Durations: how long each move takes, declared by the workflow               #
+# --------------------------------------------------------------------------- #
+
+DURATIONS = {"arm.moveL": 2, "gripper1.grasp": 1, "gripper2.grasp": 1,
+             "gripper1.release": 1, "gripper2.release": 1, "machine.run": 6}
+
+
+def test_a_transition_takes_the_sum_of_its_phases() -> None:
+    from petri.safety import list_workflows, load_workflow
+
+    ticks = load_workflow(list_workflows()["torquestation_routing"]).ticks
+    assert ticks == {"unload_V1": 4, "unload_V2": 4, "pick": 6, "load": 4,
+                     "do_machine": 6, "pick_part": 3, "place_held": 3, "place_done": 5}
+
+
+@pytest.mark.parametrize("change, message", [
+    ({"machine.run": None}, r"no duration for \['machine.run'\]"),
+    ({"machine.spin": 3}, r"no phase issues: \['machine.spin'\]"),
+    ({"gripper2.grasp": 2}, r"takes \[1, 2\] ticks depending on the device"),
+    ({"arm.moveL": -1}, "whole ticks"),
+])
+def test_durations_are_checked_against_the_net(change, message) -> None:
+    durations = {**DURATIONS, **change}
+    durations = {k: v for k, v in durations.items() if v is not None}
+    with pytest.raises(ValueError, match=message):
+        SafeSet(TORQUESTATION, durations=durations)

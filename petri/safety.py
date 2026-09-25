@@ -39,7 +39,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 from pathlib import Path
-from typing import Dict, Hashable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Hashable, List, Mapping, Optional, Sequence, Set, Tuple
 
 import yaml
 
@@ -56,7 +56,7 @@ Move = Tuple[str, Key]          # (transition id, the state it leads to)
 # Workflows live apart from nets: a workflow names the net it trims, so no
 # scenario file changes and nothing that runs a scenario ever reads one.
 WORKFLOW_DIR = Path(__file__).parent / "workflows"
-WORKFLOW_KEYS = {"net", "description", "never", "prefer"}
+WORKFLOW_KEYS = {"net", "description", "never", "prefer", "durations"}
 # What a workflow may ask the pump to prefer among the moves it allows.
 PREFERENCES = {"next_delivery"}   # the next delivery in the fewest moves
 
@@ -89,11 +89,16 @@ class SafeSet:
     """The safe states of a scenario, computed once by exhaustive search."""
 
     def __init__(self, path: Path, *, source: str = "source",
-                 never: Sequence[str] = (), prefer: Optional[str] = None) -> None:
+                 never: Sequence[str] = (), prefer: Optional[str] = None,
+                 durations: Optional[Mapping[str, int]] = None) -> None:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
         self.prefer = prefer
         net = load_scenario(path)
+        # How long each transition takes, in pump ticks — None when the
+        # workflow declares no durations and nothing timed is asked of it.
+        self.ticks: Optional[Dict[str, int]] = (
+            None if durations is None else _transition_ticks(net, durations))
         self.scenario = path.stem   # the scenario id this is the analysis of
         # Every transition completes the moment it fires: time is forgotten.
         self._net: PetriNet = replace(net, transitions={
@@ -355,6 +360,49 @@ class SafeSet:
         return _keep(allowed, on_a_shortest_path)
 
 
+def _transition_ticks(net: PetriNet, durations: Mapping[str, int]) -> Dict[str, int]:
+    """Each transition's duration in ticks: the sum of its phases, a command
+    phase taking what `durations` says its `device.command` takes.
+
+    Every command a phase issues needs a duration, and every duration must be
+    for a command some phase issues — a typo is refused, not ignored. A
+    `$var` phase names whichever device the binding leases; it must take the
+    same time on each device that could be leased. A manual phase is
+    refused: an operator's time is not something to plan with."""
+    bad = {k: v for k, v in durations.items() if not isinstance(v, int) or v < 0}
+    if bad:
+        raise ValueError(f"durations must be whole ticks, 0 or more: {bad}")
+    used: Set[str] = set()
+    ticks: Dict[str, int] = {}
+    for t in net.transitions.values():
+        total = 0
+        for p in t.static_phases:
+            if p.command is None:
+                if p.manual:
+                    raise ValueError(f"transition {t.id!r} phase {p.name!r} is manual: "
+                                     f"an operator's time cannot be planned with")
+                total += p.duration
+                continue
+            cmd = p.command
+            devices = ([cmd.device_id] if not cmd.device_id.startswith("$") else
+                       sorted(d for d, cmds in net.devices.items() if cmd.name in cmds))
+            keys = [f"{d}.{cmd.name}" for d in devices]
+            used.update(keys)
+            missing = [k for k in keys if k not in durations]
+            if missing:
+                raise ValueError(f"transition {t.id!r}: no duration for {missing}")
+            values = {durations[k] for k in keys}
+            if len(values) > 1:
+                raise ValueError(f"transition {t.id!r}: {cmd.device_id}.{cmd.name} takes "
+                                 f"{sorted(values)} ticks depending on the device leased")
+            total += values.pop()
+        ticks[t.id] = total
+    unknown = sorted(set(durations) - used)
+    if unknown:
+        raise ValueError(f"durations for commands no phase issues: {unknown}")
+    return ticks
+
+
 def _parts(shape: Hashable) -> int:
     """Parts in a token shape: the non-resource tokens with nothing inside."""
     if shape[0] == "R":
@@ -411,7 +459,7 @@ def load_workflow(path: Path) -> SafeSet:
         raise ValueError(f"{path.name}: net {raw.get('net')!r} is not a scenario "
                          f"(known: {sorted(scenarios)})")
     return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []],
-                   prefer=raw.get("prefer"))
+                   prefer=raw.get("prefer"), durations=raw.get("durations"))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
