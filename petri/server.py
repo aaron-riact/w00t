@@ -143,6 +143,15 @@ def create_app(
         except IndexError as e:
             raise HTTPException(404, str(e))
 
+    @app.get("/api/safety")
+    async def get_safety() -> Dict[str, Any]:
+        """The workflow's report — what each rule removes, which moves are
+        refused — with an example frame for each, to draw on the canvas."""
+        session: Session = app.state.session
+        if session.safety is None:
+            raise HTTPException(404, "no workflow applies to this scenario")
+        return {"workflow": session.workflow, **session.safety.summary()}
+
     # ------------------------------------------------------------------ #
     # Server-Sent Events stream                                          #
     # ------------------------------------------------------------------ #

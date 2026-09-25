@@ -1445,3 +1445,15 @@ def test_a_held_move_is_a_409_that_says_why():
         r = c.post("/api/fire", json={"transition_id": "do_machine"})
         assert r.status_code == 409
         assert "would break never ?machine_v1.part.state=done" in r.text
+
+
+def test_the_safety_report_is_served_with_frames_to_draw():
+    app = create_app(scenario="torquestation_goals", workflow="torquestation_routing")
+    with TestClient(app) as c:
+        r = c.get("/api/safety")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["workflow"] == "torquestation_routing"
+        assert body["refused"] and all("marking" in e["example"] for e in body["refused"])
+    with TestClient(create_app(scenario="torquestation_goals")) as c:
+        assert c.get("/api/safety").status_code == 404
