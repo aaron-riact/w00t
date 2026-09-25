@@ -163,7 +163,7 @@ class SafeSet:
             if pid not in self.sinks:
                 for tok in marking.get(pid, ()):
                     place.add(tok)
-        engine = PetriEngine(self._net)
+        engine = PetriEngine(self._net, history=False)
         engine.set_goal_override(True)
         return engine
 

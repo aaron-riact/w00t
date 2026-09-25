@@ -3034,3 +3034,13 @@ def test_holds_evaluates_a_global_predicate_on_the_marking() -> None:
         eng.holds("?staton.vise")
     with pytest.raises(ValueError, match="binding variable"):
         eng.holds("?x")
+
+
+def test_an_engine_can_run_without_history_frames() -> None:
+    f = _one_step_net()
+    eng = PetriEngine(f.build(), history=False)
+    eng.fire("work"); eng.tick(); eng.tick()
+    assert len(f.net.places["dst"].tokens) == 1
+    assert [e.type for e in eng.events] == ["transition_fired", "transition_completed"]
+    with pytest.raises(IndexError, match="keeps no history"):
+        eng.history_frame(0)

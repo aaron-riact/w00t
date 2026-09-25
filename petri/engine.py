@@ -126,7 +126,10 @@ class PetriEngine:
     ResourceToken.
     """
 
-    def __init__(self, net: PetriNet) -> None:
+    def __init__(self, net: PetriNet, *, history: bool = True) -> None:
+        """`history=False` keeps no scrubber frames: a scratch engine that an
+        analysis fires thousands of times would otherwise capture a full
+        frame — every enabled binding — on every event, for nobody."""
         self.net = net
         self.events = EventLog()
         self._pending_events: List[Dict[str, Any]] = []
@@ -142,7 +145,8 @@ class PetriEngine:
         self._goal_override: bool = False
         self._validate_conditions()
         self._sync_goal()
-        self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
+        self._history: Optional[List[Dict[str, Any]]] = (
+            [self._capture_history_frame()] if history else None)
 
     # ------------------------------------------------------------------ #
     # Merge resolution (OR-join virtual place)                            #
@@ -262,10 +266,13 @@ class PetriEngine:
         self._sync_goal()
         self.events.append(event)
         self._pending_events.append(event.to_dict())
-        self._history.append(self._capture_history_frame())
+        if self._history is not None:
+            self._history.append(self._capture_history_frame())
         return event
 
     def history_frame(self, seq: int) -> Dict[str, Any]:
+        if self._history is None:
+            raise IndexError("this engine keeps no history")
         idx = seq + 1
         if idx < 0 or idx >= len(self._history):
             raise IndexError(f"no history frame for seq={seq}")
