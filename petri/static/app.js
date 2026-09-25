@@ -111,6 +111,13 @@ function el(tag, attrs = {}, kids = []) {
 
 function clear(g) { while (g.firstChild) g.removeChild(g.firstChild); }
 
+// Row and details buttons act on the live engine — on a specific instance
+// or binding. While scrubbing, the rows show a past frame: an instance
+// there may be long gone, or live in another phase, so nothing acts.
+function canAct() {
+  return state._sseConnected && state.scrubFrame === null;
+}
+
 function _updateButtonStates() {
   const disabled = !state._sseConnected;
   for (const id of ["btnTick", "btnStep", "btnRun", "btnAuto", "btnReset"]) {
@@ -119,7 +126,7 @@ function _updateButtonStates() {
   $("scheduler").disabled = disabled;
   $("scenarioPicker").disabled = disabled;
   for (const btn of document.querySelectorAll(".firelist button, #detailsBody .actions button")) {
-    btn.disabled = disabled || btn.dataset.deviceOwned === "1";
+    btn.disabled = !canAct() || btn.dataset.deviceOwned === "1";
   }
 }
 
@@ -1263,7 +1270,7 @@ function updateRunningItem(li, inst, s) {
   } else {
     btn.textContent = isManual ? "Confirm ✓" : "Advance ▸";
     delete btn.dataset.deviceOwned;
-    btn.disabled = !state._sseConnected;
+    btn.disabled = !canAct();
     btn.className = "btn small" + (isManual ? " primary" : "");
   }
   li.querySelector(".bar").style.width = `${pct}%`;
@@ -1591,6 +1598,7 @@ function renderDetails(s) {
       const btn = document.createElement("button");
       btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
       btn.dataset.action = "complete"; btn.dataset.iid = inst.id;
+      btn.disabled = !canAct();
       const wrap = document.createElement("div"); wrap.className = "actions";
       wrap.appendChild(btn);
       body.appendChild(wrap);
@@ -1602,7 +1610,7 @@ function renderDetails(s) {
     const btn = document.createElement("button");
     btn.className = "btn small";
     btn.textContent = isManual ? "Disable manual" : "Require manual confirm";
-    btn.addEventListener("click", () => { if (state._sseConnected) api.manual(sel.id, !isManual); });
+    btn.addEventListener("click", () => { if (canAct()) api.manual(sel.id, !isManual); });
     const wrap = document.createElement("div"); wrap.className = "actions";
     wrap.appendChild(btn);
     body.appendChild(wrap);
@@ -1966,7 +1974,7 @@ async function init() {
       const s = viewState();
       if (!s) return;
       const enabled = activityIndex(s).isEnabled(tid);
-      const canFire = enabled && state.scrubFrame === null && state._sseConnected;
+      const canFire = enabled && canAct();
       if (canFire) {
         fireTransition(tid);
       } else {
@@ -1984,20 +1992,17 @@ async function init() {
   });
 
   // Fire/Advance/Confirm buttons — event delegation on stable containers.
-  $("transitionList").addEventListener("click", (ev) => {
-    const fireBtn = ev.target.closest("[data-action=fire]");
-    if (fireBtn) { fireTransition(fireBtn.dataset.tid); return; }
-    const compBtn = ev.target.closest("[data-action=complete]");
-    if (!compBtn) return;
-    if (!state._sseConnected) { flash("Not connected"); return; }
-    api.complete(compBtn.dataset.iid).catch(e => flash(e.message, "warn"));
-  });
-  $("detailsBody").addEventListener("click", (ev) => {
-    const btn = ev.target.closest("[data-action=complete]");
+  // One handler for both containers: the same actions, the same guard.
+  function onInstanceAction(ev) {
+    const btn = ev.target.closest("[data-action]");
     if (!btn) return;
-    if (!state._sseConnected) { flash("Not connected"); return; }
-    api.complete(btn.dataset.iid).catch(e => flash(e.message, "warn"));
-  });
+    if (!canAct()) { flash(state._sseConnected ? "Viewing history — go live to act" : "Not connected"); return; }
+    const call = { fire: () => api.fire(btn.dataset.tid),
+                   complete: () => api.complete(btn.dataset.iid) }[btn.dataset.action];
+    if (call) call().catch(e => flash(e.message, "warn"));
+  }
+  $("transitionList").addEventListener("click", onInstanceAction);
+  $("detailsBody").addEventListener("click", onInstanceAction);
 
   setupEditMode();
   connectSSE();
