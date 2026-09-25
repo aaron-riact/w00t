@@ -55,7 +55,7 @@ def test_the_start_is_safe_and_every_doomed_state_is_the_gripper_deadlock(safe) 
     emptying V2 takes a free gripper; there is none. The cell still moves —
     vises shuttle — but it can never deliver again."""
     assert safe.start in safe.safe
-    doomed = [k for k in safe.graph if k not in safe.safe]
+    doomed = [k for k in safe.moves if k not in safe.safe]
     assert doomed
     for key in doomed:
         held = _in(key, "holding")
@@ -113,7 +113,7 @@ def test_the_report_names_states_doomed_only_by_the_rules(routed) -> None:
     needs machining, which would finish V1's semi in V1 — forbidden — so V1
     must be emptied first, into the last free gripper: the gripper deadlock.
     The physics alone could still finish that part in V1."""
-    stranded = [k for k in routed.graph if k not in routed.broken
+    stranded = [k for k in routed.moves if k not in routed.broken
                 and k in routed.physics_safe and k not in routed.safe]
     assert stranded
     for key in stranded:

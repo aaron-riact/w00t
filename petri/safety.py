@@ -51,6 +51,7 @@ from .tokens import ResourceToken, Token
 
 Marking = Dict[str, List[Token]]
 Key = Tuple[Hashable, ...]
+Move = Tuple[str, Key]          # (transition id, the state it leads to)
 
 # Workflows live apart from nets: a workflow names the net it trims, so no
 # scenario file changes and nothing that runs a scenario ever reads one.
@@ -95,7 +96,8 @@ class SafeSet:
         start = {pid: list(p.tokens) for pid, p in net.places.items()}
         self.start = self.key(start)
         self.never = list(never)
-        self.graph, self._delivering, example = self._explore(start)
+        # state -> {(transition, next state)}: every firing the physics allows.
+        self.moves, self._delivering, example = self._explore(start)
         # Which rules each state breaks. A rule the start breaks is a
         # contradiction in the setup, not a state to avoid.
         self.broken: Dict[Key, List[str]] = {}
@@ -106,9 +108,10 @@ class SafeSet:
                 self.broken[k] = hit
         if self.start in self.broken:
             raise ValueError(f"the start state breaks {self.broken[self.start]}")
-        self.physics_safe = _can_reach_a_delivering_cycle(self.graph, self._delivering)
-        allowed = {k: {b for b in succs if b not in self.broken}
-                   for k, succs in self.graph.items() if k not in self.broken}
+        self.physics_safe = _can_reach_a_delivering_cycle(
+            {k: {b for _, b in ms} for k, ms in self.moves.items()}, self._delivering)
+        allowed = {k: {b for _, b in ms if b not in self.broken}
+                   for k, ms in self.moves.items() if k not in self.broken}
         self.safe = _can_reach_a_delivering_cycle(allowed, self._delivering)
 
     # ------------------------------------------------------------------ #
@@ -141,8 +144,9 @@ class SafeSet:
     # ------------------------------------------------------------------ #
     # Exploration                                                         #
     # ------------------------------------------------------------------ #
-    def _successors(self, marking: Marking) -> List[Tuple[Marking, bool]]:
-        """Every marking one atomic firing leads to, and whether it delivered."""
+    def _successors(self, marking: Marking) -> List[Tuple[str, Marking, bool]]:
+        """Every (transition, marking) one atomic firing leads to, and
+        whether it delivered."""
         # Supply never runs dry: one fresh raw part, the same for every
         # firing tried from this state so token ids stay stable across reloads.
         marking = {**marking, self._source: [Token(kind=self._raw.kind, data=self._raw.data)]}
@@ -153,39 +157,39 @@ class SafeSet:
         for tid, token_ids in choices:
             self._load(marking).fire(tid, token_ids)
             after = self._marking()
-            out.append((after, any(after[s] for s in self.sinks)))
+            out.append((tid, after, any(after[s] for s in self.sinks)))
         return out
 
     def _explore(self, start: Marking) -> Tuple[
-            Dict[Key, Set[Key]], Set[Tuple[Key, Key]], Dict[Key, Marking]]:
-        graph: Dict[Key, Set[Key]] = {}
+            Dict[Key, Set[Move]], Set[Tuple[Key, Key]], Dict[Key, Marking]]:
+        moves: Dict[Key, Set[Move]] = {}
         delivering: Set[Tuple[Key, Key]] = set()
         example = {self.key(start): start}
         frontier = [self.key(start)]
         while frontier:
             k = frontier.pop()
-            if k in graph:
+            if k in moves:
                 continue
-            graph[k] = set()
-            for after, delivered in self._successors(example[k]):
+            moves[k] = set()
+            for tid, after, delivered in self._successors(example[k]):
                 k2 = self.key(after)
-                graph[k].add(k2)
+                moves[k].add((tid, k2))
                 if delivered:
                     delivering.add((k, k2))
                 if k2 not in example:
                     example[k2] = after
                     frontier.append(k2)
-        return graph, delivering, example
+        return moves, delivering, example
 
     def report(self) -> str:
         """What the physics allows, what each rule removes, what is left."""
-        lines = [f"{len(self.graph)} states the physics allows; "
-                 f"{len(self.graph) - len(self.physics_safe)} doomed by the physics alone"]
+        lines = [f"{len(self.moves)} states the physics allows; "
+                 f"{len(self.moves) - len(self.physics_safe)} doomed by the physics alone"]
         for rule in self.never:
             n = sum(rule in hit for hit in self.broken.values())
             lines.append(f"  never {rule}: removes {n} states")
-        kept = len(self.graph) - len(self.broken)
-        stranded = [k for k in self.graph
+        kept = len(self.moves) - len(self.broken)
+        stranded = [k for k in self.moves
                     if k not in self.broken and k in self.physics_safe and k not in self.safe]
         lines.append(f"{kept} states left; {len(stranded)} of them doomed only by the rules")
         lines.append("the start can keep producing" if self.start in self.safe
