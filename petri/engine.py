@@ -123,7 +123,7 @@ class PetriEngine:
     Resource gates (`manual_resources`) is a set of resource_ids whose
     completion phases require explicit operator confirmation. The engine
     consults this set when a transition's binding includes a matching
-    ResourceToken; phases tagged with `auto_only=True` ignore it.
+    ResourceToken.
     """
 
     def __init__(self, net: PetriNet) -> None:
