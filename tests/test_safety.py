@@ -21,7 +21,8 @@ def safe() -> SafeSet:
     return SafeSet(TORQUESTATION)
 
 
-def _run(safe: SafeSet, seed: int, *, filtered: bool, steps: int = 300) -> PetriEngine:
+def _run(safe: SafeSet, seed: int, *, filtered: bool, steps: int = 300,
+         prefer: bool = False, scheduler=None) -> PetriEngine:
     """Random choice over the physical envelope (goal table lifted), each
     phase a random 1-3 ticks so firings overlap as they do on the cell."""
     net = load_scenario(TORQUESTATION)
@@ -34,11 +35,13 @@ def _run(safe: SafeSet, seed: int, *, filtered: bool, steps: int = 300) -> Petri
     })
     engine = PetriEngine(net)
     engine.set_goal_override(True)
-    scheduler = RandomChoice(seed)
+    scheduler = scheduler or RandomChoice(seed)
     for _ in range(steps):
         enabled = engine.enabled_transitions()
         if filtered:
             enabled = safe.filter(engine, enabled)
+        if prefer:
+            enabled = safe.progress(engine, enabled)
         choice = scheduler.choose(enabled)
         if choice is not None:
             engine.fire(choice[0].id, [tok.id for tok in choice[1]])
@@ -267,3 +270,35 @@ def test_verdict_names_the_rule_a_move_would_break(routed) -> None:
     })
     assert routed.verdict(engine, "do_machine", [v1.id, v2.id]) == (
         "would break never ?machine_v1.part.state=done")
+
+
+# --------------------------------------------------------------------------- #
+# progress: the simplest preference — the next delivery, in the fewest moves  #
+# --------------------------------------------------------------------------- #
+
+def test_every_safe_state_knows_its_moves_to_the_next_delivery(routed) -> None:
+    assert set(routed.safe) <= set(routed.to_delivery)
+    assert not set(routed.to_delivery) - set(routed.safe)
+    assert routed.to_delivery[routed.start] == 13
+
+
+def test_safety_alone_lets_round_robin_shuffle_forever(routed) -> None:
+    """Every state it passes through is safe — the cell could produce — so
+    the filter has nothing to refuse, and round robin never delivers."""
+    from petri.scheduler import RoundRobin
+
+    engine = _run(routed, 0, filtered=True, scheduler=RoundRobin())
+    assert routed.is_safe(engine)
+    assert engine.net.places["output"].tokens == []
+
+
+@pytest.mark.parametrize("seed", [0, 9])
+def test_progress_delivers_without_a_goal_table(routed, seed) -> None:
+    """Keeping only moves on a shortest path to the next delivery rules the
+    shuffle out: on the same timed cell it delivers 4-6 parts in 300 ticks,
+    where the hand-written goal table delivers 5-7."""
+    from petri.scheduler import RoundRobin
+
+    engine = _run(routed, seed, filtered=True, prefer=True, scheduler=RoundRobin())
+    assert routed.is_safe(engine)
+    assert len(engine.net.places["output"].tokens) >= 4

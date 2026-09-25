@@ -127,6 +127,9 @@ class SafeSet:
         allowed = {k: {b for _, b in ms if b not in self.broken}
                    for k, ms in self.moves.items() if k not in self.broken}
         self.safe = _can_reach_a_delivering_cycle(allowed, self._delivering)
+        # Fewest moves from each safe state to its next delivery, never
+        # leaving the safe set — what `progress` steers by.
+        self.to_delivery = _moves_to_delivery(allowed, self.safe, self._delivering)
 
     # ------------------------------------------------------------------ #
     # The abstract state                                                  #
@@ -249,10 +252,10 @@ class SafeSet:
     def is_safe(self, engine: PetriEngine) -> bool:
         return self.key(self._projected(engine)) in self.safe
 
-    def verdict(self, engine: PetriEngine, transition_id: str,
-                token_ids: Sequence[str]) -> Optional[str]:
-        """None if firing this binding leaves the cell able to keep
-        producing; otherwise why not, in a sentence an operator can check."""
+    def _outcome(self, engine: PetriEngine, transition_id: str,
+                 token_ids: Sequence[str]) -> Optional[Tuple[Key, bool]]:
+        """The state this firing leads to once everything running has landed,
+        and whether it delivers; None if it is only enabled until then."""
         marking = self._projected(engine)
         # Supply is not part of the state: load only what this firing takes.
         source = marking[self._source]
@@ -261,8 +264,18 @@ class SafeSet:
         try:
             scratch.fire(transition_id, list(token_ids))
         except RuntimeError:
+            return None
+        after = self._marking()
+        return self.key(after), any(after[s] for s in self.sinks)
+
+    def verdict(self, engine: PetriEngine, transition_id: str,
+                token_ids: Sequence[str]) -> Optional[str]:
+        """None if firing this binding leaves the cell able to keep
+        producing; otherwise why not, in a sentence an operator can check."""
+        outcome = self._outcome(engine, transition_id, token_ids)
+        if outcome is None:
             return "waits for a running instance to land first"
-        after = self.key(self._marking())
+        after = outcome[0]
         if after in self.safe:
             return None
         if after in self.broken:
@@ -273,24 +286,47 @@ class SafeSet:
 
     def filter(self, engine: PetriEngine,
                enabled: List[EnabledEntry]) -> List[EnabledEntry]:
-        """The enabled set with every binding into an unsafe state removed.
+        """The enabled set with every binding into an unsafe state removed."""
+        return _keep(enabled, lambda tid, ids: self.verdict(engine, tid, ids) is None)
 
-        Bindings that differ only in which interchangeable part they take
-        lead to the same state, so each shape of binding is judged once."""
-        verdict: Dict[Hashable, bool] = {}
-        out = []
-        for t, bindings in enabled:
-            kept = []
-            for consumed, b in bindings:
-                shape = (t.id, tuple(_shape(tok) for tok in consumed))
-                if shape not in verdict:
-                    verdict[shape] = self.verdict(
-                        engine, t.id, [tok.id for tok in consumed]) is None
-                if verdict[shape]:
-                    kept.append((consumed, b))
-            if kept:
-                out.append((t, kept))
-        return out
+    def progress(self, engine: PetriEngine,
+                 allowed: List[EnabledEntry]) -> List[EnabledEntry]:
+        """Of the allowed moves, those on a shortest path to the next delivery.
+
+        The simplest preference that rules out shuffling: every move it keeps
+        brings the next delivery one move closer, so the cell cannot circle
+        forever without producing. It narrows; a scheduler still picks."""
+        here = self.to_delivery.get(self.key(self._projected(engine)))
+        if here is None:
+            return allowed
+
+        def on_a_shortest_path(tid: str, ids: Sequence[str]) -> bool:
+            outcome = self._outcome(engine, tid, ids)
+            if outcome is None:
+                return False
+            after, delivered = outcome
+            return (1 if delivered else 1 + self.to_delivery.get(after, here)) <= here
+
+        return _keep(allowed, on_a_shortest_path)
+
+
+def _keep(enabled: List[EnabledEntry], test) -> List[EnabledEntry]:
+    """The enabled set with only the bindings `test(transition_id, token_ids)`
+    passes. Bindings that differ only in which interchangeable part they
+    take lead to the same state, so each shape of binding is judged once."""
+    judged: Dict[Hashable, bool] = {}
+    out = []
+    for t, bindings in enabled:
+        kept = []
+        for consumed, b in bindings:
+            shape = (t.id, tuple(_shape(tok) for tok in consumed))
+            if shape not in judged:
+                judged[shape] = test(t.id, [tok.id for tok in consumed])
+            if judged[shape]:
+                kept.append((consumed, b))
+        if kept:
+            out.append((t, kept))
+    return out
 
 
 def list_workflows(directory: Path = WORKFLOW_DIR) -> Dict[str, Path]:
@@ -321,6 +357,30 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     safe = (load_workflow(workflows[name]) if name in workflows
             else SafeSet(scenarios[name]))
     print(safe.report())
+
+
+def _moves_to_delivery(
+    graph: Dict[Key, Set[Key]], safe: Set[Key], delivering: Set[Tuple[Key, Key]],
+) -> Dict[Key, int]:
+    """For each safe state, the fewest moves — the delivering one included,
+    none leaving the safe set — until a part is delivered."""
+    dist = {a: 1 for a, b in delivering if a in safe and b in safe}
+    frontier = list(dist)
+    preds: Dict[Key, List[Key]] = {}
+    for a, succs in graph.items():
+        if a in safe:
+            for b in succs:
+                if b in safe:
+                    preds.setdefault(b, []).append(a)
+    while frontier:
+        nxt = []
+        for b in frontier:
+            for a in preds.get(b, ()):
+                if a not in dist:
+                    dist[a] = dist[b] + 1
+                    nxt.append(a)
+        frontier = nxt
+    return dist
 
 
 def _can_reach_a_delivering_cycle(
