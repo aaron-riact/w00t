@@ -238,6 +238,9 @@ wins over either:
   the shipped durations: 9 parts in 400 ticks, against 8 for the
   hand-written goal table and 6 for `next_delivery`. It is a plan for
   endless supply: when the source runs out, `next_delivery` drains the cell.
+  The Workflow panel lists the rhythm move by move; **show** draws the
+  cell at that tick, with what is running — the machine cutting while the
+  robot works.
 
 ## Multi-firing transitions
 

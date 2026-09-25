@@ -151,7 +151,7 @@ function viewState() {
     return {
       ...state.live,
       tick: f.tick,
-      instances: [],
+      instances: f.instances || [],   // a rhythm frame shows what is under way
       enabled: f.enabled || [],
       held: f.held || {},
       _historyMarking: f.marking,
@@ -1370,12 +1370,18 @@ function safetyHtml(r) {
     row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example));
   const refused = r.refused.map((x, i) =>
     row("refused", i, `<b>${escapeHTML(x.transition)}</b> ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
+  const rhythm = r.rhythm ? r.rhythm.cycle.map((x, i) =>
+    row("rhythm", i, `+${x.tick} <b>${escapeHTML(x.move || "part delivered")}</b>`, "", x.example)) : [];
+  const rate = r.rhythm
+    ? `${r.rhythm.parts} part${r.rhythm.parts === 1 ? "" : "s"} every ${r.rhythm.ticks} ticks,`
+      + ` after ${r.rhythm.lead_in} ticks of lead-in` : "";
   return `<div class="muted small">${r.states} states · ${r.doomed_by_physics} doomed by the physics`
     + (r.rules.length ? ` · ${r.stranded} only by the rules` : "")
     + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + `</div>`
     + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
-    + (refused.length ? `<h4>Refused moves</h4><ul class="safety-list">${refused.join("")}</ul>` : "");
+    + (refused.length ? `<h4>Refused moves</h4><ul class="safety-list">${refused.join("")}</ul>` : "")
+    + (rhythm.length ? `<h4>Best rhythm — ${rate}</h4><ul class="safety-list">${rhythm.join("")}</ul>` : "");
 }
 
 function renderWorld(s) {
@@ -2122,7 +2128,8 @@ async function init() {
     const btn = ev.target.closest("[data-show]");
     const summary = state.safety?.summary;
     if (!btn || !summary) return;
-    const entry = summary[btn.dataset.show][Number(btn.dataset.index)];
+    const list = btn.dataset.show === "rhythm" ? summary.rhythm.cycle : summary[btn.dataset.show];
+    const entry = list[Number(btn.dataset.index)];
     state.example = {
       frame: entry.example,
       title: entry.example.description,

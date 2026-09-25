@@ -125,7 +125,7 @@ class Rhythm:
         self.safe = safe
         net = load_scenario(safe.path)
         self._net = replace(net, transitions={
-            tid: replace(t, static_phases=(Phase("timed", safe.ticks[tid]),))
+            tid: replace(t, static_phases=(Phase("run", safe.ticks[tid]),))
             for tid, t in net.transitions.items()
         })
         # One scratch engine, cleared and refilled for every state tried: the
