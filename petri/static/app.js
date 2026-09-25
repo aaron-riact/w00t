@@ -78,6 +78,8 @@ const api = {
   returnTokens:(instance_id)   => _post(`/api/return-tokens/${encodeURIComponent(instance_id)}`),
   history:  (seq)              => fetch(`/api/history/${seq}`).then(r => r.json()),
   safety:   ()                 => fetch("/api/safety").then(r => r.ok ? r.json() : null),
+  workflows:(scenario)         => fetch(`/api/workflows?scenario=${encodeURIComponent(scenario)}`)
+                                    .then(r => r.ok ? r.json() : { workflows: [] }),
   events:   ()                 => fetch("/api/events").then(r => r.json()),
   scenarios:()                 => fetch("/api/scenarios").then(r => r.json()),
 };
@@ -1323,22 +1325,40 @@ function updateRunningItem(li, inst, s) {
 
 // The workflow report: what each rule removes, which moves are refused.
 // It depends only on the scenario and the workflow, so it is fetched once
-// per pair; "show" draws that entry's example state on the canvas.
+// per pair; "show" draws that entry's example state on the canvas. With no
+// workflow active the panel names the ones written for this net and how to
+// start one — hidden only when there are none.
 function renderSafety(s) {
   const panel = $("safetyPanel");
   if (!panel) return;   // a page cached from before the panel existed
-  const key = s.workflow ? `${s.scenario}|${s.workflow}` : null;
-  if (!key) { panel.classList.add("hidden"); state.safety = null; return; }
-  panel.classList.remove("hidden");
+  const key = `${s.scenario}|${s.workflow || ""}`;
   if (state.safety?.key === key) return;
   state.safety = { key, summary: null };
-  $("safetyName").textContent = s.workflow;
+  $("safetyName").textContent = s.workflow || "";
   $("safetyBody").innerHTML = `<span class="muted">loading…</span>`;
+  const fresh = () => state.safety?.key === key;   // not superseded while in flight
+  if (!s.workflow) {
+    api.workflows(s.scenario).then(r => {
+      if (!fresh()) return;
+      panel.classList.toggle("hidden", !r.workflows.length);
+      $("safetyBody").innerHTML = workflowsHintHtml(s.scenario, r.workflows);
+    });
+    return;
+  }
+  panel.classList.remove("hidden");
   api.safety().then(summary => {
-    if (state.safety?.key !== key) return;   // superseded while in flight
+    if (!fresh()) return;
     state.safety.summary = summary;
     $("safetyBody").innerHTML = summary ? safetyHtml(summary) : `<span class="muted">no report</span>`;
   });
+}
+
+function workflowsHintHtml(scenario, names) {
+  const items = names.map(n =>
+    `<li><code>--workflow ${escapeHTML(n)}</code></li>`).join("");
+  return `<div class="muted small">None active. Written for <b>${escapeHTML(scenario)}</b> —`
+    + ` restart the server with one to hold back unsafe moves and see its report:</div>`
+    + `<ul class="safety-list">${items}</ul>`;
 }
 
 function safetyHtml(r) {
