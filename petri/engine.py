@@ -187,6 +187,21 @@ class PetriEngine:
         return [arc for arc in t.produce
                 if arc.guard is None or self._guard_matches(arc.guard, binding)]
 
+    def _pending_arcs(self) -> Iterable[Tuple[TransitionInstance, OutputArc]]:
+        """Every output arc a running instance will produce on at completion."""
+        for inst in self.instances.values():
+            if inst.state is InstanceState.RUNNING:
+                t = self.net.transitions[inst.transition_id]
+                for arc in self._live_outputs(t, inst.binding):
+                    yield inst, arc
+
+    def pending_outputs(self) -> List[Tuple[str, Token]]:
+        """What the marking gains when every running instance completes, as
+        (place, token) pairs. Completion only adds, so the order running
+        instances finish in does not change the sum."""
+        return [(arc.place, self._materialise(arc, inst.binding))
+                for inst, arc in self._pending_arcs()]
+
     def _room(self, place_id: str) -> float:
         """Free slots in a place: capacity, less the tokens in it, less the
         tokens running instances will deposit there on completion.
@@ -196,14 +211,7 @@ class PetriEngine:
         capacity = self.net.places[place_id].capacity
         if capacity is None:
             return math.inf
-        promised = sum(
-            1
-            for inst in self.instances.values()
-            if inst.state is InstanceState.RUNNING
-            for arc in self._live_outputs(
-                self.net.transitions[inst.transition_id], inst.binding)
-            if arc.place == place_id
-        )
+        promised = sum(1 for _, arc in self._pending_arcs() if arc.place == place_id)
         return capacity - len(self.net.places[place_id].tokens) - promised
 
     def _outputs_fit(

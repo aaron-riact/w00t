@@ -3006,3 +3006,17 @@ def test_a_condition_on_real_places_and_bound_vars_is_accepted() -> None:
         condition="?!station.part, !dst, src, ?part, $part.state=raw | $x R1",
     )
     PetriEngine(f.build())
+
+
+def test_pending_outputs_are_what_running_instances_will_deposit() -> None:
+    """The marking a controller must plan against includes what is already
+    on its way: a running instance's outputs, before it completes."""
+    f = _one_step_net(src_tokens=2)
+    tok = f.net.places["src"].tokens[0]
+    eng = PetriEngine(f.build())
+    assert eng.pending_outputs() == []
+    eng.fire("work", [tok.id])
+    assert [(pid, t.id) for pid, t in eng.pending_outputs()] == [("dst", tok.id)]
+    eng.tick(); eng.tick()
+    assert eng.pending_outputs() == []
+    assert [t.id for t in f.net.places["dst"].tokens] == [tok.id]
