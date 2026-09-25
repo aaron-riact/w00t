@@ -75,3 +75,23 @@ test("macroHasActive: active when any child is enabled or running", () => {
 test("macroHasActive: no children is inactive", () => {
   assert.equal(macroHasActive({ children: [] }, activityIndex(snap())), false);
 });
+test("activityIndex: a held transition is shown held, never enabled", () => {
+  const act = activityIndex({
+    ...snap([], [{ transition_id: "t1" }, { transition_id: "t2" }]),
+    held: { t1: "would doom the cell: holding G1[semi] G2[semi]" },
+  });
+  assert.equal(act.isEnabled("t1"), false);
+  assert.equal(act.isHeld("t1"), true);
+  assert.equal(act.heldMap.get("t1"), "would doom the cell: holding G1[semi] G2[semi]");
+  assert.equal(act.isEnabled("t2"), true);
+  assert.equal(act.isHeld("t2"), false);
+});
+
+test("activityIndex: a running instance owns its transition, held or not", () => {
+  const act = activityIndex({
+    ...snap([{ state: "running", transition_id: "t1" }], [{ transition_id: "t1" }]),
+    held: { t1: "waits for a running instance to land first" },
+  });
+  assert.equal(act.isHeld("t1"), false);
+  assert.equal(act.isEnabled("t1"), false);
+});

@@ -2,7 +2,8 @@
 //
 // The render pass needs the same derived state in four places (arcs,
 // transitions, macros, and the click handler): which transitions are
-// enabled, which are running, and which are failed. Building it once here
+// enabled, which are running, which are failed, and which a workflow holds
+// back (`s.held`: transition id -> why). Building it once here
 // instead of re-scanning s.instances / s.enabled in each _update* keeps
 // rendering O(n) rather than O(4n) and keeps the logic dribble-free.
 //
@@ -23,11 +24,18 @@ export function activityIndex(s) {
     if (i.state === "failed") failedSet.add(i.transition_id);
   }
 
-  // A transition is enabled only if it appears in the enabled set and is
-  // not currently running (a running instance owns its transition).
-  const isEnabled = (tid) => enabledSet.has(tid) && !runningSet.has(tid);
+  // A held transition is one the physics allows but the workflow refuses:
+  // it is shown, with its reason, and never fired.
+  const heldMap = new Map(Object.entries(s.held || {}));
 
-  return { enabledSet, runningSet, runningByTr, failedSet, isEnabled };
+  // A transition is enabled only if it appears in the enabled set, is not
+  // currently running (a running instance owns its transition), and is
+  // not held back.
+  const isEnabled = (tid) =>
+    enabledSet.has(tid) && !runningSet.has(tid) && !heldMap.has(tid);
+  const isHeld = (tid) => heldMap.has(tid) && !runningSet.has(tid);
+
+  return { enabledSet, runningSet, runningByTr, failedSet, heldMap, isEnabled, isHeld };
 }
 
 // Does any child transition of the given macro have an enabled or running

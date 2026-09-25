@@ -127,7 +127,7 @@ function _updateButtonStates() {
   $("scheduler").disabled = disabled;
   $("scenarioPicker").disabled = disabled;
   for (const btn of document.querySelectorAll(".firelist button, #detailsBody .actions button")) {
-    btn.disabled = !canAct() || btn.dataset.deviceOwned === "1";
+    btn.disabled = !canAct() || btn.dataset.deviceOwned === "1" || btn.dataset.held === "1";
   }
 }
 
@@ -148,6 +148,7 @@ function viewState() {
     tick: f.tick,
     instances: f.instances || [],
     enabled: f.enabled || [],
+    held: {},          // frames do not record what a workflow held back
     _historyMarking: f.marking,
     _scrubbed: true,
   };
@@ -593,6 +594,7 @@ function _updateTransitions(s, act) {
 
     const cls = ["transition"];
     if (enabled)        cls.push("enabled");
+    if (act.isHeld(t.id)) cls.push("held");
     if (inst)           cls.push("running");
     if (failed)         cls.push("failed");
     if (manualPending)  cls.push("manual-pending");
@@ -827,6 +829,7 @@ function _updateMacroTransitions(s, act) {
 
       const cls = ["macro-btn"];
       if (enabled)        cls.push("enabled");
+      if (act.isHeld(childId)) cls.push("held");
       if (inst)           cls.push("running");
       if (failed)         cls.push("failed");
 
@@ -1240,9 +1243,17 @@ function renderTransitionList(s) {
 function updateEnabledItem(li, e, s) {
   const t = s.net.transitions.find(t => t.id === e.transition_id);
   const bindings = e.bindings || [];
+  const why = (s.held || {})[e.transition_id];
   li.querySelector(".label").textContent = t?.label || e.transition_id;
-  li.querySelector(".meta").textContent =
-    `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
+  li.querySelector(".meta").textContent = why
+    ? `held · ${why}`
+    : `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
+  // The physics allows it; the workflow does not. Shown, never fired — and
+  // marked so _updateButtonStates keeps the button disabled.
+  li.className = why ? "held" : "enabled";
+  const btn = li.querySelector("button");
+  if (why) btn.dataset.held = "1"; else delete btn.dataset.held;
+  btn.disabled = !!why || !canAct();
 }
 
 function updateRunningItem(li, inst, s) {
@@ -1993,10 +2004,13 @@ async function init() {
       const tid = kind === "macro-child" ? node.getAttribute("data-tid") : id;
       const s = viewState();
       if (!s) return;
-      const enabled = activityIndex(s).isEnabled(tid);
-      const canFire = enabled && canAct();
+      const act = activityIndex(s);
+      const canFire = act.isEnabled(tid) && canAct();
       if (canFire) {
         fireTransition(tid);
+      } else if (act.isHeld(tid)) {
+        flash(`${tid} is held: ${act.heldMap.get(tid)}`, "warn");
+        selectNode("transition", tid);
       } else {
         selectNode("transition", tid);
       }
