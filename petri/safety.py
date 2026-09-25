@@ -89,6 +89,7 @@ class SafeSet:
     def __init__(self, path: Path, *, source: str = "source",
                  never: Sequence[str] = ()) -> None:
         net = load_scenario(path)
+        self.scenario = path.stem   # the scenario id this is the analysis of
         # Every transition completes the moment it fires: time is forgotten.
         self._net: PetriNet = replace(net, transitions={
             tid: replace(t, static_phases=(Phase("atomic", 0),))

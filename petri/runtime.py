@@ -23,8 +23,9 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .layout import LAYOUT_DIR, load_layout
+from .safety import SafeSet, list_workflows, load_workflow
 from .scenarios import load_scenario, override_source_parts
-from .scheduler import FirstAvailable, RandomChoice, RoundRobin, Scheduler
+from .scheduler import EnabledEntry, FirstAvailable, RandomChoice, RoundRobin, Scheduler
 from .tokens import Token
 from device.base import (
     Command, CommandHandle, CommandStatus, DeviceError, DeviceRegistry, provision,
@@ -227,6 +228,7 @@ class Session:
         parts: Optional[int] = None,
         phase_driver_factory: Optional[Callable[[str], Optional[PhaseDriver]]] = None,
         stand_in_duration: Optional[float] = None,
+        workflow: Optional[str] = None,
     ) -> None:
         self.config = config
         self.scenario_id: str = config.initial_scenario
@@ -243,6 +245,11 @@ class Session:
             phase_driver = phase_driver_factory(self.scenario_id)
         self.phase_driver: PhaseDriver = phase_driver or NullBackend()
         self.goal_override: bool = bool(goal_override)
+        # Opt-in: a workflow's safe set filters every firing, the pump's and
+        # the operator's. It applies only while its own net is running; with
+        # none, nothing here changes how a scenario runs.
+        self.workflow: Optional[str] = workflow
+        self.safety: Optional[SafeSet] = self._safety_for(self.scenario_id)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
         # Every configuration has a registry, so every configuration dispatches
@@ -294,6 +301,15 @@ class Session:
             net = net.with_layout(layouts)
         return PetriEngine(net)
 
+    def _safety_for(self, scenario_id: str) -> Optional[SafeSet]:
+        if self.workflow is None:
+            return None
+        workflows = list_workflows()
+        if self.workflow not in workflows:
+            raise ValueError(f"unknown workflow {self.workflow!r} (known: {sorted(workflows)})")
+        safety = load_workflow(workflows[self.workflow])
+        return safety if safety.scenario == scenario_id else None
+
     def _registry_for_driver(self) -> DeviceRegistry:
         """The driver's own registry, or stand-ins for the net's requirements.
 
@@ -317,6 +333,21 @@ class Session:
     # ------------------------------------------------------------------ #
     # Firing                                                              #
     # ------------------------------------------------------------------ #
+    def allowed(self) -> List[EnabledEntry]:
+        """The enabled set, less what the workflow's safe set holds back."""
+        enabled = self.engine.enabled_transitions()
+        return self.safety.filter(self.engine, enabled) if self.safety else enabled
+
+    def held(self) -> Dict[str, str]:
+        """Enabled transitions the workflow holds back, and why."""
+        if self.safety is None:
+            return {}
+        allowed = {t.id for t, _ in self.allowed()}
+        return {
+            t.id: self.safety.verdict(self.engine, t.id, [tok.id for tok in bindings[0][0]])
+            for t, bindings in self.engine.enabled_transitions() if t.id not in allowed
+        }
+
     def fire(
         self, transition_id: str, token_ids: Optional[List[str]] = None,
     ) -> TransitionInstance:
@@ -324,8 +355,22 @@ class Session:
 
         The engine resolves the binding and binds the phases itself; a
         stale `token_ids` (its tokens already consumed) raises rather than
-        silently firing a different binding.
+        silently firing a different binding. Under a workflow a move it
+        holds back raises too, saying why; with no binding named, the first
+        one it allows is fired.
         """
+        if self.safety is not None:
+            if token_ids is None:
+                allowed = {t.id: bindings for t, bindings in self.allowed()}
+                held = self.held()
+                if transition_id in allowed:
+                    token_ids = [tok.id for tok in allowed[transition_id][0][0]]
+                elif transition_id in held:
+                    raise RuntimeError(f"{transition_id!r} is held: {held[transition_id]}")
+            else:
+                why = self.safety.verdict(self.engine, transition_id, token_ids)
+                if why is not None:
+                    raise RuntimeError(f"{transition_id!r} is held: {why}")
         return self.engine.fire(transition_id, token_ids)
 
     # ------------------------------------------------------------------ #
@@ -378,6 +423,8 @@ class Session:
         s["pump_error"] = self.pump_error
         s["phases_from"] = self.phase_driver.source_name
         s["tick_ms"] = self.tick_ms
+        s["workflow"] = self.workflow if self.safety is not None else None
+        s["held"] = self.held()
         for inst in s.get("instances", []):
             if inst.get("phase_command"):
                 prog = self.device_monitor.progress(inst["id"])
@@ -408,6 +455,8 @@ class Session:
         --world given but the net has no `world:` block)."""
         self.device_monitor.cancel_all()
         note: Optional[str] = None
+        if scenario_id is not None and scenario_id != self.scenario_id:
+            self.safety = self._safety_for(scenario_id)
         if scenario_id is not None:
             self.scenario_id = scenario_id
             if self.phase_driver_factory is not None:
@@ -455,7 +504,7 @@ class Session:
 def _step_once(session: "Session") -> None:
     """One pump iteration: optionally fire a scheduled transition, then tick."""
     if session.with_scheduler:
-        choice = session.scheduler.choose(session.engine.enabled_transitions())
+        choice = session.scheduler.choose(session.allowed())
         if choice is not None:
             t, consumed = choice
             try:
@@ -484,7 +533,7 @@ def _is_idle(session: "Session") -> bool:
     running = any(i.state.value == "running" for i in eng.instances.values())
     if running:
         return False
-    return not eng.enabled_transitions()
+    return not session.allowed()
 
 
 async def pump_loop(session: "Session", max_steps: Optional[int] = None) -> None:

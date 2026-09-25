@@ -407,3 +407,76 @@ def test_auto_does_not_retry_a_failed_command_every_tick(tmp_path):
     states = [i.state.value for i in session.engine.instances.values()]
     assert states == ["failed"]
     assert session.engine.clock < 100      # went idle, did not hit max_steps
+
+
+# --------------------------------------------------------------------------- #
+# Workflow: an opt-in safe-state filter over every firing                     #
+# --------------------------------------------------------------------------- #
+
+def _torquestation_session(**kwargs):
+    from petri.runtime import Session, SessionConfig
+    from petri.scenarios import list_scenarios
+
+    return Session(SessionConfig(list_scenarios(), "torquestation_goals"),
+                   goal_override=True, **kwargs)
+
+
+def _v1_semi_v2_done(session):
+    """Both vises in the CNC, V1 holding a semi and V2 a done part: cutting
+    now would finish V1's part in V1."""
+    from petri.tokens import ResourceToken, Token, pack
+
+    def res(kind, rid, **data):
+        return ResourceToken(resource_type=kind, resource_id=rid, data=data)
+
+    marking = {
+        "machine_v1": [pack({"vise": res("vise", "V1"),
+                             "part": Token(kind="part", data={"state": "semi"})})],
+        "machine_v2": [pack({"vise": res("vise", "V2"),
+                             "part": Token(kind="part", data={"state": "done"})})],
+        "gripper_free": [res("gripper", "G1", device="gripper1"),
+                         res("gripper", "G2", device="gripper2")],
+        "robot_free": [res("robot", "R1")],
+    }
+    for pid, place in session.engine.net.places.items():
+        for tok in list(place.tokens):
+            place.remove(tok)
+        for tok in marking.get(pid, ()):
+            place.add(tok)
+
+
+def test_without_a_workflow_nothing_is_held():
+    session = _torquestation_session()
+    _v1_semi_v2_done(session)
+    snap = session.snapshot()
+    assert snap["workflow"] is None and snap["held"] == {}
+    session.fire("do_machine")                 # the physics allows it
+
+
+def test_a_workflow_holds_a_move_and_says_why():
+    session = _torquestation_session(workflow="torquestation_routing")
+    _v1_semi_v2_done(session)
+    snap = session.snapshot()
+    assert snap["workflow"] == "torquestation_routing"
+    assert snap["held"] == {"do_machine": "would break never ?machine_v1.part.state=done"}
+    assert "do_machine" not in {t.id for t, _ in session.allowed()}
+    with pytest.raises(RuntimeError, match="is held: would break never"):
+        session.fire("do_machine")
+    session.fire("unload_V1")                  # what the workflow does allow
+
+
+def test_a_workflow_applies_only_to_its_own_net():
+    from petri.runtime import Session, SessionConfig
+    from petri.scenarios import list_scenarios
+
+    session = Session(SessionConfig(list_scenarios(), "machine_tending"),
+                      workflow="torquestation_routing")
+    assert session.safety is None
+    assert session.snapshot()["workflow"] is None
+    session.reset("torquestation_goals")
+    assert session.safety is not None and session.safety.scenario == "torquestation_goals"
+
+
+def test_an_unknown_workflow_fails_at_startup():
+    with pytest.raises(ValueError, match="unknown workflow 'nope'"):
+        _torquestation_session(workflow="nope")
