@@ -1406,3 +1406,25 @@ def test_missing_device_fails_the_instance_instead_of_hanging():
 
     assert inst["state"] == "failed"
     assert "ghost" in inst["error"]
+
+
+def test_return_tokens_endpoint_resolves_a_failed_instance():
+    """The operator's verdict goes through one endpoint: the tokens go back
+    and the instance leaves the live set. A second verdict is refused."""
+    from petri.net import DeviceCommand, Phase
+
+    app = create_app(scenario="torquestation_condensed")
+    session = app.state.session
+    t = session.engine.net.transitions["pick"]
+    object.__setattr__(t, "static_phases",
+                       (Phase("ghost.run", command=DeviceCommand("ghost", "run")),))
+
+    with TestClient(app) as c:
+        before = {p["id"]: len(p["tokens"])
+                  for p in c.get("/api/state").json()["net"]["places"]}
+        iid = c.post("/api/fire", json={"transition_id": "pick"}).json()["instance_id"]
+        assert c.post(f"/api/return-tokens/{iid}").status_code == 200
+        st = c.get("/api/state").json()
+        assert [i for i in st["instances"] if i["id"] == iid] == []
+        assert {p["id"]: len(p["tokens"]) for p in st["net"]["places"]} == before
+        assert c.post(f"/api/return-tokens/{iid}").status_code == 400

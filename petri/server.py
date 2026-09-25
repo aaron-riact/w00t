@@ -228,6 +228,19 @@ def create_app(
             session._publish()
             return {"status": "accepted"}
 
+    @app.post("/api/return-tokens/{instance_id}")
+    async def return_tokens(instance_id: str) -> Dict[str, Any]:
+        """The operator's verdict on a failed instance: the cell is as it
+        was, so its consumed tokens go back where they came from."""
+        session: Session = app.state.session
+        async with session._lock:
+            try:
+                session.engine.return_tokens(instance_id)
+            except (KeyError, RuntimeError) as e:
+                raise HTTPException(400, str(e))
+            session._publish()
+            return {"status": "accepted"}
+
     @app.post("/api/reset")
     async def reset(req: ResetRequest) -> Dict[str, Any]:
         session: Session = app.state.session

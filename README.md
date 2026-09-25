@@ -112,6 +112,7 @@ petri/
 | `POST /api/scheduler`                        | Swap scheduler                                |
 | `POST /api/reset`                            | Reset (optionally switching scenario)         |
 | `POST /api/complete-phase/{instance_id}`     | Confirm a manual phase                        |
+| `POST /api/return-tokens/{instance_id}`      | Resolve a failed instance: tokens go back     |
 | `POST /api/manual-resource`                  | Toggle a per-resource manual gate             |
 | `POST /api/layout`                           | Persist node positions to `.petri-layout/`    |
 
