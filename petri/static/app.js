@@ -34,6 +34,8 @@ const TR_H    = 44;
 const state = {
   live: null,        // last snapshot from SSE
   scrubFrame: null,  // null | int  (0 = initial, N = after event #(N-1))
+  example: null,     // null | {frame, title} — a state from the workflow report, drawn instead of live
+  safety: null,      // null | {key, summary} — the workflow report for scenario+workflow `key`
   selection: null,   // {kind:"place"|"transition"|"resource", id} | null
   resState: 1,      // 0=all, 1=resources no returns, 2=part flow only
   editMode: false,
@@ -75,6 +77,7 @@ const api = {
   complete: (instance_id)      => _post(`/api/complete-phase/${encodeURIComponent(instance_id)}`),
   returnTokens:(instance_id)   => _post(`/api/return-tokens/${encodeURIComponent(instance_id)}`),
   history:  (seq)              => fetch(`/api/history/${seq}`).then(r => r.json()),
+  safety:   ()                 => fetch("/api/safety").then(r => r.ok ? r.json() : null),
   events:   ()                 => fetch("/api/events").then(r => r.json()),
   scenarios:()                 => fetch("/api/scenarios").then(r => r.json()),
 };
@@ -116,7 +119,7 @@ function clear(g) { while (g.firstChild) g.removeChild(g.firstChild); }
 // or binding. While scrubbing, the rows show a past frame: an instance
 // there may be long gone, or live in another phase, so nothing acts.
 function canAct() {
-  return state._sseConnected && state.scrubFrame === null;
+  return state._sseConnected && state.scrubFrame === null && state.example === null;
 }
 
 function _updateButtonStates() {
@@ -139,6 +142,20 @@ function viewState() {
   // What we actually render: either the live snapshot or a history frame
   // overlaid onto the last known net structure. History frames carry only
   // marking + instances + tick — we splice in the structural net for layout.
+  // An example from the workflow report is drawn like a history frame: it
+  // is a state, not the live one, and nothing can be done to it.
+  if (state.example && state.live) {
+    const f = state.example.frame;
+    return {
+      ...state.live,
+      tick: f.tick,
+      instances: [],
+      enabled: f.enabled || [],
+      held: f.held || {},
+      _historyMarking: f.marking,
+      _scrubbed: true,
+    };
+  }
   if (state.scrubFrame === null) return state.live;
   const live = state.live;
   if (!live || !state._historyFrame) return live;
@@ -165,6 +182,7 @@ function viewState() {
 function _resetTransientView() {
   state.selection = null;
   state.scrubFrame = null;
+  state.example = null;
   // Replace the whole transient object: event-log accumulation, token/arc
   // animations, and device standing-state memory (TCP chips, held "done"
   // bars) must not survive a reset from the old run.
@@ -1119,6 +1137,7 @@ function renderSidebar(s) {
   renderDevices(s);
   renderResources(s);
   renderTransitionList(s);
+  renderSafety(s);
   renderEvents(s);
   renderDetails(s);
 }
@@ -1300,6 +1319,43 @@ function updateRunningItem(li, inst, s) {
     btn.className = "btn small" + (isManual ? " primary" : "");
   }
   li.querySelector(".bar").style.width = `${pct}%`;
+}
+
+// The workflow report: what each rule removes, which moves are refused.
+// It depends only on the scenario and the workflow, so it is fetched once
+// per pair; "show" draws that entry's example state on the canvas.
+function renderSafety(s) {
+  const panel = $("safetyPanel");
+  if (!panel) return;   // a page cached from before the panel existed
+  const key = s.workflow ? `${s.scenario}|${s.workflow}` : null;
+  if (!key) { panel.classList.add("hidden"); state.safety = null; return; }
+  panel.classList.remove("hidden");
+  if (state.safety?.key === key) return;
+  state.safety = { key, summary: null };
+  $("safetyName").textContent = s.workflow;
+  $("safetyBody").innerHTML = `<span class="muted">loading…</span>`;
+  api.safety().then(summary => {
+    if (state.safety?.key !== key) return;   // superseded while in flight
+    state.safety.summary = summary;
+    $("safetyBody").innerHTML = summary ? safetyHtml(summary) : `<span class="muted">no report</span>`;
+  });
+}
+
+function safetyHtml(r) {
+  const row = (kind, i, text, n, example) =>
+    `<li><span class="text">${text}</span> <span class="muted">${n}</span>`
+    + (example ? ` <button class="btn small ghost" data-show="${kind}" data-index="${i}">show</button>` : "")
+    + `</li>`;
+  const rules = r.rules.map((x, i) =>
+    row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example));
+  const refused = r.refused.map((x, i) =>
+    row("refused", i, `<b>${escapeHTML(x.transition)}</b> ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
+  return `<div class="muted small">${r.states} states · ${r.doomed_by_physics} doomed by the physics`
+    + (r.rules.length ? ` · ${r.stranded} only by the rules` : "")
+    + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + `</div>`
+    + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
+    + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
+    + (refused.length ? `<h4>Refused moves</h4><ul class="safety-list">${refused.join("")}</ul>` : "");
 }
 
 function renderWorld(s) {
@@ -1680,7 +1736,9 @@ function renderMeta(s) {
   const max = Math.max(0, s.event_count || 0);
   const scrub = $("scrub");
   scrub.max = max;
-  if (state.scrubFrame === null) {
+  if (state.example) {
+    $("scrubLabel").textContent = `example — ${state.example.title}`;
+  } else if (state.scrubFrame === null) {
     scrub.value = max;
     $("scrubLabel").textContent = "live";
   } else {
@@ -1702,6 +1760,7 @@ function renderMeta(s) {
 }
 
 async function scrubTo(frameIndex) {
+  state.example = null;
   const max = state.live?.event_count ?? 0;
   if (frameIndex < 0 || frameIndex > max) {
     state.scrubFrame = null;
@@ -2038,6 +2097,18 @@ async function init() {
   }
   $("transitionList").addEventListener("click", onInstanceAction);
   $("detailsBody").addEventListener("click", onInstanceAction);
+
+  $("safetyBody")?.addEventListener("click", (ev) => {
+    const btn = ev.target.closest("[data-show]");
+    const summary = state.safety?.summary;
+    if (!btn || !summary) return;
+    const entry = summary[btn.dataset.show][Number(btn.dataset.index)];
+    state.example = {
+      frame: entry.example,
+      title: entry.example.description,
+    };
+    render();
+  });
 
   setupEditMode();
   connectSSE();

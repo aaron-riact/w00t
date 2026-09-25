@@ -219,8 +219,10 @@ python -m petri.safety torquestation_routing   # what each rule removes, what is
 python -m petri --scenario torquestation_goals --no-goals --workflow torquestation_routing
 ```
 
-With `--workflow`, the pump and the operator's Fire both go through the
-filter. A move it refuses is shown **held** — dashed on the graph, its
+With `--workflow`, the side panel shows the workflow's report; **show**
+draws an entry's example state on the canvas — a refused move's example
+draws that move held — and **Live** returns. The pump and the operator's
+Fire both go through the filter. A move it refuses is shown **held** — dashed on the graph, its
 reason in the sidebar — and a held fire over HTTP is a 409 with the
 reason. Without the flag nothing changes.
 
