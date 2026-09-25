@@ -2972,3 +2972,37 @@ def test_return_tokens_is_all_or_nothing_when_a_place_has_filled() -> None:
         eng.return_tokens(taken.id)
     assert len(f.net.places["slot"].tokens) == 1
     assert taken.id in eng.instances
+
+
+# --------------------------------------------------------------------------- #
+# Every condition term names something that exists                            #
+# --------------------------------------------------------------------------- #
+
+@pytest.mark.parametrize("condition, message", [
+    ("?!staton.part", "unknown place 'staton'"),   # held forever before
+    ("?staton.part", "unknown place 'staton'"),
+    ("!staton", "unknown place 'staton'"),
+    ("staton", "unknown place 'staton'"),
+    ("?ghost", "unbound variable 'ghost'"),
+    ("$ghost.state=raw", "unbound variable 'ghost'"),
+    ("$x", "neither"),
+    ("src, , dst", "empty term"),
+])
+def test_a_condition_naming_nothing_real_is_rejected(condition, message) -> None:
+    f = Flow()
+    f.place("src"); f.place("dst"); f.place("station")
+    f.transition("move", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition=condition)
+    with pytest.raises(ValueError, match=message):
+        PetriEngine(f.build())
+
+
+def test_a_condition_on_real_places_and_bound_vars_is_accepted() -> None:
+    f = Flow()
+    f.place("src"); f.place("dst"); f.place("station")
+    f.transition(
+        "move", consume=[consume("src", "x", unpack=["part"])],
+        produce=[emit("dst", "x")],
+        condition="?!station.part, !dst, src, ?part, $part.state=raw | $x R1",
+    )
+    PetriEngine(f.build())

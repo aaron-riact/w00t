@@ -140,7 +140,7 @@ class PetriEngine:
         self._goal: Optional[str] = None
         self._goal_rule_idx: Optional[int] = None
         self._goal_override: bool = False
-        self._validate_goals()
+        self._validate_conditions()
         self._sync_goal()
         self._history: List[Dict[str, Any]] = [self._capture_history_frame()]
 
@@ -324,13 +324,14 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Goal latch (decision table)                                        #
     # ------------------------------------------------------------------ #
-    def _validate_goals(self) -> None:
-        """Check the goal table and every `@goal` term for consistency.
+    def _validate_conditions(self) -> None:
+        """Check every condition and the goal table for consistency.
 
         Every `@goal VALUE` in a condition must name a goal the table can
         produce, and every table value must be gated on by some transition
         (otherwise a latched goal would stall the pump). Rule `when`
-        predicates must be global — no binding variables.
+        predicates must be global — no binding variables. Every term of
+        every condition must name a real place or a bound variable.
         """
         table_values = {rule.goal for rule in self.net.goals}
         referenced: set[str] = set()
@@ -349,33 +350,66 @@ class PetriEngine:
             if value not in referenced:
                 raise ValueError(f"goal {value!r} has no transition gated on it")
         for idx, rule in enumerate(self.net.goals):
-            self._validate_global_condition(rule.when, f"goal rule {idx} ({rule.goal!r})")
+            self._validate_condition(rule.when, f"goal rule {idx} ({rule.goal!r})")
+        for t in self.net.transitions.values():
+            if t.condition:
+                self._validate_condition(
+                    t.condition, f"transition {t.id!r}", t.bound_vars())
 
-    def _validate_global_condition(self, cond: str, where: str) -> None:
-        """A goal rule's `when` may only inspect places, never bindings."""
+    def _validate_condition(
+        self, cond: str, where: str, bound: Optional[set[str]] = None,
+    ) -> None:
+        """Every term must name something that exists — a place or merge for
+        a marking term, a variable the transition binds for a binding term.
+
+        Mirrors `_eval_condition_term`, where a misnamed place does not fail:
+        `?!staton.part` falls through to a binding lookup and holds forever.
+        `bound=None` is a goal rule's global predicate: no binding terms.
+        """
+        def place(pid: str, term: str) -> None:
+            if pid not in self.net.places and pid not in self.net.merges:
+                raise ValueError(f"{where}: term {term!r} names unknown place {pid!r}")
+
+        def var(name: str, term: str) -> None:
+            if bound is None:
+                raise ValueError(
+                    f"{where}: term {term!r} names a binding variable; a "
+                    f"global predicate names a place role (?place.role)")
+            if name not in bound:
+                raise ValueError(
+                    f"{where}: term {term!r} names unbound variable {name!r} "
+                    f"(binds: {sorted(bound)})")
+
         for or_term in cond.split("|"):
             for raw in or_term.split(","):
                 t = raw.strip()
                 if not t:
-                    continue
-                if t.startswith("@goal") or t.startswith("$"):
-                    raise ValueError(
-                        f"{where}: term {t!r} is not a global predicate")
-                if t.startswith("?!"):
-                    body = t[2:]
+                    raise ValueError(f"{where}: empty term in condition {cond!r}")
+                if t.startswith("@goal"):
+                    if bound is None:
+                        raise ValueError(f"{where}: term {t!r} is not a global predicate")
                 elif t.startswith("?"):
-                    body = t[1:]
+                    body = t[2:] if t.startswith("?!") else t[1:]
+                    if "." in body:
+                        place(self._split_role_term(body)[0], t)
+                    else:
+                        var(body, t)
                 elif t.startswith("!"):
+                    place(t[1:], t)
+                elif t.startswith("$"):
                     body = t[1:]
+                    var_part, sep, _ = body.partition("=")
+                    words = body.split(maxsplit=1)
+                    if sep and "." in var_part:
+                        var(var_part.split(".", 1)[0], t)
+                    elif len(words) == 2:
+                        var(words[0], t)
+                    else:
+                        raise ValueError(
+                            f"{where}: term {t!r} is neither $var.attr=value "
+                            f"nor $var resource_id")
                 else:
-                    body = t
-                if body and (t.startswith("?") or t.startswith("?!")) and "." not in body:
-                    raise ValueError(
-                        f"{where}: term {t!r} must name a place role "
-                        f"(?place.role), not a binding variable")
-                pid = body.split(".", 1)[0].split("=", 1)[0]
-                if pid not in self.net.places and pid not in self.net.merges:
-                    raise ValueError(f"{where}: unknown place {pid!r}")
+                    place(t, t)
 
     def _sync_goal(self) -> None:
         """Latch the goal from the decision table, or expire it.
