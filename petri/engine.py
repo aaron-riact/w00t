@@ -553,6 +553,13 @@ class PetriEngine:
             for or_term in condition.split("|")
         )
 
+    def holds(self, predicate: str) -> bool:
+        """Whether a global predicate — the grammar of a goal rule's `when`:
+        places and place roles, no binding variables — holds on the marking.
+        Raises ValueError if the predicate names anything that does not exist."""
+        self._validate_condition(predicate, f"predicate {predicate!r}")
+        return self._check_condition_str(predicate, {})
+
     def _check_condition(self, t: Transition, binding: Mapping[str, Token]) -> bool:
         return self._check_condition_str(t.condition, binding)
 

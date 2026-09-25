@@ -3020,3 +3020,17 @@ def test_pending_outputs_are_what_running_instances_will_deposit() -> None:
     eng.tick(); eng.tick()
     assert eng.pending_outputs() == []
     assert [t.id for t in f.net.places["dst"].tokens] == [tok.id]
+
+
+def test_holds_evaluates_a_global_predicate_on_the_marking() -> None:
+    f = Flow()
+    f.place("station"); f.place("dst")
+    f.net.places["station"].add(pack({"vise": ResourceToken(resource_type="vise", resource_id="V1")}))
+    eng = PetriEngine(f.build())
+    assert eng.holds("?station.vise=V1")
+    assert not eng.holds("?station.vise=V2 | dst")
+    assert eng.holds("!dst, ?!station.part")
+    with pytest.raises(ValueError, match="unknown place 'staton'"):
+        eng.holds("?staton.vise")
+    with pytest.raises(ValueError, match="binding variable"):
+        eng.holds("?x")
