@@ -11,6 +11,7 @@ from petri.net import Phase
 from petri.safety import SafeSet
 from petri.scenarios import list_scenarios, load_scenario, override_source_parts
 from petri.scheduler import RandomChoice
+from petri.tokens import ResourceToken, Token, pack
 
 TORQUESTATION = list_scenarios()["torquestation_goals"]
 
@@ -211,3 +212,58 @@ def test_the_routing_rules_refuse_the_moves_that_break_them(routed) -> None:
     report = routed.report()
     assert "moves the filter refuses:" in report
     assert "do_machine  breaks never ?machine_v1.part.state=done  (in 16 states), e.g." in report
+
+
+
+def _engine_at(marking) -> PetriEngine:
+    """A torquestation engine whose marking is exactly *marking*."""
+    net = load_scenario(TORQUESTATION)
+    for pid, place in net.places.items():
+        for tok in list(place.tokens):
+            place.remove(tok)
+        for tok in marking.get(pid, ()):
+            place.add(tok)
+    engine = PetriEngine(net)
+    engine.set_goal_override(True)
+    return engine
+
+
+def _part(state):
+    return Token(kind="part", data={"state": state})
+
+
+def _res(kind, rid, **data):
+    return ResourceToken(resource_type=kind, resource_id=rid, data=data)
+
+
+def test_verdict_says_why_a_move_is_refused(safe, routed) -> None:
+    station = pack({"vise": _res("vise", "V1"), "part": _part("semi")})
+    robot = _res("robot", "R1")
+    g1 = _res("gripper", "G1", device="gripper1")
+    engine = _engine_at({
+        "station": [station],
+        "machine_v2": [pack({"vise": _res("vise", "V2"), "part": _part("done")})],
+        "holding": [pack({"gripper": _res("gripper", "G2", device="gripper2"),
+                          "part": _part("semi")})],
+        "gripper_free": [g1],
+        "robot_free": [robot],
+    })
+    # Lifting V1's semi into the last free gripper: the gripper deadlock.
+    why = safe.verdict(engine, "pick_part", [station.id, robot.id, g1.id])
+    assert why.startswith("would doom the cell: ")
+    assert "holding G1[semi] G2[semi]" in why
+    # Putting V1 back in the CNC instead keeps the cell able to produce.
+    assert safe.verdict(engine, "load", [station.id, robot.id]) is None
+
+
+def test_verdict_names_the_rule_a_move_would_break(routed) -> None:
+    v1 = pack({"vise": _res("vise", "V1"), "part": _part("semi")})
+    v2 = pack({"vise": _res("vise", "V2"), "part": _part("done")})
+    engine = _engine_at({
+        "machine_v1": [v1], "machine_v2": [v2],
+        "gripper_free": [_res("gripper", "G1", device="gripper1"),
+                         _res("gripper", "G2", device="gripper2")],
+        "robot_free": [_res("robot", "R1")],
+    })
+    assert routed.verdict(engine, "do_machine", [v1.id, v2.id]) == (
+        "would break never ?machine_v1.part.state=done")

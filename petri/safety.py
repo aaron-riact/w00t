@@ -248,9 +248,10 @@ class SafeSet:
     def is_safe(self, engine: PetriEngine) -> bool:
         return self.key(self._projected(engine)) in self.safe
 
-    def allows(self, engine: PetriEngine, transition_id: str,
-               token_ids: Sequence[str]) -> bool:
-        """True if firing this binding leaves the cell able to keep producing."""
+    def verdict(self, engine: PetriEngine, transition_id: str,
+                token_ids: Sequence[str]) -> Optional[str]:
+        """None if firing this binding leaves the cell able to keep
+        producing; otherwise why not, in a sentence an operator can check."""
         marking = self._projected(engine)
         # Supply is not part of the state: load only what this firing takes.
         source = marking[self._source]
@@ -259,8 +260,15 @@ class SafeSet:
         try:
             scratch.fire(transition_id, list(token_ids))
         except RuntimeError:
-            return False  # enabled only until a running instance lands: wait
-        return self.key(self._marking()) in self.safe
+            return "waits for a running instance to land first"
+        after = self.key(self._marking())
+        if after in self.safe:
+            return None
+        if after in self.broken:
+            return f"would break never {' & '.join(self.broken[after])}"
+        if after in self.moves:
+            return f"would doom the cell: {self.describe(after)}"
+        return "leads to a state the analysis never reached"
 
     def filter(self, engine: PetriEngine,
                enabled: List[EnabledEntry]) -> List[EnabledEntry]:
@@ -275,7 +283,8 @@ class SafeSet:
             for consumed, b in bindings:
                 shape = (t.id, tuple(_shape(tok) for tok in consumed))
                 if shape not in verdict:
-                    verdict[shape] = self.allows(engine, t.id, [tok.id for tok in consumed])
+                    verdict[shape] = self.verdict(
+                        engine, t.id, [tok.id for tok in consumed]) is None
                 if verdict[shape]:
                     kept.append((consumed, b))
             if kept:
