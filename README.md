@@ -206,16 +206,22 @@ out of the safe set, counting what running instances will still deposit.
 
 For `torquestation_goals` (goal table lifted, physics only) the search
 finds 306 states, 9 of them doomed — all one circular wait: both grippers
-hold semi parts while V2 holds a part. Not yet wired into the pump or UI;
-nets with `min_age` guards are refused.
+hold semi parts while V2 holds a part. Nets with `min_age` guards are
+refused.
 
 A **workflow** (`petri/workflows/*.yaml`) trims a net's physics down to
 what is wanted, without touching the net: it names the net and lists
 `never:` rules — global predicates in the goal-rule grammar.
 
 ```bash
-python -m petri.safety torquestation_routing   # what each rule removes
+python -m petri.safety torquestation_routing   # what each rule removes, what is refused
+python -m petri --scenario torquestation_goals --no-goals --workflow torquestation_routing
 ```
+
+With `--workflow`, the pump and the operator's Fire both go through the
+filter. A move it refuses is shown **held** — dashed on the graph, its
+reason in the sidebar — and a held fire over HTTP is a 409 with the
+reason. Without the flag nothing changes.
 
 ## Multi-firing transitions
 
