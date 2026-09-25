@@ -70,6 +70,19 @@ def _shape(tok: Token) -> Hashable:
     )
 
 
+def _describe(shape: Hashable) -> str:
+    """A token shape in a few characters: V1[semi] is vise V1 holding a semi
+    part, G2[done] gripper G2 holding a done one, a bare part its state."""
+    if shape[0] == "R":
+        return shape[2]
+    _, kind, data, parts = shape
+    if not parts:
+        return dict(data).get("state", "").strip("'") or kind
+    held = [_describe(p) for _, p in parts if p[0] == "R"]
+    inside = [_describe(p) for _, p in parts if p[0] != "R"]
+    return "+".join(held) + (f"[{','.join(inside)}]" if inside else "")
+
+
 class SafeSet:
     """The safe states of a scenario, computed once by exhaustive search."""
 
@@ -124,6 +137,11 @@ class SafeSet:
             for pid, toks in marking.items()
             if pid not in self.sinks and pid != self._source
         ))
+
+    def describe(self, key: Key) -> str:
+        """One line naming what sits where in an abstract state."""
+        return " · ".join(f"{pid} {' '.join(_describe(t) for t in toks)}"
+                          for pid, toks in key if toks)
 
     def _load(self, marking: Marking) -> PetriEngine:
         """Put *marking* into the scratch net; return an engine over it with
@@ -181,6 +199,20 @@ class SafeSet:
                     frontier.append(k2)
         return moves, delivering, example
 
+    def refused(self) -> Dict[Tuple[str, str], List[Key]]:
+        """The moves the filter refuses, as (transition, reason) -> the safe
+        states it is refused in. A move is refused where it leads out of
+        the safe set: into a state a rule forbids, or one that is doomed."""
+        groups: Dict[Tuple[str, str], List[Key]] = {}
+        for k in sorted(self.safe):
+            for tid, k2 in sorted(self.moves[k]):
+                if k2 in self.safe:
+                    continue
+                reason = (f"breaks never {' & '.join(self.broken[k2])}"
+                          if k2 in self.broken else "dooms the cell")
+                groups.setdefault((tid, reason), []).append(k)
+        return dict(sorted(groups.items()))
+
     def report(self) -> str:
         """What the physics allows, what each rule removes, what is left."""
         lines = [f"{len(self.moves)} states the physics allows; "
@@ -191,9 +223,16 @@ class SafeSet:
         kept = len(self.moves) - len(self.broken)
         stranded = [k for k in self.moves
                     if k not in self.broken and k in self.physics_safe and k not in self.safe]
-        lines.append(f"{kept} states left; {len(stranded)} of them doomed only by the rules")
+        if self.never:
+            lines.append(f"{kept} states left; {len(stranded)} of them doomed only by the rules")
         lines.append("the start can keep producing" if self.start in self.safe
                      else "THE START CANNOT KEEP PRODUCING under these rules")
+        refused = self.refused()
+        if refused:
+            lines.append("moves the filter refuses:")
+        for (tid, reason), states in refused.items():
+            lines.append(f"  {tid}  {reason}  (in {len(states)} states), e.g.")
+            lines.append(f"      {self.describe(states[0])}")
         return "\n".join(lines)
 
     # ------------------------------------------------------------------ #

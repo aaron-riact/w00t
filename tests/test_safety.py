@@ -180,3 +180,34 @@ def test_the_command_prints_the_report(capsys) -> None:
     out = capsys.readouterr().out
     assert "306 states the physics allows" in out
     assert "the start can keep producing" in out
+
+
+# --------------------------------------------------------------------------- #
+# What the filter refuses, said so an author can check it                     #
+# --------------------------------------------------------------------------- #
+
+def test_describe_names_what_sits_where(safe) -> None:
+    assert safe.describe(safe.start) == (
+        "gripper_free G1 G2 · machine_v2 V2 · robot_free R1 · station V1")
+
+
+def test_the_physics_alone_refuses_only_the_last_gripper_while_v2_is_full(safe) -> None:
+    """The one doomed situation has one way in: pick_part lifting V1's semi
+    into the last free gripper while the other holds a semi and V2 a part."""
+    refused = safe.refused()
+    assert list(refused) == [("pick_part", "dooms the cell")]
+    for key in refused[("pick_part", "dooms the cell")]:
+        line = safe.describe(key)
+        assert "holding G1[semi]" in line or "holding G2[semi]" in line
+        assert "station V1[semi]" in line
+        assert "V2[" in line
+
+
+def test_the_routing_rules_refuse_the_moves_that_break_them(routed) -> None:
+    refused = routed.refused()
+    assert ("do_machine", "breaks never ?machine_v1.part.state=done") in refused
+    assert ("pick", "breaks never ?station.vise=V2, ?station.part.state=raw") in refused
+    assert ("pick_part", "dooms the cell") in refused
+    report = routed.report()
+    assert "moves the filter refuses:" in report
+    assert "do_machine  breaks never ?machine_v1.part.state=done  (in 16 states), e.g." in report
