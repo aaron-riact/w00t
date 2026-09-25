@@ -740,3 +740,19 @@ def test_override_source_parts_keeps_merge_views_in_sync() -> None:
 
     assert [t.data["label"] for t in net.places["source"].tokens] == ["P1", "P2", "P3"]
     assert sorted(t.data["label"] for t in net.merges["m"].tokens) == ["P1", "P2", "P3"]
+
+
+def test_override_source_parts_copies_the_declared_raw_part() -> None:
+    """Scaled stock was built as kind 'token' while the YAML declares kind
+    'part' — the same raw part, two shapes, so anything comparing tokens by
+    shape (the safe-state filter) saw scaled stock as a different thing."""
+    from petri.scenarios import list_scenarios, load_scenario, override_source_parts
+
+    net = load_scenario(list_scenarios()["torquestation_goals"])
+    declared = net.places["source"].tokens[0]
+    override_source_parts(net, 5)
+    toks = net.places["source"].tokens
+    assert [t.data["label"] for t in toks] == ["P1", "P2", "P3", "P4", "P5"]
+    assert {t.kind for t in toks} == {declared.kind}
+    assert all({**t.data, "label": None} == {**declared.data, "label": None} for t in toks)
+    assert len({t.id for t in toks}) == 5

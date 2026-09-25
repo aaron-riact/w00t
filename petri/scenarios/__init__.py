@@ -248,7 +248,9 @@ def list_scenarios(directory: Path = SCENARIO_DIR) -> Dict[str, Path]:
 def override_source_parts(net: PetriNet, parts: Optional[int]) -> None:
     """Replace the `source` place's initial tokens with `parts` raw parts.
 
-    Lets the CLI scale a scenario's raw stock without editing the YAML.
+    Lets the CLI scale a scenario's raw stock without editing the YAML. Each
+    new part is a copy of the first declared one under a fresh label, so
+    scaled stock is the same kind of token the net was written for.
     No-op when `parts` is None (or the net has no `source` place). Call on
     every net the world model and the engine are built from so the two never
     diverge on raw-stock count.
@@ -261,10 +263,13 @@ def override_source_parts(net: PetriNet, parts: Optional[int]) -> None:
     # Through the marking API: Place.add/remove are the sole maintainers of
     # merge views and the capacity check — assigning src.tokens directly
     # left any merge over `source` staring at the old tokens.
+    template = src.tokens[0] if src.tokens else Token(
+        kind="part", data=MappingProxyType({"state": "raw"}))
     for tok in list(src.tokens):
         src.remove(tok)
     for i in range(parts):
-        src.add(Token(data=MappingProxyType({"label": f"P{i+1}", "state": "raw"})))
+        src.add(Token(kind=template.kind, data=MappingProxyType(
+            {**template.data, "label": f"P{i+1}"})))
 
 
 # --------------------------------------------------------------------------- #
