@@ -10,9 +10,9 @@ never:
   - "?station.vise=V1, ?station.part.state=done"
   - "?station.vise=V2, ?station.part.state=raw"   # raw stock goes into V1
   - "?machine_v2.part.state=raw"
-# Among the moves the rules allow, the pump takes one on a shortest path to
-# the next delivery — no goal table needed to keep the cell producing.
-prefer: next_delivery
+# Among the moves the rules allow, the pump takes the one that keeps the
+# cell on its best rhythm by the durations below — no goal table needed.
+prefer: throughput
 # Pump ticks per device command. A transition takes the sum of its phases.
 durations:
   arm.moveL: 2

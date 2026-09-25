@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .layout import LAYOUT_DIR, load_layout
+from .rhythm import Rhythm
 from .safety import SafeSet, list_workflows, load_workflow
 from .scenarios import load_scenario, override_source_parts
 from .scheduler import EnabledEntry, FirstAvailable, RandomChoice, RoundRobin, Scheduler
@@ -250,6 +251,7 @@ class Session:
         # none, nothing here changes how a scenario runs.
         self.workflow: Optional[str] = workflow
         self.safety: Optional[SafeSet] = self._safety_for(self.scenario_id)
+        self.rhythm: Optional[Rhythm] = self._rhythm_for(self.safety)
         self.engine: PetriEngine = self._build_engine(self.scenario_id)
         self.engine.set_goal_override(self.goal_override)
         # Every configuration has a registry, so every configuration dispatches
@@ -310,6 +312,13 @@ class Session:
         safety = load_workflow(workflows[self.workflow])
         return safety if safety.scenario == scenario_id else None
 
+    @staticmethod
+    def _rhythm_for(safety: Optional[SafeSet]) -> Optional[Rhythm]:
+        """The timed plan, built only for a workflow that prefers throughput."""
+        if safety is None or safety.prefer != "throughput":
+            return None
+        return Rhythm(safety)
+
     def _registry_for_driver(self) -> DeviceRegistry:
         """The driver's own registry, or stand-ins for the net's requirements.
 
@@ -353,6 +362,11 @@ class Session:
             return allowed
         if self.engine.net.goals and not self.engine.goal_override:
             return allowed
+        if self.rhythm is not None:
+            best = self.rhythm.best_moves(self.engine, allowed)
+            if best is not None:
+                return best
+        # No timed plan, or it cannot say from here: steer by moves.
         return self.safety.progress(self.engine, allowed)
 
     def held(self) -> Dict[str, str]:
@@ -474,6 +488,7 @@ class Session:
         note: Optional[str] = None
         if scenario_id is not None and scenario_id != self.scenario_id:
             self.safety = self._safety_for(scenario_id)
+            self.rhythm = self._rhythm_for(self.safety)
         if scenario_id is not None:
             self.scenario_id = scenario_id
             if self.phase_driver_factory is not None:

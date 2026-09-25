@@ -227,11 +227,17 @@ Fire both go through the filter. A move it refuses is shown **held** — dashed 
 reason in the sidebar — and a held fire over HTTP is a 409 with the
 reason. Without the flag nothing changes.
 
-A workflow may also say `prefer: next_delivery`: the pump then takes only
-moves on a shortest path to the next delivery, which keeps the cell
-producing with the goal table lifted (`--no-goals`). It is serial — one
-part every 15 ticks on torquestation, where the goal table pipelines to
-about 6 — and an active goal table wins over it.
+A workflow may also say what the pump should prefer among the moves it
+allows, with the goal table lifted (`--no-goals`) — an active goal table
+wins over either:
+
+- `next_delivery` — only moves on a shortest path to the next delivery.
+  Keeps the cell producing, but serially.
+- `throughput` — the move that keeps the cell on its best rhythm, found
+  from the workflow's `durations:` (`petri.rhythm`). On torquestation with
+  the shipped durations: 9 parts in 400 ticks, against 8 for the
+  hand-written goal table and 6 for `next_delivery`. It is a plan for
+  endless supply: when the source runs out, `next_delivery` drains the cell.
 
 ## Multi-firing transitions
 

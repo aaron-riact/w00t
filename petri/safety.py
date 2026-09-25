@@ -58,7 +58,10 @@ Move = Tuple[str, Key]          # (transition id, the state it leads to)
 WORKFLOW_DIR = Path(__file__).parent / "workflows"
 WORKFLOW_KEYS = {"net", "description", "never", "prefer", "durations"}
 # What a workflow may ask the pump to prefer among the moves it allows.
-PREFERENCES = {"next_delivery"}   # the next delivery in the fewest moves
+PREFERENCES = {
+    "next_delivery",   # the next delivery in the fewest moves
+    "throughput",      # the most parts per tick, by the durations (petri.rhythm)
+}
 
 
 def _shape(tok: Token) -> Hashable:
@@ -94,6 +97,9 @@ class SafeSet:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
         self.prefer = prefer
+        if prefer == "throughput" and durations is None:
+            raise ValueError("prefer: throughput needs durations to plan with")
+        self.durations: Optional[Dict[str, int]] = None if durations is None else dict(durations)
         net = load_scenario(path)
         # How long each transition takes, in pump ticks — None when the
         # workflow declares no durations and nothing timed is asked of it.

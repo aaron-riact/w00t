@@ -91,3 +91,80 @@ def test_torquestation_is_robot_bound_at_one_part_every_37_ticks(rhythm) -> None
     report = rhythm.report()
     assert "best steady state: 1 part every 37 ticks" in report
     assert "do_machine" in report
+
+
+# --------------------------------------------------------------------------- #
+# Steering by the rhythm                                                      #
+# --------------------------------------------------------------------------- #
+
+def _timed_run(rhythm, mode, ticks=400):
+    """Torquestation with every phase exactly as long as the workflow says,
+    pumped once per tick: the cell the timed plan was made for."""
+    from dataclasses import replace
+    from petri.engine import PetriEngine
+    from petri.net import Phase
+    from petri.scenarios import load_scenario, override_source_parts
+    from petri.scheduler import RoundRobin
+
+    safe, d = rhythm.safe, rhythm.safe.durations
+
+    def ticks_of(p):
+        dev = "gripper1" if p.command.device_id.startswith("$") else p.command.device_id
+        return d[f"{dev}.{p.command.name}"]
+
+    net = load_scenario(safe.path)
+    override_source_parts(net, 500)
+    net = replace(net, transitions={
+        tid: replace(t, static_phases=tuple(Phase(p.name, ticks_of(p)) for p in t.static_phases))
+        for tid, t in net.transitions.items()})
+    engine = PetriEngine(net, history=False)
+    engine.set_goal_override(mode != "goal table")
+    scheduler, delivered_at, fallbacks = RoundRobin(), [], 0
+    for tick in range(ticks):
+        enabled = engine.enabled_transitions()
+        if mode != "goal table":
+            enabled = safe.filter(engine, enabled)
+            best = rhythm.best_moves(engine, enabled) if mode == "throughput" else None
+            if best is None:
+                fallbacks += mode == "throughput"
+                enabled = safe.progress(engine, enabled)
+            else:
+                enabled = best
+        choice = scheduler.choose(enabled)
+        if choice:
+            engine.fire(choice[0].id, [tok.id for tok in choice[1]])
+        before = len(engine.net.places["output"].tokens)
+        engine.tick()
+        delivered_at += [tick] * (len(engine.net.places["output"].tokens) - before)
+    return delivered_at, fallbacks
+
+
+def test_steering_by_the_rhythm_delivers_what_the_model_promises(rhythm) -> None:
+    """Lead-in, then the first part 36 ticks into the 37-tick cycle, then
+    one every 37: exactly the model's schedule, never falling back."""
+    delivered_at, fallbacks = _timed_run(rhythm, "throughput")
+    lead_in, loop = rhythm.cycle()
+    first = len(lead_in) + next(i for i, (_, _, d) in enumerate(loop) if d)
+    assert fallbacks == 0
+    assert delivered_at == list(range(first, 400, len(loop)))
+
+
+def test_the_rhythm_beats_the_goal_table_and_next_delivery(rhythm) -> None:
+    throughput, _ = _timed_run(rhythm, "throughput")
+    goal_table, _ = _timed_run(rhythm, "goal table")
+    next_delivery, _ = _timed_run(rhythm, "next_delivery")
+    assert (len(throughput), len(goal_table), len(next_delivery)) == (9, 8, 6)
+
+
+def test_the_rhythm_stands_down_when_supply_runs_out(rhythm) -> None:
+    """Its steady state counts on endless supply: with the source empty the
+    plan says nothing, and draining the cell falls to next_delivery."""
+    from petri.engine import PetriEngine
+    from petri.scenarios import load_scenario
+
+    net = load_scenario(rhythm.safe.path)
+    for tok in list(net.places["source"].tokens):
+        net.places["source"].remove(tok)
+    engine = PetriEngine(net, history=False)
+    engine.set_goal_override(True)
+    assert rhythm.best_moves(engine, engine.enabled_transitions()) is None

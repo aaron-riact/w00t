@@ -35,6 +35,7 @@ import uuid
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .net import Phase
 from .safety import Key, Marking, SafeSet, _shape
+from .scheduler import EnabledEntry
 from .scenarios import load_scenario
 from .tokens import Token
 
@@ -139,6 +140,63 @@ class Rhythm:
         # sooner than a steady rhythm it gets there; policy: a best step.
         self.gain, self.bias, self.policy = _howard(self.steps)
         self.best = self.gain[self.start]
+
+    # ------------------------------------------------------------------ #
+    # Runtime                                                             #
+    # ------------------------------------------------------------------ #
+    def live_key(self, engine: PetriEngine) -> TimedKey:
+        """Where a live engine stands in the timed state space."""
+        marking = {pid: list(p.tokens) for pid, p in engine.net.places.items()}
+        running = tuple(
+            Running(i.transition_id, tuple(i.binding.items()), (), (), self._remaining(i))
+            for i in engine.instances.values() if i.state is InstanceState.RUNNING
+        )
+        return self.key((marking, running))
+
+    def _remaining(self, inst: TransitionInstance) -> int:
+        """Ticks left for a live instance: what is left of its current phase,
+        then every later phase in full. A timed phase counts down; a device
+        command's elapsed time is not known here, so its phase counts in full."""
+        durations = self.safe.durations or {}
+
+        def full(p: Phase) -> int:
+            if p.command is None:
+                return p.duration
+            return durations[f"{p.command.device_id}.{p.command.name}"]
+
+        now = inst.phases[inst.phase_index]
+        left = (inst.phase_remaining if now.command is None and inst.phase_remaining >= 0
+                else full(now))
+        return left + sum(full(p) for p in inst.phases[inst.phase_index + 1:])
+
+    def best_moves(self, engine: PetriEngine,
+                   allowed: List[EnabledEntry]) -> Optional[List[EnabledEntry]]:
+        """Of the allowed moves, those a best policy takes from where the cell
+        stands; [] when waiting is best. None when the plan does not apply:
+
+        * supply has run out — the rhythm is a steady state for endless
+          supply, and following it now fetches parts that do not exist, each
+          fetch undone by whatever drains the cell, forever;
+        * the cell stands somewhere the search never reached;
+        * no best move is possible right now.
+        """
+        if not engine.net.places[self.safe.source].tokens:
+            return None
+        k = self.live_key(engine)
+        if k not in self.steps:
+            return None
+        g, b = self.gain[k], self.bias[k]
+        best = {a for a, k2, r in self.steps[k]
+                if self.gain[k2] == g and r - g + self.bias[k2] == b}
+        out = []
+        for t, bindings in allowed:
+            kept = [(c, x) for c, x in bindings
+                    if (t.id, tuple(_shape(tok) for tok in c)) in best]
+            if kept:
+                out.append((t, kept))
+        if out:
+            return out
+        return [] if None in best else None
 
     def cycle(self) -> Tuple[List[Step], List[Step]]:
         """The best policy followed from the start: the steps that lead in,
