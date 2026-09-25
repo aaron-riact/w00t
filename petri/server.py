@@ -95,6 +95,7 @@ def create_app(
     goal_override: bool = False,
     parts: Optional[int] = None,
     phase_driver_factory: Optional[Callable[[str], Optional[PhaseDriver]]] = None,
+    workflow: Optional[str] = None,
 ) -> FastAPI:
     scenarios = list_scenarios()
     if scenario not in scenarios:
@@ -112,6 +113,7 @@ def create_app(
     app.state.session = Session(
         config, phase_driver=phase_driver, goal_override=goal_override,
         parts=parts, phase_driver_factory=phase_driver_factory,
+        workflow=workflow,
     )
 
     # ------------------------------------------------------------------ #

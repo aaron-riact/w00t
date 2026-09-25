@@ -7,6 +7,7 @@ import sys
 import yaml
 
 from .runtime import PhaseDriver, Session, SessionConfig
+from .safety import list_workflows
 from .scenarios import list_scenarios, load_scenario
 
 
@@ -110,6 +111,12 @@ def main() -> None:
              "goal label in the UI)",
     )
     parser.add_argument(
+        "--workflow", default=None, choices=sorted(list_workflows()), metavar="NAME",
+        help="hold back every move that would leave the workflow's safe set — "
+             "pump and operator alike; applies while the workflow's own net "
+             "runs (see python -m petri.safety NAME)",
+    )
+    parser.add_argument(
         "--list", action="store_true",
         help="print available scenarios and exit",
     )
@@ -152,6 +159,7 @@ def main() -> None:
         phase_driver_factory=phase_driver_factory,
         goal_override=args.no_goals,
         parts=args.parts,
+        workflow=args.workflow,
     )
     print(f"\n  petri ready → http://{args.host}:{args.port}  (scenario: {args.scenario})\n")
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
@@ -167,6 +175,7 @@ def _run_headless(args, scenarios, phase_driver_factory) -> int:
         parts=args.parts,
         phase_driver_factory=phase_driver_factory,
         stand_in_duration=0.0,
+        workflow=args.workflow,
     )
     print(f"\n  {args.scenario} · phases from {session.phase_driver.source_name}\n")
     asyncio.run(headless.run(session, max_steps=args.steps))

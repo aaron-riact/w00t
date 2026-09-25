@@ -1428,3 +1428,20 @@ def test_return_tokens_endpoint_resolves_a_failed_instance():
         assert [i for i in st["instances"] if i["id"] == iid] == []
         assert {p["id"]: len(p["tokens"]) for p in st["net"]["places"]} == before
         assert c.post(f"/api/return-tokens/{iid}").status_code == 400
+
+
+def test_a_held_move_is_a_409_that_says_why():
+    """Under --workflow the operator's fire goes through the same filter as
+    the pump: refused loudly, with the reason, before anything moves."""
+    from tests.test_runtime import _v1_semi_v2_done
+
+    app = create_app(scenario="torquestation_goals", goal_override=True,
+                     workflow="torquestation_routing")
+    _v1_semi_v2_done(app.state.session)
+    with TestClient(app) as c:
+        st = c.get("/api/state").json()
+        assert st["workflow"] == "torquestation_routing"
+        assert "do_machine" in st["held"]
+        r = c.post("/api/fire", json={"transition_id": "do_machine"})
+        assert r.status_code == 409
+        assert "would break never ?machine_v1.part.state=done" in r.text
