@@ -2865,3 +2865,48 @@ def test_a_failed_output_leaves_the_marking_untouched() -> None:
         eng.tick()
     assert f.net.places["p1"].tokens == []
     assert f.net.places["p2"].tokens == []
+
+
+# --------------------------------------------------------------------------- #
+# Capacity is an enabling rule, not a crash                                   #
+# --------------------------------------------------------------------------- #
+
+def _one_step_net(src_tokens: int = 1, *, dst_capacity=None) -> Flow:
+    f = Flow()
+    f.place("src"); f.place("dst", capacity=dst_capacity)
+    f.transition(
+        "work",
+        consume=[consume("src", "x")],
+        produce=[emit("dst", "x")],
+        static_phases=[Phase("run", 2)],
+    )
+    for _ in range(src_tokens):
+        f.net.places["src"].add(Token())
+    return f
+
+
+def test_capacity_counts_outputs_that_running_instances_will_deposit() -> None:
+    """Two firings into a capacity-1 place both saw it empty at fire time;
+    the second completion then raised OverflowError on every tick."""
+    f = _one_step_net(src_tokens=2, dst_capacity=1)
+    eng = PetriEngine(f.build())
+    eng.fire("work")
+    assert eng.enabled_transitions() == []  # dst's one slot is promised
+    eng.tick(); eng.tick()
+    assert len(f.net.places["dst"].tokens) == 1
+    assert eng.enabled_transitions() == []  # and now it is full
+
+
+def test_consuming_from_a_full_bounded_place_frees_its_slot() -> None:
+    """A transition that takes from and puts back into the same capacity-1
+    place (rework in a fixture) must stay enabled."""
+    f = Flow()
+    f.place("station", capacity=1)
+    f.transition("rework", consume=[consume("station", "x")],
+                 produce=[emit("station", "x")], static_phases=[Phase("run", 1)])
+    f.net.places["station"].add(Token())
+    eng = PetriEngine(f.build())
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["rework"]
+    eng.fire("rework")
+    eng.tick()
+    assert len(f.net.places["station"].tokens) == 1

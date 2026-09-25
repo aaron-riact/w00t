@@ -6,9 +6,11 @@ completion time. There are no callbacks: scenarios are pure data.
 """
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
 from itertools import product
+import math
 from types import MappingProxyType
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import uuid
@@ -152,25 +154,71 @@ class PetriEngine:
             return merge.tokens
         return self.net.places[place_id].tokens
 
-    def _consume_from_place(self, place_id: str, token: Token) -> str:
-        """Remove *token* from the owning place (resolving merges).
-
-        Returns the concrete place the token was removed from — for an arc
-        on a merge that is one of the merge's inputs, and it is where a
-        failure compensation must return the token.
-        """
+    def _home_of(self, place_id: str, token: Token) -> str:
+        """The concrete place holding *token* — for an arc on a merge, the
+        merge input it sits in; the merge itself is only a view."""
         merge = self.net.merges.get(place_id)
         if merge is None:
-            self.net.places[place_id].remove(token)
             return place_id
         for pid in merge.inputs:
-            p = self.net.places[pid]
-            if any(t.id == token.id for t in p.tokens):
-                p.remove(token)  # Place.remove also cleans merge view
+            if any(t.id == token.id for t in self.net.places[pid].tokens):
                 return pid
         raise RuntimeError(
             f"token {token.id} not found in any input of merge {place_id}"
         )
+
+    def _consume_from_place(self, place_id: str, token: Token) -> str:
+        """Remove *token* from the owning place (resolving merges).
+
+        Returns the concrete place the token was removed from — where a
+        failure compensation returns it.
+        """
+        pid = self._home_of(place_id, token)
+        self.net.places[pid].remove(token)  # Place.remove also cleans merge views
+        return pid
+
+    # ------------------------------------------------------------------ #
+    # Capacity                                                            #
+    # ------------------------------------------------------------------ #
+    def _live_outputs(
+        self, t: Transition, binding: Mapping[str, Token],
+    ) -> List[OutputArc]:
+        """The output arcs a binding will produce on — those whose guard holds."""
+        return [arc for arc in t.produce
+                if arc.guard is None or self._guard_matches(arc.guard, binding)]
+
+    def _room(self, place_id: str) -> float:
+        """Free slots in a place: capacity, less the tokens in it, less the
+        tokens running instances will deposit there on completion.
+
+        A running instance's outputs are promised the moment it fires, so a
+        part never finds its destination taken when it arrives."""
+        capacity = self.net.places[place_id].capacity
+        if capacity is None:
+            return math.inf
+        promised = sum(
+            1
+            for inst in self.instances.values()
+            if inst.state is InstanceState.RUNNING
+            for arc in self._live_outputs(
+                self.net.transitions[inst.transition_id], inst.binding)
+            if arc.place == place_id
+        )
+        return capacity - len(self.net.places[place_id].tokens) - promised
+
+    def _outputs_fit(
+        self, t: Transition, consumed: Sequence[Token],
+        binding: Mapping[str, Token],
+    ) -> bool:
+        """True if every bounded output place has room for this binding,
+        counting the slots its own consumption frees."""
+        need = Counter(arc.place for arc in self._live_outputs(t, binding)
+                       if self.net.places[arc.place].capacity is not None)
+        if not need:
+            return True
+        freed = Counter(self._home_of(arc.place, tok)
+                        for arc, tok in zip(t.consume, consumed))
+        return all(self._room(pid) + freed[pid] >= n for pid, n in need.items())
 
     def _merge_marking(self, merge_id: str) -> List[Dict[str, Any]]:
         """Tokens visible at a merge node, serialised."""
@@ -267,6 +315,8 @@ class PetriEngine:
             if not self._check_condition(t, merged):
                 continue
             if not t.guard(MappingProxyType(merged)):
+                continue
+            if not self._outputs_fit(t, tokens, merged):
                 continue
             results.append((tokens, merged))
         return results
@@ -692,8 +742,7 @@ class PetriEngine:
         # error leaves the marking untouched rather than half-produced.
         produced: List[Tuple[str, Token]] = [
             (arc.place, self._materialise(arc, inst.binding).at_age_zero(self.clock))
-            for arc in t.produce
-            if arc.guard is None or self._guard_matches(arc.guard, inst.binding)
+            for arc in self._live_outputs(t, inst.binding)
         ]
         for pid, tok in produced:
             self.net.places[pid].add(tok)
