@@ -113,6 +113,10 @@ class SafeSet:
             if merge.id in consumed:
                 consumed.update(merge.inputs)
         self.sinks = frozenset(net.places) - consumed
+        # One scratch engine, cleared and refilled for every state tried: the
+        # net never changes, so neither need its validated conditions.
+        self._engine = PetriEngine(self._net, history=False)
+        self._engine.set_goal_override(True)
         self.source = source        # the place modelled as never running dry
         if not net.places[source].tokens:
             raise ValueError(f"source {source!r} has no token to model supply with")
@@ -169,9 +173,9 @@ class SafeSet:
             if pid not in self.sinks:
                 for tok in marking.get(pid, ()):
                     place.add(tok)
-        engine = PetriEngine(self._net, history=False)
-        engine.set_goal_override(True)
-        return engine
+        self._engine.instances.clear()
+        self._engine.drain_events()
+        return self._engine
 
     def _marking(self) -> Marking:
         return {pid: list(p.tokens) for pid, p in self._net.places.items()}

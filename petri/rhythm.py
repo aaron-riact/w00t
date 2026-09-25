@@ -92,15 +92,13 @@ def _evaluate(steps: Dict[TimedKey, List[Step]], policy: Dict[TimedKey, int]) ->
             for u in reversed(loop[1:]):
                 w = succ[u][1]
                 gain[u], bias[u] = g, succ[u][2] - g + bias[w]
+            for u in loop:
+                state[u] = 2
             walk = walk[:walk.index(v)]
         for u in reversed(walk):             # trees run into what is known
             w = succ[u][1]
             gain[u], bias[u] = gain[w], succ[u][2] - gain[w] + bias[w]
-        for u in walk:
             state[u] = 2
-        for u in list(state):
-            if state[u] == 1:
-                state[u] = 2
     return gain, bias
 
 
@@ -129,6 +127,10 @@ class Rhythm:
             tid: replace(t, static_phases=(Phase("timed", safe.ticks[tid]),))
             for tid, t in net.transitions.items()
         })
+        # One scratch engine, cleared and refilled for every state tried: the
+        # net never changes, so neither need its validated conditions.
+        self._engine = PetriEngine(self._net, history=False)
+        self._engine.set_goal_override(True)
         start: TimedState = ({pid: list(p.tokens) for pid, p in net.places.items()}, ())
         self.start = self.key(start)
         # _examples: one concrete timed state per key, to draw or reload it.
@@ -187,8 +189,9 @@ class Rhythm:
             if pid not in self.safe.sinks:
                 for tok in marking.get(pid, ()):
                     place.add(tok)
-        engine = PetriEngine(self._net, history=False)
-        engine.set_goal_override(True)
+        engine = self._engine
+        engine.instances.clear()
+        engine.drain_events()
         for r in running:
             inst = TransitionInstance(
                 id=uuid.uuid4().hex[:8], transition_id=r.transition_id,
