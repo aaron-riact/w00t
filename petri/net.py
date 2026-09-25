@@ -434,6 +434,14 @@ class Transition:
             raise TypeError("Transition.static_phases is immutable")
         super().__setattr__(name, value)
 
+    def bound_vars(self) -> Set[str]:
+        """Every variable the consume arcs bind, unpacked roles included."""
+        names: Set[str] = set()
+        for a in self.consume:
+            names.add(a.bind)
+            names.update(a.unpack.values())
+        return names
+
     def _validate(self) -> None:
         bound: set[str] = set()
         for a in self.consume:

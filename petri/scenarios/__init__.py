@@ -139,23 +139,13 @@ def load_scenario(path: Path) -> PetriNet:
     return net
 
 
-def _bound_vars(t: Transition) -> Set[str]:
-    """Every variable a transition's consume arcs bind, unpacked roles too."""
-    names: Set[str] = set()
-    for arc in t.consume:
-        names.add(arc.bind)
-        if arc.unpack:
-            names.update(arc.unpack.values())
-    return names
-
-
 def _tokens_binding(net: PetriNet, t: Transition, var: str) -> Optional[List[Token]]:
     """Initial-marking tokens that could bind *var*, or None if it is unbound.
 
     An empty list means the variable is bound but its place starts empty —
     nothing to check from here.
     """
-    if var not in _bound_vars(t):
+    if var not in t.bound_vars():
         return None
     tokens: List[Token] = []
     for arc in t.consume:
@@ -193,7 +183,7 @@ def _check_var_resolves(net: PetriNet, t: Transition, var: str, where: str) -> N
     if candidates is None:
         raise ScenarioLoadError(
             f"{where} refers to ${var}, but the transition binds no variable "
-            f"{var!r} (binds: {sorted(_bound_vars(t))})"
+            f"{var!r} (binds: {sorted(t.bound_vars())})"
         )
     for tok in candidates:
         if not tok.data.get("device"):
@@ -236,7 +226,7 @@ def _validate_phase_devices(net: PetriNet) -> None:
             if candidates is None:
                 raise ScenarioLoadError(
                     f"{where} names device ${var}, but the transition binds no "
-                    f"variable {var!r} (binds: {sorted(_bound_vars(t))})"
+                    f"variable {var!r} (binds: {sorted(t.bound_vars())})"
                 )
             for tok in candidates:
                 device_id = tok.data.get("device")
