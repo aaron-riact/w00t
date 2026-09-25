@@ -196,6 +196,19 @@ during transit. A failed instance keeps its consumed tokens until the
 operator returns them; they then go back with their pre-fire ages
 preserved (no rewinding).
 
+## Deadlock avoidance (prototype)
+
+`petri.safety.SafeSet` searches a scenario's whole state space once, with
+part identity, supply, delivered parts and time forgotten, and marks each
+state **safe** if the cell can still reach a cycle that delivers parts.
+`SafeSet.filter(engine, enabled)` removes every binding that would lead
+out of the safe set, counting what running instances will still deposit.
+
+For `torquestation_goals` (goal table lifted, physics only) the search
+finds 306 states, 9 of them doomed — all one circular wait: both grippers
+hold semi parts while V2 holds a part. Not yet wired into the pump or UI;
+nets with `min_age` guards are refused.
+
 ## Multi-firing transitions
 
 A transition with N enabled bindings can have N concurrent firings
