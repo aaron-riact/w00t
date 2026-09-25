@@ -6,6 +6,12 @@ move again. It does not need to plan to completion to avoid that. It needs
 to know, of the state a move leads to, whether the cell can still keep
 producing from there — and refuse the move if not.
 
+`never` rules trim what the physics allows down to what is wanted: each is a
+global predicate (the grammar of a goal rule's `when`) naming states the
+cell must not enter. Rules remove states; the safe set is then computed on
+what remains, so a rule that strands the cell shows up as doomed states at
+setup, not as a stuck cell on the floor.
+
 That question has an exact answer, because the state space of a continual
 cell is finite once four things are forgotten:
 
@@ -58,7 +64,8 @@ def _shape(tok: Token) -> Hashable:
 class SafeSet:
     """The safe states of a scenario, computed once by exhaustive search."""
 
-    def __init__(self, path: Path, *, source: str = "source") -> None:
+    def __init__(self, path: Path, *, source: str = "source",
+                 never: Sequence[str] = ()) -> None:
         net = load_scenario(path)
         # Every transition completes the moment it fires: time is forgotten.
         self._net: PetriNet = replace(net, transitions={
@@ -79,8 +86,22 @@ class SafeSet:
 
         start = {pid: list(p.tokens) for pid, p in net.places.items()}
         self.start = self.key(start)
-        self.graph, self._delivering = self._explore(start)
-        self.safe = self._can_reach_a_delivering_cycle()
+        self.never = list(never)
+        self.graph, self._delivering, example = self._explore(start)
+        # Which rules each state breaks. A rule the start breaks is a
+        # contradiction in the setup, not a state to avoid.
+        self.broken: Dict[Key, List[str]] = {}
+        for k, marking in example.items():
+            engine = self._load(marking)
+            hit = [rule for rule in self.never if engine.holds(rule)]
+            if hit:
+                self.broken[k] = hit
+        if self.start in self.broken:
+            raise ValueError(f"the start state breaks {self.broken[self.start]}")
+        self.physics_safe = _can_reach_a_delivering_cycle(self.graph, self._delivering)
+        allowed = {k: {b for b in succs if b not in self.broken}
+                   for k, succs in self.graph.items() if k not in self.broken}
+        self.safe = _can_reach_a_delivering_cycle(allowed, self._delivering)
 
     # ------------------------------------------------------------------ #
     # The abstract state                                                  #
@@ -127,7 +148,8 @@ class SafeSet:
             out.append((after, any(after[s] for s in self.sinks)))
         return out
 
-    def _explore(self, start: Marking) -> Tuple[Dict[Key, Set[Key]], Set[Tuple[Key, Key]]]:
+    def _explore(self, start: Marking) -> Tuple[
+            Dict[Key, Set[Key]], Set[Tuple[Key, Key]], Dict[Key, Marking]]:
         graph: Dict[Key, Set[Key]] = {}
         delivering: Set[Tuple[Key, Key]] = set()
         example = {self.key(start): start}
@@ -145,24 +167,22 @@ class SafeSet:
                 if k2 not in example:
                     example[k2] = after
                     frontier.append(k2)
-        return graph, delivering
+        return graph, delivering, example
 
-    def _can_reach_a_delivering_cycle(self) -> Set[Key]:
-        component = _strongly_connected(self.graph)
-        productive = {component[a] for a, b in self._delivering
-                      if component[a] == component[b]}
-        safe = {k for k in self.graph if component[k] in productive}
-        preds: Dict[Key, List[Key]] = {k: [] for k in self.graph}
-        for a, succs in self.graph.items():
-            for b in succs:
-                preds[b].append(a)
-        frontier = list(safe)
-        while frontier:
-            for p in preds[frontier.pop()]:
-                if p not in safe:
-                    safe.add(p)
-                    frontier.append(p)
-        return safe
+    def report(self) -> str:
+        """What the physics allows, what each rule removes, what is left."""
+        lines = [f"{len(self.graph)} states the physics allows; "
+                 f"{len(self.graph) - len(self.physics_safe)} doomed by the physics alone"]
+        for rule in self.never:
+            n = sum(rule in hit for hit in self.broken.values())
+            lines.append(f"  never {rule}: removes {n} states")
+        kept = len(self.graph) - len(self.broken)
+        stranded = [k for k in self.graph
+                    if k not in self.broken and k in self.physics_safe and k not in self.safe]
+        lines.append(f"{kept} states left; {len(stranded)} of them doomed only by the rules")
+        lines.append("the start can keep producing" if self.start in self.safe
+                     else "THE START CANNOT KEEP PRODUCING under these rules")
+        return "\n".join(lines)
 
     # ------------------------------------------------------------------ #
     # Runtime                                                             #
@@ -210,6 +230,28 @@ class SafeSet:
             if kept:
                 out.append((t, kept))
         return out
+
+
+def _can_reach_a_delivering_cycle(
+    graph: Dict[Key, Set[Key]], delivering: Set[Tuple[Key, Key]],
+) -> Set[Key]:
+    """States of *graph* that can reach a strongly connected component with
+    a delivering edge inside it — the states that can produce forever."""
+    component = _strongly_connected(graph)
+    productive = {component[a] for a, b in delivering
+                  if a in component and b in component and component[a] == component[b]}
+    safe = {k for k in graph if component[k] in productive}
+    preds: Dict[Key, List[Key]] = {k: [] for k in graph}
+    for a, succs in graph.items():
+        for b in succs:
+            preds[b].append(a)
+    frontier = list(safe)
+    while frontier:
+        for p in preds[frontier.pop()]:
+            if p not in safe:
+                safe.add(p)
+                frontier.append(p)
+    return safe
 
 
 def _strongly_connected(graph: Dict[Key, Set[Key]]) -> Dict[Key, int]:

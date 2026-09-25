@@ -82,3 +82,63 @@ def test_a_net_with_dwell_guards_is_refused() -> None:
     """Token age is forgotten, so a min_age guard cannot be modelled."""
     with pytest.raises(ValueError, match="min_age"):
         SafeSet(list_scenarios()["wash_heavy"])
+
+
+# --------------------------------------------------------------------------- #
+# never rules: trim what the physics allows down to what is wanted            #
+# --------------------------------------------------------------------------- #
+
+ROUTING = [
+    "?machine_v1.part.state=done",                   # op2 belongs to V2
+    "?station.vise=V1, ?station.part.state=done",
+    "?station.vise=V2, ?station.part.state=raw",     # raw stock goes into V1
+    "?machine_v2.part.state=raw",
+]
+
+
+@pytest.fixture(scope="module")
+def routed() -> SafeSet:
+    return SafeSet(TORQUESTATION, never=ROUTING)
+
+
+def test_routing_rules_trim_the_physics_and_the_cell_still_produces(routed) -> None:
+    assert routed.start in routed.safe
+    assert routed.broken
+    assert not any(k in routed.safe for k in routed.broken)
+    assert "the start can keep producing" in routed.report()
+
+
+def test_the_report_names_states_doomed_only_by_the_rules(routed) -> None:
+    """Under the routing rules a third semi part strands the cell: V2's semi
+    needs machining, which would finish V1's semi in V1 — forbidden — so V1
+    must be emptied first, into the last free gripper: the gripper deadlock.
+    The physics alone could still finish that part in V1."""
+    stranded = [k for k in routed.graph if k not in routed.broken
+                and k in routed.physics_safe and k not in routed.safe]
+    assert stranded
+    for key in stranded:
+        semis = sum(repr(toks).count("'semi'") for _, toks in key)
+        assert semis == 3
+    assert f"{len(stranded)} of them doomed only by the rules" in routed.report()
+
+
+def test_with_rules_the_filter_keeps_the_cell_inside_them(routed) -> None:
+    engine = _run(routed, 9, filtered=True)
+    assert routed.is_safe(engine)
+    assert engine.net.places["output"].tokens
+
+
+def test_a_rule_that_blocks_delivery_is_reported_not_hidden() -> None:
+    s = SafeSet(TORQUESTATION, never=["holding"])   # no part may be held
+    assert s.start not in s.safe
+    assert "CANNOT KEEP PRODUCING" in s.report()
+
+
+def test_a_rule_the_start_breaks_is_a_setup_error() -> None:
+    with pytest.raises(ValueError, match="start state breaks"):
+        SafeSet(TORQUESTATION, never=["?station.vise=V1"])
+
+
+def test_a_rule_naming_nothing_real_is_refused() -> None:
+    with pytest.raises(ValueError, match="unknown place 'staton'"):
+        SafeSet(TORQUESTATION, never=["?staton.vise"])
