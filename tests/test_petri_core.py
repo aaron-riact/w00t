@@ -947,9 +947,10 @@ def test_phase_serializes_command_in_to_dict() -> None:
     assert "command" not in plain_t.to_dict()["phases"][0]
 
 
-def test_fail_returns_a_merge_consumed_token_to_its_input_place() -> None:
-    """Failure compensation must return a token consumed through a merge to
-    the concrete input place it came from — the merge is only a view."""
+def test_return_tokens_puts_a_merge_consumed_token_in_its_input_place() -> None:
+    """Returning a failed instance's tokens must put a token consumed through
+    a merge back in the concrete input place it came from — the merge is
+    only a view."""
     f = Flow()
     f.place("a"); f.place("b"); f.place("dst")
     f.net.add_merge(MergeNode("m", inputs=("a", "b")))
@@ -966,6 +967,7 @@ def test_fail_returns_a_merge_consumed_token_to_its_input_place() -> None:
     assert len(f.net.places["b"].tokens) == 0
     eng.fail(inst.id, "device refused")
     assert inst.state.value == "failed"
+    eng.return_tokens(inst.id)
     assert [t.id for t in f.net.places["b"].tokens] == [tok.id]
     assert len(f.net.places["a"].tokens) == 0
     assert [t.id for t in f.net.merges["m"].tokens] == [tok.id]
@@ -2910,3 +2912,63 @@ def test_consuming_from_a_full_bounded_place_frees_its_slot() -> None:
     eng.fire("rework")
     eng.tick()
     assert len(f.net.places["station"].tokens) == 1
+
+
+# --------------------------------------------------------------------------- #
+# Failure: a failed instance holds its tokens until the operator decides      #
+# --------------------------------------------------------------------------- #
+
+def test_a_failed_instance_holds_its_tokens_so_it_cannot_refire() -> None:
+    """After a failed command nobody knows where the part is. Handing its
+    token back would assert it never moved — and re-enable the transition,
+    so an Auto pump retried the failure every tick, forever."""
+    f = _one_step_net()
+    eng = PetriEngine(f.build())
+    inst = eng.fire("work")
+    eng.fail(inst.id, "collision")
+    assert f.net.places["src"].tokens == []
+    assert eng.enabled_transitions() == []
+    assert eng.instances[inst.id].state.value == "failed"
+
+
+def test_return_tokens_restores_the_marking_and_resolves_the_instance() -> None:
+    f = _one_step_net()
+    tok = f.net.places["src"].tokens[0]
+    eng = PetriEngine(f.build())
+    inst = eng.fire("work")
+    eng.fail(inst.id, "collision")
+    eng.return_tokens(inst.id)
+    assert [t.id for t in f.net.places["src"].tokens] == [tok.id]
+    assert inst.id not in eng.instances
+    assert eng.events[-1].type == "tokens_returned"
+    assert [t.id for t, _ in eng.enabled_transitions()] == ["work"]
+
+
+def test_return_tokens_refuses_an_instance_that_has_not_failed() -> None:
+    f = _one_step_net()
+    eng = PetriEngine(f.build())
+    inst = eng.fire("work")
+    with pytest.raises(RuntimeError, match="has not failed"):
+        eng.return_tokens(inst.id)
+    assert inst.state.value == "running"
+
+
+def test_return_tokens_is_all_or_nothing_when_a_place_has_filled() -> None:
+    """The place a token came from may have filled up while the failed
+    instance held it. Returning must refuse before any token moves."""
+    f = Flow()
+    f.place("slot", capacity=1); f.place("other"); f.place("dst")
+    f.transition("take", consume=[consume("slot", "x")],
+                 produce=[emit("dst", "x")], static_phases=[Phase("run", 2)])
+    f.transition("refill", consume=[consume("other", "y")],
+                 produce=[emit("slot", "y")], static_phases=[Phase("run", 0)])
+    f.net.places["slot"].add(Token())
+    f.net.places["other"].add(Token())
+    eng = PetriEngine(f.build())
+    taken = eng.fire("take")
+    eng.fail(taken.id, "dropped")
+    eng.fire("refill")                      # the slot is full again
+    with pytest.raises(RuntimeError, match="no room"):
+        eng.return_tokens(taken.id)
+    assert len(f.net.places["slot"].tokens) == 1
+    assert taken.id in eng.instances

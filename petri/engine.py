@@ -66,7 +66,7 @@ class TransitionInstance:
     binding: Dict[str, Token]
     consumed: List[Token]
     # The concrete place each consumed token came from (a merge arc resolves
-    # to one of its inputs) — where a failure compensation returns it.
+    # to one of its inputs) — where `return_tokens` puts it back.
     consumed_from: List[str] = field(default_factory=list)
     state: InstanceState = InstanceState.RUNNING
     phases: Tuple[Phase, ...] = ()
@@ -170,8 +170,8 @@ class PetriEngine:
     def _consume_from_place(self, place_id: str, token: Token) -> str:
         """Remove *token* from the owning place (resolving merges).
 
-        Returns the concrete place the token was removed from — where a
-        failure compensation returns it.
+        Returns the concrete place the token was removed from — where
+        `return_tokens` puts it back.
         """
         pid = self._home_of(place_id, token)
         self.net.places[pid].remove(token)  # Place.remove also cleans merge views
@@ -689,21 +689,50 @@ class PetriEngine:
     # Failure                                                            #
     # ------------------------------------------------------------------ #
     def fail(self, instance_id: str, reason: str) -> None:
+        """Mark a running instance failed. It keeps what it consumed.
+
+        After a failed command the engine cannot know where the part really
+        is — an earlier command phase may already have moved it — so it
+        asserts nothing: the tokens stay with the instance, the transition
+        cannot fire again on them, and the resources it leased stay leased.
+        The operator adjudicates (`return_tokens`).
+        """
         inst = self.instances[instance_id]
         if inst.state is not InstanceState.RUNNING:
-            # A DONE instance already produced its outputs; compensating it
-            # would duplicate the consumed tokens back into the marking.
             raise RuntimeError(f"instance '{instance_id}' is not running")
         inst.state = InstanceState.FAILED
         inst.error = reason
         inst.finished_at = self.clock
-        # Compensate: return consumed tokens to the places they came from.
-        for pid, tok in zip(inst.consumed_from, inst.consumed):
-            self.net.places[pid].add(tok)
         self._record_event(Event(
             type="transition_failed",
             t=self.clock,
             payload={"instance_id": inst.id, "reason": reason},
+        ))
+
+    def return_tokens(self, instance_id: str) -> None:
+        """The operator's verdict on a failure: the cell is as it was.
+
+        Puts the failed instance's consumed tokens back in the places they
+        came from, with their pre-fire ages, and resolves the instance — it
+        leaves the live set; the event log keeps its record. All or nothing:
+        a place that has filled up since refuses before any token moves.
+        """
+        inst = self.instances[instance_id]
+        if inst.state is not InstanceState.FAILED:
+            raise RuntimeError(f"instance '{instance_id}' has not failed")
+        for pid, n in Counter(inst.consumed_from).items():
+            if self._room(pid) < n:
+                raise RuntimeError(
+                    f"place '{pid}' has no room to take back the tokens of "
+                    f"instance '{instance_id}'"
+                )
+        for pid, tok in zip(inst.consumed_from, inst.consumed):
+            self.net.places[pid].add(tok)
+        del self.instances[inst.id]
+        self._record_event(Event(
+            type="tokens_returned",
+            t=self.clock,
+            payload={"instance_id": inst.id, "transition_id": inst.transition_id},
         ))
 
     # ------------------------------------------------------------------ #
@@ -752,7 +781,8 @@ class PetriEngine:
         # marking and its record is the transition_completed event. Keeping
         # it would grow `instances` — and every tick, dispatch scan, frame
         # and snapshot over it — for the life of the run. FAILED instances
-        # stay: an unresolved condition the operator must still see.
+        # stay until the operator resolves them (`return_tokens`): they
+        # still hold what they consumed.
         del self.instances[inst.id]
         self._record_event(Event(
             type="transition_completed",

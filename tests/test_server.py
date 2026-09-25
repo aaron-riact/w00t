@@ -1113,7 +1113,9 @@ def test_device_monitor_fails_phase_when_command_refused():
     inst = asyncio.run(run())
     assert inst.state.value == "failed"
     assert "chuck" in inst.error
-    # failed instance compensates its consumed token back to place "a"
+    # The failed instance holds its token until the operator returns it.
+    assert len(session.engine.net.places["a"].tokens) == 0
+    session.engine.return_tokens(inst.id)
     assert len(session.engine.net.places["a"].tokens) == 1
 
 

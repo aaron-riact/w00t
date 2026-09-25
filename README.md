@@ -191,8 +191,9 @@ consume:
 
 Aging applies only to the outer token. Composite parts inside a
 composite are not aged while travelling — they are not in any place
-during transit. Failed instances return their consumed tokens with
-their pre-fire ages preserved (no rewinding).
+during transit. A failed instance keeps its consumed tokens until the
+operator returns them; they then go back with their pre-fire ages
+preserved (no rewinding).
 
 ## Multi-firing transitions
 

@@ -366,3 +366,44 @@ def test_headless_cli_exits_clean(scenario):
     assert r.returncode == 0, r.stderr
     assert "transition_completed" in r.stdout
     assert "8000" not in r.stdout          # no server was started
+
+
+def test_auto_does_not_retry_a_failed_command_every_tick(tmp_path):
+    """A failed instance keeps its tokens, so the pump cannot fire the same
+    transition again on them. Before, the tokens went straight back and Auto
+    re-fired the failure on every tick — one more FAILED instance per tick,
+    and the pump never went idle."""
+    from device.base import DeviceRegistry
+    from device.mock import MockDevice
+    from petri.runtime import PhaseDriver, Session, SessionConfig, pump_loop
+
+    scenario = tmp_path / "refuse.yaml"
+    scenario.write_text(
+        "devices: {arm: [moveL]}\n"
+        "places: {a: {}, b: {}}\n"
+        "transitions:\n"
+        "  t:\n"
+        "    consume: [{place: a, bind: x}]\n"
+        "    produce: [{place: b, ref: x}]\n"
+        "    phases: [{command: {device: arm, name: moveL}}]\n"
+        "marking: {a: [{label: P1}]}\n"
+    )
+
+    class Refusing(PhaseDriver):
+        def __init__(self):
+            self.registry = DeviceRegistry()
+            self.registry.register(MockDevice(
+                "arm", {"moveL"}, duration=0.001, faults={"moveL": "collision"}))
+
+    async def run():
+        session = Session(SessionConfig({"refuse": scenario}, "refuse"),
+                          phase_driver=Refusing())
+        session.running = True
+        session.tick_ms = 5
+        await pump_loop(session, max_steps=100)
+        return session
+
+    session = asyncio.run(run())
+    states = [i.state.value for i in session.engine.instances.values()]
+    assert states == ["failed"]
+    assert session.engine.clock < 100      # went idle, did not hit max_steps
