@@ -142,3 +142,41 @@ def test_a_rule_the_start_breaks_is_a_setup_error() -> None:
 def test_a_rule_naming_nothing_real_is_refused() -> None:
     with pytest.raises(ValueError, match="unknown place 'staton'"):
         SafeSet(TORQUESTATION, never=["?staton.vise"])
+
+
+# --------------------------------------------------------------------------- #
+# Workflow files: rules kept apart from the nets they trim                    #
+# --------------------------------------------------------------------------- #
+
+def test_every_shipped_workflow_loads_and_can_keep_producing() -> None:
+    from petri.safety import list_workflows, load_workflow
+
+    for name, path in list_workflows().items():
+        safe = load_workflow(path)
+        assert safe.start in safe.safe, name
+
+
+def test_the_routing_workflow_is_the_routing_rules(routed) -> None:
+    from petri.safety import list_workflows, load_workflow
+
+    safe = load_workflow(list_workflows()["torquestation_routing"])
+    assert safe.never == ROUTING
+    assert safe.report() == routed.report()
+
+
+def test_a_workflow_with_an_unknown_key_is_refused(tmp_path) -> None:
+    from petri.safety import load_workflow
+
+    path = tmp_path / "w.yaml"
+    path.write_text("net: torquestation_goals\nnevr: ['holding']\n")
+    with pytest.raises(ValueError, match="unknown keys \\['nevr'\\]"):
+        load_workflow(path)
+
+
+def test_the_command_prints_the_report(capsys) -> None:
+    from petri.safety import main
+
+    main(["torquestation_routing"])
+    out = capsys.readouterr().out
+    assert "306 states the physics allows" in out
+    assert "the start can keep producing" in out

@@ -1,0 +1,12 @@
+# A workflow trims a net's physics down to what is wanted. The net itself
+# is untouched: this file only names it.
+net: torquestation_goals
+description: |
+  Raw stock is machined first in V1, then in V2. The physics lets a raw
+  part into either vise and lets the CNC cut whatever it holds; these
+  rules keep every part on its route.
+never:
+  - "?machine_v1.part.state=done"                 # op2 belongs to V2
+  - "?station.vise=V1, ?station.part.state=done"
+  - "?station.vise=V2, ?station.part.state=raw"   # raw stock goes into V1
+  - "?machine_v2.part.state=raw"

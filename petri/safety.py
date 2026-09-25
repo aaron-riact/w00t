@@ -36,18 +36,26 @@ refused — the controller waits for the completion instead.
 """
 from __future__ import annotations
 
+import argparse
 from dataclasses import replace
 from pathlib import Path
-from typing import Dict, Hashable, List, Sequence, Set, Tuple
+from typing import Dict, Hashable, List, Optional, Sequence, Set, Tuple
+
+import yaml
 
 from .engine import PetriEngine
 from .net import PetriNet, Phase
-from .scenarios import load_scenario
+from .scenarios import list_scenarios, load_scenario
 from .scheduler import EnabledEntry
 from .tokens import ResourceToken, Token
 
 Marking = Dict[str, List[Token]]
 Key = Tuple[Hashable, ...]
+
+# Workflows live apart from nets: a workflow names the net it trims, so no
+# scenario file changes and nothing that runs a scenario ever reads one.
+WORKFLOW_DIR = Path(__file__).parent / "workflows"
+WORKFLOW_KEYS = {"net", "description", "never"}
 
 
 def _shape(tok: Token) -> Hashable:
@@ -232,6 +240,36 @@ class SafeSet:
         return out
 
 
+def list_workflows(directory: Path = WORKFLOW_DIR) -> Dict[str, Path]:
+    return {p.stem: p for p in sorted(directory.glob("*.yaml"))}
+
+
+def load_workflow(path: Path) -> SafeSet:
+    """The safe set of the net a workflow names, trimmed by its rules."""
+    raw = yaml.safe_load(path.read_text()) or {}
+    unknown = set(raw) - WORKFLOW_KEYS
+    if unknown:
+        raise ValueError(f"{path.name}: unknown keys {sorted(unknown)} "
+                         f"(known: {sorted(WORKFLOW_KEYS)})")
+    scenarios = list_scenarios()
+    if raw.get("net") not in scenarios:
+        raise ValueError(f"{path.name}: net {raw.get('net')!r} is not a scenario "
+                         f"(known: {sorted(scenarios)})")
+    return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []])
+
+
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    """`python -m petri.safety NAME` — print a workflow's or a net's report."""
+    workflows, scenarios = list_workflows(), list_scenarios()
+    parser = argparse.ArgumentParser(prog="python -m petri.safety")
+    parser.add_argument("name", choices=sorted({*workflows, *scenarios}),
+                        metavar="NAME", help="a workflow, or a net for its physics alone")
+    name = parser.parse_args(argv).name
+    safe = (load_workflow(workflows[name]) if name in workflows
+            else SafeSet(scenarios[name]))
+    print(safe.report())
+
+
 def _can_reach_a_delivering_cycle(
     graph: Dict[Key, Set[Key]], delivering: Set[Tuple[Key, Key]],
 ) -> Set[Key]:
@@ -293,3 +331,6 @@ def _strongly_connected(graph: Dict[Key, Set[Key]]) -> Dict[Key, int]:
                             break
                     components += 1
     return component
+
+if __name__ == "__main__":
+    main()

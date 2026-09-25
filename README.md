@@ -209,6 +209,14 @@ finds 306 states, 9 of them doomed — all one circular wait: both grippers
 hold semi parts while V2 holds a part. Not yet wired into the pump or UI;
 nets with `min_age` guards are refused.
 
+A **workflow** (`petri/workflows/*.yaml`) trims a net's physics down to
+what is wanted, without touching the net: it names the net and lists
+`never:` rules — global predicates in the goal-rule grammar.
+
+```bash
+python -m petri.safety torquestation_routing   # what each rule removes
+```
+
 ## Multi-firing transitions
 
 A transition with N enabled bindings can have N concurrent firings
