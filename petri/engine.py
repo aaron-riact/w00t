@@ -688,13 +688,15 @@ class PetriEngine:
 
     def _complete(self, inst: TransitionInstance) -> None:
         t = self.net.transitions[inst.transition_id]
-        produced: List[Tuple[str, Token]] = []
-        for arc in t.produce:
-            if arc.guard is not None and not self._guard_matches(arc.guard, inst.binding):
-                continue  # guard predicate not satisfied — skip this arc
-            tok = self._materialise(arc, inst.binding).at_age_zero(self.clock)
-            self.net.places[arc.place].add(tok)
-            produced.append((arc.place, tok))
+        # Build every output before depositing any, so a materialisation
+        # error leaves the marking untouched rather than half-produced.
+        produced: List[Tuple[str, Token]] = [
+            (arc.place, self._materialise(arc, inst.binding).at_age_zero(self.clock))
+            for arc in t.produce
+            if arc.guard is None or self._guard_matches(arc.guard, inst.binding)
+        ]
+        for pid, tok in produced:
+            self.net.places[pid].add(tok)
         inst.state = InstanceState.DONE
         inst.finished_at = self.clock
         # A done instance is history, not state: its outputs are in the

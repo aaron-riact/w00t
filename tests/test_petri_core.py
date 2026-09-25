@@ -2840,3 +2840,28 @@ def test_bind_rejects_an_unresolvable_arg_reference() -> None:
                                                      {"tcp": "$gripper"}))
     with pytest.raises(ValueError, match="binds no variable 'gripper'"):
         phase.bind({})
+
+
+# --------------------------------------------------------------------------- #
+# Completion is all or nothing                                                #
+# --------------------------------------------------------------------------- #
+
+def test_a_failed_output_leaves_the_marking_untouched() -> None:
+    """Completion builds every output before depositing any: a missing
+    optional part raised half-way and left the first output produced."""
+    f = Flow()
+    f.place("src"); f.place("p1"); f.place("p2")
+    f.net.add_transition(Transition(
+        "split",
+        consume=[InputArc("src", "x", unpack={"part": "part"},
+                          optional_roles={"part"})],
+        produce=[OutputArc("p1", Ref("x")), OutputArc("p2", Ref("x.part"))],
+        static_phases=(Phase("run", 1),),
+    ))
+    f.net.places["src"].add(Token())         # no `part` inside
+    eng = PetriEngine(f.build())
+    eng.fire("split")
+    with pytest.raises(KeyError):
+        eng.tick()
+    assert f.net.places["p1"].tokens == []
+    assert f.net.places["p2"].tokens == []
