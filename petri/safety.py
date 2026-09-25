@@ -99,6 +99,7 @@ class SafeSet:
         # workflow declares no durations and nothing timed is asked of it.
         self.ticks: Optional[Dict[str, int]] = (
             None if durations is None else _transition_ticks(net, durations))
+        self.path = path
         self.scenario = path.stem   # the scenario id this is the analysis of
         # Every transition completes the moment it fires: time is forgotten.
         self._net: PetriNet = replace(net, transitions={
@@ -112,10 +113,10 @@ class SafeSet:
             if merge.id in consumed:
                 consumed.update(merge.inputs)
         self.sinks = frozenset(net.places) - consumed
-        self._source = source
+        self.source = source        # the place modelled as never running dry
         if not net.places[source].tokens:
             raise ValueError(f"source {source!r} has no token to model supply with")
-        self._raw = net.places[source].tokens[0]
+        self.raw = net.places[source].tokens[0]   # what supply hands out
 
         start = {pid: list(p.tokens) for pid, p in net.places.items()}
         self.start = self.key(start)
@@ -151,7 +152,7 @@ class SafeSet:
         return tuple(sorted(
             (pid, tuple(sorted(_shape(t) for t in toks)))
             for pid, toks in marking.items()
-            if pid not in self.sinks and pid != self._source
+            if pid not in self.sinks and pid != self.source
         ))
 
     def describe(self, key: Key) -> str:
@@ -183,7 +184,7 @@ class SafeSet:
         whether it delivered."""
         # Supply never runs dry: one fresh raw part, the same for every
         # firing tried from this state so token ids stay stable across reloads.
-        marking = {**marking, self._source: [Token(kind=self._raw.kind, data=self._raw.data)]}
+        marking = {**marking, self.source: [Token(kind=self.raw.kind, data=self.raw.data)]}
         choices = [(t.id, [tok.id for tok in consumed])
                    for t, bindings in self._load(marking).enabled_transitions()
                    for consumed, _ in bindings]
@@ -308,8 +309,8 @@ class SafeSet:
         and whether it delivers; None if it is only enabled until then."""
         marking = self._projected(engine)
         # Supply is not part of the state: load only what this firing takes.
-        source = marking[self._source]
-        marking[self._source] = [t for t in source if t.id in token_ids] or source[:1]
+        source = marking[self.source]
+        marking[self.source] = [t for t in source if t.id in token_ids] or source[:1]
         scratch = self._load(marking)
         try:
             scratch.fire(transition_id, list(token_ids))
