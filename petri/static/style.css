@@ -175,6 +175,7 @@ body {
 .firelist li.enabled { border-color: var(--ok); }
 .firelist li.running { border-color: var(--info); }
 .firelist li.manual  { border-color: var(--warn); }
+.firelist li.failed  { border-color: var(--danger); }
 .firelist .label   { color: var(--text); font-weight: 600; }
 .firelist .meta    { color: var(--muted); font-size: 11px; }
 .firelist .actions { display: flex; gap: 4px; align-items: center; }

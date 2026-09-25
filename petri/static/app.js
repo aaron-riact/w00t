@@ -73,6 +73,7 @@ const api = {
   goalOverride:(on)            => _post("/api/goal-override", { goal_override: on }),
   layout:   (layouts)          => _post("/api/layout", { layouts }),
   complete: (instance_id)      => _post(`/api/complete-phase/${encodeURIComponent(instance_id)}`),
+  returnTokens:(instance_id)   => _post(`/api/return-tokens/${encodeURIComponent(instance_id)}`),
   history:  (seq)              => fetch(`/api/history/${seq}`).then(r => r.json()),
   events:   ()                 => fetch("/api/events").then(r => r.json()),
   scenarios:()                 => fetch("/api/scenarios").then(r => r.json()),
@@ -1254,11 +1255,25 @@ function updateRunningItem(li, inst, s) {
       ? `${escapeHTML(inst.phase_name)} ${pct}%`
       : `${escapeHTML(inst.phase_name)} ${inst.phase_elapsed}/${inst.phase_duration}`;
   const totalText = `${inst.total_elapsed}/${inst.total_duration}`;
-  li.className = "running" + (isManual ? " manual" : "");
   li.querySelector(".label").textContent = t?.label || inst.transition_id;
+  const btn = li.querySelector("button");
+  if (inst.state === "failed") {
+    // Holds its consumed tokens until the operator says the cell is as it
+    // was. The verdict is the operator's; the row only offers it.
+    li.className = "failed";
+    li.querySelector(".meta").textContent = `failed at ${inst.phase_name} · ${inst.error || ""}`;
+    btn.textContent = "Return tokens";
+    btn.dataset.action = "return";
+    delete btn.dataset.deviceOwned;
+    btn.disabled = !canAct();
+    btn.className = "btn small";
+    li.querySelector(".bar").style.width = "0%";
+    return;
+  }
+  btn.dataset.action = "complete";
+  li.className = "running" + (isManual ? " manual" : "");
   li.querySelector(".meta").textContent =
     `total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}`;
-  const btn = li.querySelector("button");
   if (inst.phase_command) {
     // The device owns this phase's completion; the row's button is a
     // status, not a control. Marked so _updateButtonStates keeps it
@@ -1584,8 +1599,8 @@ function renderDetails(s) {
   } else if (sel.kind === "transition") {
     const t = s.net.transitions.find(t => t.id === sel.id);
     if (!t) return;
-    const inst = (s.instances || []).find(
-      i => i.transition_id === t.id && i.state === "running");
+    const insts = (s.instances || []).filter(i => i.transition_id === t.id);
+    const inst = insts.find(i => i.state === "running") || insts[0];
     title.textContent = `Transition — ${t.label}`;
     body.innerHTML =
       `<dl>` +
@@ -1594,10 +1609,15 @@ function renderDetails(s) {
       `</dl>` +
       phaseStripHtml(t, inst, s) +
       (inst && inst.phase_command ? deviceCardHtml(s, inst) : "");
-    if (inst && instManual(inst)) {
+    const failed = inst && inst.state === "failed";
+    if (failed && !inst.phase_command) {
+      body.insertAdjacentHTML("beforeend", `<div class="device-error">${escapeHTML(inst.error || "failed")}</div>`);
+    }
+    if (inst && (failed || instManual(inst))) {
       const btn = document.createElement("button");
-      btn.className = "btn small primary"; btn.textContent = "Confirm phase ✓";
-      btn.dataset.action = "complete"; btn.dataset.iid = inst.id;
+      btn.className = failed ? "btn small" : "btn small primary";
+      btn.textContent = failed ? "Return tokens" : "Confirm phase ✓";
+      btn.dataset.action = failed ? "return" : "complete"; btn.dataset.iid = inst.id;
       btn.disabled = !canAct();
       const wrap = document.createElement("div"); wrap.className = "actions";
       wrap.appendChild(btn);
@@ -1998,7 +2018,8 @@ async function init() {
     if (!btn) return;
     if (!canAct()) { flash(state._sseConnected ? "Viewing history — go live to act" : "Not connected"); return; }
     const call = { fire: () => api.fire(btn.dataset.tid),
-                   complete: () => api.complete(btn.dataset.iid) }[btn.dataset.action];
+                   complete: () => api.complete(btn.dataset.iid),
+                   return: () => api.returnTokens(btn.dataset.iid) }[btn.dataset.action];
     if (call) call().catch(e => flash(e.message, "warn"));
   }
   $("transitionList").addEventListener("click", onInstanceAction);
