@@ -158,7 +158,8 @@ def create_app(
         session: Session = app.state.session
         if session.safety is None:
             raise HTTPException(404, "no workflow applies to this scenario")
-        return {"workflow": session.workflow, **session.safety.summary()}
+        rhythm = session.rhythm.summary() if session.rhythm is not None else None
+        return {"workflow": session.workflow, **session.safety.summary(), "rhythm": rhythm}
 
     # ------------------------------------------------------------------ #
     # Server-Sent Events stream                                          #

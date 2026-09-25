@@ -168,3 +168,15 @@ def test_the_rhythm_stands_down_when_supply_runs_out(rhythm) -> None:
     engine = PetriEngine(net, history=False)
     engine.set_goal_override(True)
     assert rhythm.best_moves(engine, engine.enabled_transitions()) is None
+
+
+def test_the_rhythm_summary_steps_through_one_cycle(rhythm) -> None:
+    summary = rhythm.summary()
+    assert (summary["parts"], summary["ticks"], summary["lead_in"]) == (1, 37, 50)
+    moves = [(e["tick"], e["move"]) for e in summary["cycle"]]
+    assert (31, "do_machine") in moves and (32, "place_done") in moves
+    # The tick after the machine starts, it is still cutting while the robot
+    # takes the done part to the output: the frame shows both.
+    frame = next(e["example"] for e in summary["cycle"] if e["move"] == "place_done")
+    assert [i["transition_id"] for i in frame["instances"]] == ["do_machine"]
+    assert frame["description"].startswith("+32 of 37: place_done — ")

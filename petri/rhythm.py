@@ -201,6 +201,11 @@ class Rhythm:
     def cycle(self) -> Tuple[List[Step], List[Step]]:
         """The best policy followed from the start: the steps that lead in,
         then the steps of the cycle it settles into — the cell's rhythm."""
+        lead_in, loop, _ = self._walk()
+        return lead_in, loop
+
+    def _walk(self) -> Tuple[List[Step], List[Step], TimedKey]:
+        """cycle(), plus the state the cycle starts from."""
         seen: Dict[TimedKey, int] = {}
         path: List[Step] = []
         k = self.start
@@ -209,7 +214,34 @@ class Rhythm:
             step = self.steps[k][self.policy[k]]
             path.append(step)
             k = step[1]
-        return path[:seen[k]], path[seen[k]:]
+        return path[:seen[k]], path[seen[k]:], k
+
+    def summary(self) -> Dict[str, object]:
+        """The rhythm as data: its rate, and each move of one cycle with a
+        frame of the cell as it stands at that tick — running instances too."""
+        lead_in, loop, k = self._walk()
+        cycle = []
+        for tick, (action, after, delivered) in enumerate(loop):
+            if action is not None or delivered:
+                what = action[0] if action else f"part delivered"
+                frame = self.frame(k)
+                frame["description"] = f"+{tick} of {len(loop)}: {what} — {frame['description']}"
+                cycle.append({"tick": tick, "move": action[0] if action else None,
+                              "delivered": delivered, "example": frame})
+            k = after
+        return {"parts": sum(d for _, _, d in loop), "ticks": len(loop),
+                "lead_in": len(lead_in), "cycle": cycle}
+
+    def frame(self, key: TimedKey) -> Dict[str, object]:
+        """A timed state shaped like a history frame — its running instances
+        included, so the canvas shows what is under way at that tick."""
+        snap = self._load(self._examples[key]).snapshot()
+        marking = {p["id"]: [{**t, "age": 0} for t in p["tokens"]]
+                   for p in snap["net"]["places"]}
+        marking.update(snap["merge_marking"])
+        return {"tick": 0, "marking": marking, "enabled": snap["enabled"],
+                "instances": snap["instances"], "held": {},
+                "description": self.safe.describe(key[0])}
 
     def report(self) -> str:
         lead_in, loop = self.cycle()

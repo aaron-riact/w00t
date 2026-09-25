@@ -1464,3 +1464,11 @@ def test_the_workflows_written_for_a_net_are_listed():
         assert c.get("/api/workflows").json() == {
             "scenario": "torquestation_goals", "workflows": ["torquestation_routing"]}
         assert c.get("/api/workflows?scenario=machine_tending").json()["workflows"] == []
+
+
+def test_the_safety_report_carries_the_rhythm_when_throughput_is_preferred():
+    app = create_app(scenario="torquestation_goals", workflow="torquestation_routing")
+    with TestClient(app) as c:
+        rhythm = c.get("/api/safety").json()["rhythm"]
+        assert (rhythm["parts"], rhythm["ticks"]) == (1, 37)
+        assert all("marking" in e["example"] for e in rhythm["cycle"])
