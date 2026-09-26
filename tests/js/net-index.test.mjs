@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import {
-  nodeOf, nodeIndex, markingFor, macroChildIds, macroOf, isArcHidden,
+  nodeOf, nodeIndex, markingFor, macroChildIds, macroOf, isArcHidden, closedOwners,
 } from "../../petri/static/net-index.js";
 
 const net = () => ({
@@ -69,4 +69,20 @@ test("isArcHidden: returns hide at resState 1, resource at resState 2", () => {
   assert.equal(isArcHidden(ret, 1), true);
   assert.equal(isArcHidden(res, 1), false);
   assert.equal(isArcHidden(res, 2), true);
+});
+
+test("closedOwners maps each node in a closed group to that group", () => {
+  const n = { groups: [
+    { id: "chuck", children: ["chuck.both", "chuck.insert"] },
+    { id: "cell",  children: ["door", "chuck"] },
+    { id: "other", children: ["x"] },
+  ] };
+  assert.deepEqual([...closedOwners(n, new Set(["chuck"]))],
+                   [["chuck.both", "chuck"], ["chuck.insert", "chuck"]]);
+  // Nested and both closed: the outer box holds everything.
+  const both = closedOwners(n, new Set(["chuck", "cell"]));
+  assert.equal(both.get("chuck.insert"), "cell");
+  assert.equal(both.get("chuck"), "cell");
+  assert.equal(both.get("x"), undefined);            // open group: drawn as itself
+  assert.equal(closedOwners(n, new Set(["gone"])).size, 0);
 });

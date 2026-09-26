@@ -55,3 +55,24 @@ export function isArcHidden(arc, resState) {
   return (resState >= 1 && arc.is_return)
       || (resState >= 2 && arc.is_resource);
 }
+
+// Which closed group each node is drawn inside: node id -> group id, for
+// every node (and nested group) inside a closed group. A closed group
+// inside another closed group is drawn inside the outer one. A node that
+// is in no closed group is absent: it is drawn as itself.
+export function closedOwners(net, closed) {
+  const groups = new Map((net.groups || []).map(g => [g.id, g]));
+  const inside = (gid, seen = new Set()) => {
+    for (const cid of (groups.get(gid)?.children || [])) {
+      if (seen.has(cid)) continue;
+      seen.add(cid);
+      if (groups.has(cid)) inside(cid, seen);
+    }
+    return seen;
+  };
+  const owner = new Map();
+  const outermost = [...closed].filter(gid => groups.has(gid)
+    && ![...closed].some(o => o !== gid && inside(o).has(gid)));
+  for (const gid of outermost) for (const cid of inside(gid)) owner.set(cid, gid);
+  return owner;
+}
