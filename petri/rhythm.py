@@ -24,17 +24,24 @@ tick — a maximum mean cycle — found with Howard's policy iteration. Its
 result is also a best step from every state: the gain (parts per tick the
 cell can sustain from there) and, among steps of equal gain, the one that
 gets there soonest (the bias).
+
+A batch is finite: its best schedule is not a steady cycle but the fastest
+way to finish the parts left. `finish_ticks(state, c)` is that time, exact,
+from one table per count of parts left in the source — built from the empty
+source up, picking a part stepping down a table. Followed from the start, it
+gives a batch's schedule: a lead-in, a loop repeating exactly, a lead-out.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from fractions import Fraction
-from typing import Dict, Hashable, List, Optional, Tuple
+import heapq
+from typing import Dict, Hashable, List, Optional, Set, Tuple
 import uuid
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .net import Phase
-from .safety import Key, Marking, SafeSet, _shape
+from .safety import Key, Marking, SafeSet, _parts, _shape
 from .scheduler import EnabledEntry
 from .scenarios import load_scenario
 from .tokens import Token
@@ -140,6 +147,19 @@ class Rhythm:
         # sooner than a steady rhythm it gets there; policy: a best step.
         self.gain, self.bias, self.policy = _howard(self.steps)
         self.best = self.gain[self.start]
+        # For batches: which moves take a part from the supply, the steps that
+        # do and do not, reversed for the search, and the tables built so far.
+        self._takes_supply = {tid for tid, t in self._net.transitions.items()
+                              if any(arc.place == safe.source for arc in t.consume)}
+        self._stay_preds: Dict[TimedKey, List[TimedKey]] = {}
+        self._pick_succs: Dict[TimedKey, List[TimedKey]] = {}
+        for k, steps in self.steps.items():
+            for action, k2, _ in steps:
+                if self._picks(action):
+                    self._pick_succs.setdefault(k, []).append(k2)
+                else:
+                    self._stay_preds.setdefault(k2, []).append(k)
+        self._finish: List[Dict[TimedKey, int]] = []
 
     # ------------------------------------------------------------------ #
     # Runtime                                                             #
@@ -197,6 +217,110 @@ class Rhythm:
             if kept:
                 out.append((t, kept))
         return out or None
+
+    # ------------------------------------------------------------------ #
+    # Batches: the fastest way to finish the parts left                  #
+    # ------------------------------------------------------------------ #
+    def _picks(self, action: Action) -> bool:
+        return action is not None and action[0] in self._takes_supply
+
+    @staticmethod
+    def _finished(key: TimedKey) -> bool:
+        """Nothing running and no part left in the cell."""
+        return not key[1] and not any(_parts(t) for _, toks in key[0] for t in toks)
+
+    def _table(self, left: int) -> Dict[TimedKey, int]:
+        """Fewest ticks to finish from each state with `left` parts still in
+        the source. Built from the empty source up, each table from the one
+        below: a pick steps down a table, any other step stays."""
+        while len(self._finish) <= left:
+            below = self._finish[-1] if self._finish else None
+            heap = []
+            for i, k in enumerate(self.steps):
+                seed = 0 if below is None and self._finished(k) else None
+                if below is not None:
+                    down = [1 + below[w] for w in self._pick_succs.get(k, ()) if w in below]
+                    seed = min(down, default=None)
+                if seed is not None:
+                    heap.append((seed, i, k))
+            heapq.heapify(heap)
+            table: Dict[TimedKey, int] = {}
+            order = {k: i for i, k in enumerate(self.steps)}
+            while heap:
+                d, _, k = heapq.heappop(heap)
+                if k in table:
+                    continue
+                table[k] = d
+                for u in self._stay_preds.get(k, ()):
+                    if u not in table:
+                        heapq.heappush(heap, (d + 1, order[u], u))
+            self._finish.append(table)
+        return self._finish[left]
+
+    def finish_ticks(self, key: TimedKey, left: int) -> Optional[int]:
+        """Fewest ticks from `key` until every part — those in the cell and the
+        `left` still in the source — is delivered; None if it cannot be done."""
+        return self._table(left).get(key)
+
+    def _finishing_steps(self, key: TimedKey, left: int) -> Set[Action]:
+        """The steps from `key` on a fastest finish."""
+        d = self.finish_ticks(key, left)
+        if d is None:
+            return set()
+        best = set()
+        for action, k2, _ in self.steps[key]:
+            if self._picks(action):
+                if left and self._table(left - 1).get(k2) == d - 1:
+                    best.add(action)
+            elif self._table(left).get(k2) == d - 1:
+                best.add(action)
+        return best
+
+    def batch(self, parts: int) -> List[Tuple[TimedKey, Step]]:
+        """The fastest schedule for a batch of `parts` from the start: each
+        tick's state and the step taken — waiting when that is as fast."""
+        path: List[Tuple[TimedKey, Step]] = []
+        k, left = self.start, parts
+        while not (left == 0 and self._finished(k)):
+            best = self._finishing_steps(k, left)
+            if not best:
+                raise ValueError(f"a batch of {parts} cannot be finished from here")
+            step = next(s for s in self.steps[k]
+                        if s[0] == (None if None in best else min(a for a in best if a)))
+            path.append((k, step))
+            left -= self._picks(step[0])
+            k = step[1]
+        return path
+
+    def batch_sections(self, parts: int) -> List[Tuple[str, List[Tuple[int, TimedKey, Step]], int]]:
+        """A batch's schedule as (name, [(tick, state, step)…], repeats):
+        the lead-in, the loop — the longest stretch whose states repeat
+        exactly, shown once with how often it runs — and the lead-out. A
+        batch too short to repeat anything is one section, the whole batch."""
+        path = self.batch(parts)
+        ids: Dict[TimedKey, int] = {}
+        seq = [ids.setdefault(k, len(ids)) for k, _ in path]   # states as ints
+        seen: Dict[int, int] = {}
+        recurs = [None] * len(seq)                              # next tick in the same state
+        for t in range(len(seq) - 1, -1, -1):
+            recurs[t] = seen.get(seq[t])
+            seen[seq[t]] = t
+        best = (0, 0, 1)                                        # (start, period, repeats)
+        for i, j in enumerate(recurs):
+            if j is None:
+                continue
+            p, r = j - i, 1
+            while seq[i + r * p: i + (r + 1) * p] == seq[i: i + p]:
+                r += 1
+            if r >= 2 and r * p > best[1] * best[2]:
+                best = (i, p, r)
+        i, p, r = best
+        ticked = [(t, k, step) for t, (k, step) in enumerate(path)]
+        if r < 2:
+            return [("whole batch", ticked, 1)]
+        return [("lead-in", ticked[:i], 1),
+                ("loop", ticked[i:i + p], r),
+                ("lead-out", ticked[i + r * p:], 1)]
 
     def cycle(self) -> Tuple[List[Step], List[Step]]:
         """The best policy followed from the start: the steps that lead in,

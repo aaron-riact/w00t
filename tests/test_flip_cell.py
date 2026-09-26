@@ -219,3 +219,57 @@ def test_a_move_rule_counts_the_states_where_it_bans_a_possible_move(safe) -> No
     for tid in bans:
         (key,) = [k for k in blocked if k[0] == tid and "never_fire" in k[1]]
         assert bans[tid]["states"] == len(blocked[key])
+
+
+# --------------------------------------------------------------------------- #
+# Batches: the fastest way to finish the parts left                           #
+# --------------------------------------------------------------------------- #
+
+def test_the_fastest_finish_of_a_batch(rhythm) -> None:
+    """1 part 40 ticks, 2 parts 70, 4 parts 132, 8 parts 256 — per part
+    closing on the endless rhythm's 31 as start-up and finish spread out."""
+    assert [rhythm.finish_ticks(rhythm.start, n) for n in (1, 2, 4, 8)] == [40, 70, 132, 256]
+
+
+def test_the_finish_tables_agree_with_a_plain_search(rhythm, safe) -> None:
+    """A breadth-first search over (state, parts left) from the start finds
+    the same fastest finish for a batch of 4 — no tables, no stepping down."""
+    from collections import deque
+
+    queue, seen = deque([(rhythm.start, 4, 0)]), {(rhythm.start, 4)}
+    while queue:
+        k, left, ticks = queue.popleft()
+        if left == 0 and rhythm._finished(k):
+            break
+        for action, k2, _ in rhythm.steps[k]:
+            picks = rhythm._picks(action)
+            if picks and not left:
+                continue
+            nxt = (k2, left - picks)
+            if nxt not in seen:
+                seen.add(nxt)
+                queue.append((k2, left - picks, ticks + 1))
+    assert ticks == rhythm.finish_ticks(rhythm.start, 4) == 132
+
+
+def test_a_batch_schedule_makes_every_part_in_the_fastest_time(rhythm) -> None:
+    path = rhythm.batch(4)
+    assert len(path) == 132
+    assert sum(step[2] for _, step in path) == 4                     # 4 deliveries
+    assert sum(rhythm._picks(step[0]) for _, step in path) == 4      # 4 picks
+
+
+def test_a_batch_splits_into_lead_in_loop_and_lead_out(rhythm) -> None:
+    """Twelve parts: a lead-in, the steady 62-tick loop five times, a
+    lead-out. The loop found in the schedule is the endless rhythm's."""
+    sections = rhythm.batch_sections(12)
+    assert [(name, repeats) for name, _, repeats in sections] == [
+        ("lead-in", 1), ("loop", 5), ("lead-out", 1)]
+    (_, lead_in, _), (_, loop, r), (_, lead_out, _) = sections
+    assert len(loop) == len(rhythm.cycle()[1]) == 62
+    assert len(lead_in) + r * len(loop) + len(lead_out) == len(rhythm.batch(12))
+
+
+def test_a_short_batch_has_no_loop_to_show(rhythm) -> None:
+    ((name, steps, repeats),) = rhythm.batch_sections(4)
+    assert (name, repeats, len(steps)) == ("whole batch", 1, 132)
