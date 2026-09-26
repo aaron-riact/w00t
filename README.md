@@ -213,7 +213,16 @@ refused.
 
 A **workflow** (`petri/workflows/*.yaml`) trims a net's physics down to
 what is wanted, without touching the net: it names the net and lists
-`never:` rules — global predicates in the goal-rule grammar.
+rules in the goal-rule predicate grammar — `never:` for states the cell
+must not enter, `never_fire:` for moves it must not make while a
+condition holds:
+
+```yaml
+never:
+  - "in_chuck, chuck_open, arm_out"   # no part left unclamped, unattended
+never_fire:
+  close_door: arm_in                  # the door never closes on the arm
+```
 
 ```bash
 python -m petri.safety torquestation_routing   # what each rule removes, what is refused

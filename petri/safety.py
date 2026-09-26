@@ -8,7 +8,10 @@ producing from there — and refuse the move if not.
 
 `never` rules trim what the physics allows down to what is wanted: each is a
 global predicate (the grammar of a goal rule's `when`) naming states the
-cell must not enter. Rules remove states; the safe set is then computed on
+cell must not enter. `never_fire` rules ban a move instead of a state —
+`{op1: door_open}`: op1 must not start while the door is open — which is how
+most interlocks read; the state the move would have left stays reachable
+by every other move. Rules remove states; the safe set is then computed on
 what remains, so a rule that strands the cell shows up as doomed states at
 setup, not as a stuck cell on the floor.
 
@@ -57,7 +60,7 @@ Move = Tuple[str, Key]          # (transition id, the state it leads to)
 # Workflows live apart from nets: a workflow names the net it trims, so no
 # scenario file changes and nothing that runs a scenario ever reads one.
 WORKFLOW_DIR = Path(__file__).parent / "workflows"
-WORKFLOW_KEYS = {"net", "description", "never", "prefer", "durations", "deliver"}
+WORKFLOW_KEYS = {"net", "description", "never", "never_fire", "prefer", "durations", "deliver"}
 # What a workflow may ask the pump to prefer among the moves it allows.
 PREFERENCES = {
     "fewest_moves",    # the next delivery in the fewest moves
@@ -95,7 +98,8 @@ class SafeSet:
     def __init__(self, path: Path, *, source: str = "source",
                  never: Sequence[str] = (), prefer: Optional[str] = None,
                  durations: Optional[Mapping[str, int]] = None,
-                 deliver: Optional[Sequence[str]] = None) -> None:
+                 deliver: Optional[Sequence[str]] = None,
+                 never_fire: Optional[Mapping[str, str]] = None) -> None:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
         self.prefer = prefer
@@ -140,6 +144,11 @@ class SafeSet:
         start = {pid: list(p.tokens) for pid, p in net.places.items()}
         self.start = self.key(start)
         self.never = list(never)
+        # never_fire: transition -> the predicate under which it must not start.
+        self.bans: Dict[str, str] = dict(never_fire or {})
+        unknown = sorted(set(self.bans) - set(net.transitions))
+        if unknown:
+            raise ValueError(f"never_fire names unknown transitions: {unknown}")
         # state -> {(transition, next state)}: every firing the physics allows.
         # _examples: one concrete marking per state, to test rules on and to
         # draw the state with.
@@ -154,9 +163,17 @@ class SafeSet:
                 self.broken[k] = hit
         if self.start in self.broken:
             raise ValueError(f"the start state breaks {self.broken[self.start]}")
+        # Which moves a never_fire rule bans in each state (the start's check
+        # also validates every predicate, loudly, at load).
+        self.banned: Dict[Key, Set[str]] = {}
+        for k, marking in self._examples.items():
+            hit = self.banned_in(marking)
+            if hit:
+                self.banned[k] = hit
         self.physics_safe = _can_reach_a_delivering_cycle(
             {k: {b for _, b in ms} for k, ms in self.moves.items()}, self._delivering)
-        allowed = {k: {b for _, b in ms if b not in self.broken}
+        allowed = {k: {b for tid, b in ms
+                       if b not in self.broken and tid not in self.banned.get(k, ())}
                    for k, ms in self.moves.items() if k not in self.broken}
         self.safe = _can_reach_a_delivering_cycle(allowed, self._delivering)
         # Fewest moves from each safe state to its next delivery, never
@@ -180,6 +197,13 @@ class SafeSet:
         analysis does not call every part P1."""
         return Token(kind=self.raw.kind, data=MappingProxyType(
             {k: v for k, v in self.raw.data.items() if k != "label"}))
+
+    def banned_in(self, marking: Marking) -> Set[str]:
+        """The transitions a never_fire rule bans in *marking*."""
+        if not self.bans:
+            return set()
+        engine = self._load(marking)
+        return {tid for tid, when in self.bans.items() if engine.holds(when)}
 
     def describe(self, key: Key) -> str:
         """One line naming what sits where in an abstract state."""
@@ -249,10 +273,13 @@ class SafeSet:
         groups: Dict[Tuple[str, str], List[Key]] = {}
         for k in sorted(self.safe):
             for tid, k2 in sorted(self.moves[k]):
-                if k2 in self.safe:
+                if tid in self.banned.get(k, ()):
+                    reason = f"breaks never_fire {tid} when {self.bans[tid]}"
+                elif k2 in self.safe:
                     continue
-                reason = (f"breaks never {' & '.join(self.broken[k2])}"
-                          if k2 in self.broken else "dooms the cell")
+                else:
+                    reason = (f"breaks never {' & '.join(self.broken[k2])}"
+                              if k2 in self.broken else "dooms the cell")
                 groups.setdefault((tid, reason), []).append(k)
         return dict(sorted(groups.items()))
 
@@ -270,7 +297,10 @@ class SafeSet:
                  f"{len(self.moves) - len(self.physics_safe)} doomed by the physics alone"]
         for rule in self.never:
             lines.append(f"  never {rule}: removes {len(self._removed_by(rule))} states")
-        if self.never:
+        for tid, when in self.bans.items():
+            n = sum(tid in hit for hit in self.banned.values())
+            lines.append(f"  never_fire {tid} when {when}: bans it in {n} states")
+        if self.never or self.bans:
             lines.append(f"{len(self.moves) - len(self.broken)} states left; "
                          f"{len(self._stranded())} of them doomed only by the rules")
         lines.append("the start can keep producing" if self.start in self.safe
@@ -349,6 +379,8 @@ class SafeSet:
                 token_ids: Sequence[str]) -> Optional[str]:
         """None if firing this binding leaves the cell able to keep
         producing; otherwise why not, in a sentence an operator can check."""
+        if transition_id in self.bans and transition_id in self.banned_in(self._projected(engine)):
+            return f"would break never_fire {transition_id} when {self.bans[transition_id]}"
         outcome = self._outcome(engine, transition_id, token_ids)
         if outcome is None:
             return "waits for a running instance to land first"
@@ -485,9 +517,14 @@ def load_workflow(path: Path) -> SafeSet:
     if raw.get("net") not in scenarios:
         raise ValueError(f"{path.name}: net {raw.get('net')!r} is not a scenario "
                          f"(known: {sorted(scenarios)})")
+    never_fire = raw.get("never_fire") or {}
+    if not isinstance(never_fire, Mapping):
+        raise ValueError(f"{path.name}: never_fire maps a transition to a predicate, "
+                         f"got {never_fire!r}")
     return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []],
                    prefer=raw.get("prefer"), durations=raw.get("durations"),
-                   deliver=raw.get("deliver"))
+                   deliver=raw.get("deliver"),
+                   never_fire={str(t): str(w) for t, w in never_fire.items()})
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:

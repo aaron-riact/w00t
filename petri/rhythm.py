@@ -302,11 +302,14 @@ class Rhythm:
         )
         return marking, running
 
-    def _projected_key(self, engine: PetriEngine) -> Key:
+    def _projected(self, engine: PetriEngine) -> Marking:
         marking = {pid: list(p.tokens) for pid, p in self._net.places.items()}
         for pid, tok in engine.pending_outputs():
             marking[pid].append(tok)
-        return self.safe.key(marking)
+        return marking
+
+    def _projected_key(self, engine: PetriEngine) -> Key:
+        return self.safe.key(self._projected(engine))
 
     # ------------------------------------------------------------------ #
     # Exploration                                                         #
@@ -319,8 +322,13 @@ class Rhythm:
         raw = self.safe.supply()
         state = ({**marking, self.safe.source: [raw]}, running)
         engine = self._load(state)
+        # Moves a never_fire rule bans here — judged, like every rule, on the
+        # state once what is running has landed.
+        banned = self.safe.banned_in(self._projected(engine))
         choices: Dict[Action, List[str]] = {None: []}
         for t, bindings in engine.enabled_transitions():
+            if t.id in banned:
+                continue
             for consumed, _ in bindings:
                 action = (t.id, tuple(_shape(tok) for tok in consumed))
                 choices.setdefault(action, [tok.id for tok in consumed])

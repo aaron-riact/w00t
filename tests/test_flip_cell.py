@@ -97,3 +97,64 @@ def test_the_plan_waits_rather_than_fidget() -> None:
                   if e.type == "transition_fired"]
     assert not any((a, b) == ("clamp", "unclamp") for a, b in zip(fired, fired[1:]))
     assert fired[:8] == ["pick", "open_door", "enter", "load", "clamp", "leave", "close_door", "op1"]
+
+
+# --------------------------------------------------------------------------- #
+# never_fire: rules that ban a move while a condition holds                   #
+# --------------------------------------------------------------------------- #
+
+LOOSE_PART = "in_chuck, chuck_open, arm_out"
+
+
+def _with(**rules):
+    from petri.safety import SafeSet
+    from petri.scenarios import list_scenarios
+
+    return SafeSet(list_scenarios()["flip_cell"], deliver=["output"], durations={}, **rules)
+
+
+@pytest.fixture(scope="module")
+def as_move_rule():
+    return _with(never=[LOOSE_PART], never_fire={"close_door": "arm_in"})
+
+
+def test_a_move_rule_does_what_the_state_rule_did(safe, as_move_rule) -> None:
+    """'The door never closes on the arm' read as a state rule (never arm_in
+    and door_closed together) and as a move rule (never fire close_door when
+    arm_in): closing the door is the only way into that state, so both block
+    the same moves and give the same best rhythm."""
+    state_rule = [ks for (tid, _), ks in safe.blocked().items() if tid == "close_door"]
+    move_rule = as_move_rule.blocked()[("close_door", "breaks never_fire close_door when arm_in")]
+    assert len(move_rule) == sum(len(ks) for ks in state_rule) == 138
+    assert Rhythm(as_move_rule).best == Rhythm(safe).best == Fraction(2, 62)
+    assert "never_fire close_door when arm_in: bans it in" in as_move_rule.report()
+
+
+def test_the_runtime_verdict_names_the_move_rule(as_move_rule) -> None:
+    from petri.engine import PetriEngine
+    from petri.scenarios import list_scenarios, load_scenario
+
+    engine = PetriEngine(load_scenario(list_scenarios()["flip_cell"]))
+    for tid in ("open_door", "enter"):
+        engine.fire(tid)
+        while engine.instances:
+            engine.tick()
+    ids = [tok.id for tok in engine.enabled_bindings(engine.net.transitions["close_door"])[0][0]]
+    assert as_move_rule.verdict(engine, "close_door", ids) == (
+        "would break never_fire close_door when arm_in")
+
+
+def test_move_rules_are_checked_at_load() -> None:
+    with pytest.raises(ValueError, match=r"unknown transitions: \['slam_door'\]"):
+        _with(never_fire={"slam_door": "arm_in"})
+    with pytest.raises(ValueError, match="unknown place 'arm_inside'"):
+        _with(never_fire={"close_door": "arm_inside"})
+
+
+def test_a_workflow_file_takes_move_rules(tmp_path) -> None:
+    from petri.safety import load_workflow
+
+    path = tmp_path / "w.yaml"
+    path.write_text("net: flip_cell\ndeliver: [output]\n"
+                    "never_fire:\n  close_door: arm_in\n")
+    assert load_workflow(path).bans == {"close_door": "arm_in"}
