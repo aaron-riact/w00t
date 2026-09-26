@@ -564,3 +564,15 @@ body {
 #toast.show { opacity: 1; transform: translateY(0); }
 #toast.warn { background: var(--warn); color: #000; }
 
+
+/* Details: where a move stands, and what it waits for */
+.move-status { margin: 6px 0 4px; font-size: 12px; font-weight: 600; }
+.move-status.enabled { color: var(--ok); }
+.move-status.running { color: var(--info); }
+.move-status.blocked { color: var(--warn); }
+.needs { font-size: 12px; line-height: 1.7; margin-bottom: 6px; }
+.needs-group .muted { margin-right: 2px; }
+.need { white-space: nowrap; margin-right: 6px; }
+.need.met     { color: var(--ok); }
+.need.unmet   { color: var(--danger); }
+.need.unknown { color: var(--muted); }

@@ -385,3 +385,22 @@ def test_a_runs_loop_runs_at_the_steady_rate(rhythm) -> None:
     delivered = sum(step[2] for _, _, step in loop)
     assert repeats >= 2
     assert Fraction(delivered, len(loop)) == rhythm.best
+
+
+# --------------------------------------------------------------------------- #
+# Why a move waits, as the Details panel shows it                             #
+# --------------------------------------------------------------------------- #
+
+def test_at_the_start_the_cut_waits_for_a_part_and_the_clamp():
+    from petri.engine import PetriEngine
+    from petri.scenarios import load_scenario
+    eng = PetriEngine(load_scenario(list_scenarios()["flip_cell"]))
+    needs = eng.snapshot()["needs"]
+    assert "pick" not in needs                          # it can start: nothing to explain
+    op1 = needs["op1"]
+    assert op1["take"] == [{"place": "in_chuck", "met": False},
+                           {"place": "cnc_idle", "met": True}]
+    assert op1["when"] == [[{"term": "$part.state=raw", "met": None},
+                            {"term": "$part.face=A", "met": None},
+                            {"term": "door_closed", "met": True},
+                            {"term": "chuck_closed", "met": False}]]

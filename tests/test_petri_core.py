@@ -3092,3 +3092,36 @@ def test_a_condition_is_drawn_as_read_and_inhibitor_arcs() -> None:
         consume=[InputArc(place="src", bind="x")], produce=[OutputArc(place="dst", expr=Ref("x"))])
     kinds = {(a["src"], a["kind"]) for a in net.arcs() if a["dst"] == "t"}
     assert kinds == {("src", "in"), ("door", "read"), ("arm", "inhibit")}
+
+
+# --------------------------------------------------------------------------- #
+# What a move needs, met or not: why a move that is not enabled waits         #
+# --------------------------------------------------------------------------- #
+
+def test_needs_says_room_is_missing_once_the_one_slot_is_promised() -> None:
+    f = _one_step_net(src_tokens=2, dst_capacity=1)
+    eng = PetriEngine(f.build())
+    eng.fire("work")
+    assert eng.needs(eng.net.transitions["work"]) == {
+        "take": [{"place": "src", "met": True}],
+        "when": [],
+        "room": [{"place": "dst", "met": False}],
+    }
+
+
+def test_needs_judges_a_token_condition_only_with_a_token_to_take() -> None:
+    f = Flow()
+    f.place("src"); f.place("lamp"); f.place("dst")
+    f.transition("work", consume=[consume("src", "x")], produce=[emit("dst", "x")],
+                 condition="lamp, $x.state=raw | !lamp")
+    eng = PetriEngine(f.build())
+    work = eng.net.transitions["work"]
+    f.net.places["lamp"].add(Token())
+    assert eng.needs(work)["when"] == [
+        [{"term": "lamp", "met": True}, {"term": "$x.state=raw", "met": None}],
+        [{"term": "!lamp", "met": False}],
+    ]
+    f.net.places["src"].add(Token(data={"state": "op1"}))
+    assert eng.needs(work)["when"][0][1] == {"term": "$x.state=raw", "met": False}
+    snap = eng.snapshot()
+    assert snap["needs"]["work"]["take"] == [{"place": "src", "met": True}]

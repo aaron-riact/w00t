@@ -12,13 +12,13 @@ from enum import Enum
 from itertools import product
 import math
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 import uuid
 
 from .events import Event, EventLog
 from .net import (
     InputArc, MergeNode, OutputArc, Pack, PetriNet, Phase, Place, Ref,
-    StateTransition, Transition,
+    StateTransition, Transition, place_term,
 )
 from .tokens import ResourceToken, Token, pack as pack_tokens
 
@@ -218,19 +218,19 @@ class PetriEngine:
         promised = sum(1 for _, arc in self._pending_arcs() if arc.place == place_id)
         return capacity - len(self.net.places[place_id].tokens) - promised
 
-    def _outputs_fit(
+    def _outputs_short(
         self, t: Transition, consumed: Sequence[Token],
         binding: Mapping[str, Token],
-    ) -> bool:
-        """True if every bounded output place has room for this binding,
+    ) -> Set[str]:
+        """The bounded output places without room for this binding,
         counting the slots its own consumption frees."""
         need = Counter(arc.place for arc in self._live_outputs(t, binding)
                        if self.net.places[arc.place].capacity is not None)
         if not need:
-            return True
+            return set()
         freed = Counter(self._home_of(arc.place, tok)
                         for arc, tok in zip(t.consume, consumed))
-        return all(self._room(pid) + freed[pid] >= n for pid, n in need.items())
+        return {pid for pid, n in need.items() if self._room(pid) + freed[pid] < n}
 
     def _merge_marking(self, merge_id: str) -> List[Dict[str, Any]]:
         """Tokens visible at a merge node, serialised."""
@@ -281,36 +281,31 @@ class PetriEngine:
     # ------------------------------------------------------------------ #
     # Enabled bindings                                                    #
     # ------------------------------------------------------------------ #
-    def enabled_bindings(
-        self, t: Transition,
-    ) -> List[Tuple[List[Token], Dict[str, Token]]]:
-        """Return [(consumed_tokens, var_binding), …] enabled right now."""
-        if not t.consume:
-            return [([], {})] if t.guard({}) else []
+    def _arc_options(self, arc: InputArc) -> List[Tuple[Token, Dict[str, Token]]]:
+        """The tokens an input arc could take right now, each with the
+        variables it binds."""
+        options: List[Tuple[Token, Dict[str, Token]]] = []
+        for tok in self._resolve_tokens(arc.place):
+            if tok.age(self.clock) < arc.min_age:
+                continue  # dwell-time guard not yet satisfied
+            local: Dict[str, Token] = {arc.bind: tok}
+            if arc.unpack:
+                if not all(role in tok.parts
+                           for role in arc.unpack
+                           if role not in arc.optional_roles):
+                    continue
+                for role, var in arc.unpack.items():
+                    if role in tok.parts:
+                        local[var] = tok.parts[role]
+            options.append((tok, local))
+        return options
 
-        # For each input arc, list (token, partial_binding) candidates.
-        per_arc: List[List[Tuple[Token, Dict[str, Token]]]] = []
-        for arc in t.consume:
-            place_tokens = self._resolve_tokens(arc.place)
-            options: List[Tuple[Token, Dict[str, Token]]] = []
-            for tok in place_tokens:
-                if tok.age(self.clock) < arc.min_age:
-                    continue  # dwell-time guard not yet satisfied
-                local: Dict[str, Token] = {arc.bind: tok}
-                if arc.unpack:
-                    if not all(role in tok.parts
-                               for role in arc.unpack
-                               if role not in arc.optional_roles):
-                        continue
-                    for role, var in arc.unpack.items():
-                        if role in tok.parts:
-                            local[var] = tok.parts[role]
-                options.append((tok, local))
-            if not options:
-                return []
-            per_arc.append(options)
-
-        results: List[Tuple[List[Token], Dict[str, Token]]] = []
+    @staticmethod
+    def _combos(
+        per_arc: List[List[Tuple[Token, Dict[str, Token]]]],
+    ) -> Iterable[Tuple[List[Token], Dict[str, Token]]]:
+        """Every way to pick one option per arc: distinct tokens, and each
+        variable bound to one token."""
         for combo in product(*per_arc):
             tokens = [tok for tok, _ in combo]
             if len({id(tok) for tok in tokens}) != len(tokens):
@@ -325,16 +320,58 @@ class PetriEngine:
                     merged[k] = v
                 if not ok:
                     break
-            if not ok:
-                continue
-            if not self._check_condition(t, merged):
-                continue
-            if not t.guard(MappingProxyType(merged)):
-                continue
-            if not self._outputs_fit(t, tokens, merged):
-                continue
-            results.append((tokens, merged))
-        return results
+            if ok:
+                yield tokens, merged
+
+    def enabled_bindings(
+        self, t: Transition,
+    ) -> List[Tuple[List[Token], Dict[str, Token]]]:
+        """Return [(consumed_tokens, var_binding), …] enabled right now."""
+        if not t.consume:
+            return [([], {})] if t.guard({}) else []
+        per_arc = [self._arc_options(arc) for arc in t.consume]
+        if not all(per_arc):
+            return []
+        return [
+            (tokens, merged) for tokens, merged in self._combos(per_arc)
+            if self._check_condition(t, merged)
+            and t.guard(MappingProxyType(merged))
+            and not self._outputs_short(t, tokens, merged)
+        ]
+
+    def needs(self, t: Transition) -> Dict[str, List[Any]]:
+        """What a move needs, each need with whether it is met now — so a
+        person can see why a move that is not enabled waits.
+
+        `take`: a token in each input place. `when`: the condition, as its
+        alternatives, each a list of terms; a term about a bound token
+        (`$part.state=raw`) is met if some way of taking the inputs meets
+        it, and unknown (None) while there is nothing to take. `room`: space
+        in each bounded output place, for some way of taking the inputs.
+        Every need can be met on its own while no single way of taking the
+        inputs meets them all; the move then still waits."""
+        per_arc = [self._arc_options(arc) for arc in t.consume]
+        combos = list(self._combos(per_arc)) if all(per_arc) else []
+
+        def met(term: str) -> Optional[bool]:
+            if place_term(term) is not None or term.strip().startswith("@goal"):
+                return self._eval_condition_term(term, {})
+            if not combos:
+                return None
+            return any(self._eval_condition_term(term, b) for _, b in combos)
+
+        bounded = list(dict.fromkeys(
+            arc.place for arc in t.produce
+            if self.net.places[arc.place].capacity is not None))
+        short = [self._outputs_short(t, toks, b) for toks, b in combos]
+        return {
+            "take": [{"place": arc.place, "met": bool(opts)}
+                     for arc, opts in zip(t.consume, per_arc)],
+            "when": [[{"term": term.strip(), "met": met(term)} for term in alt.split(",")]
+                     for alt in t.condition.split("|")] if t.condition else [],
+            "room": [{"place": pid, "met": any(pid not in s for s in short)}
+                     for pid in bounded] if combos else [],
+        }
 
     # ------------------------------------------------------------------ #
     # Goal latch (decision table)                                        #
@@ -946,6 +983,8 @@ class PetriEngine:
         return pending
 
     def snapshot(self) -> Dict[str, Any]:
+        enabled = self._enabled_snapshot()
+        ready = {e["transition_id"] for e in enabled}
         return {
             "tick": self.clock,
             "net": self.net.to_dict(),
@@ -956,7 +995,10 @@ class PetriEngine:
                 # `instances` and would otherwise resize it mid-iteration.
                 for inst in list(self.instances.values())
             ],
-            "enabled": self._enabled_snapshot(),
+            "enabled": enabled,
+            # Why each move that cannot start waits: the Details panel's.
+            "needs": {tid: self.needs(t) for tid, t in self.net.transitions.items()
+                      if tid not in ready},
             "event_count": len(self.events),
             # Event deltas are attached by the publisher (`drain_events`);
             # a snapshot is a pure read and carries none of its own.

@@ -21,7 +21,7 @@ import { freshTransient } from "./transient.js";
 import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
-import { moveDuration } from "./words.js";
+import { moveDuration, termWords } from "./words.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -177,6 +177,7 @@ function viewState() {
       instances: f.instances || [],   // a rhythm frame shows what is under way
       enabled: f.enabled || [],
       blocked: f.blocked || {},
+      needs: null,       // what moves wait for is known for the live cell only
       next: null,        // an example is a state, not the cell's next step
       _historyMarking: f.marking,
       _scrubbed: true,
@@ -192,6 +193,7 @@ function viewState() {
     instances: f.instances || [],
     enabled: f.enabled || [],
     blocked: {},       // frames do not record what a workflow blocked
+    needs: null,       // nor what each move waited for
     next: null,        // nor what the pump would have fired next
     _historyMarking: f.marking,
     _scrubbed: true,
@@ -1894,6 +1896,7 @@ function renderDetails(s) {
       `<dt>id</dt><dd>${escapeHTML(t.id)}</dd>` +
       (inst ? `<dt>instance</dt><dd>${escapeHTML(inst.id)}</dd>` : "") +
       `</dl>` +
+      moveStatusHtml(t, inst, s) +
       phaseStripHtml(t, inst) +
       (inst && inst.phase_command ? deviceCardHtml(s, inst) : "");
     const failed = inst && inst.state === "failed";
@@ -1924,6 +1927,35 @@ function renderDetails(s) {
   }
   const pre = body.querySelector("pre");
   if (pre) pre.scrollTop = prevScroll;
+}
+
+// Where a move stands, in one line — and when it cannot start, what it
+// waits for: each need, met (✓), not met (✗) or not known yet (?).
+function moveStatusHtml(t, inst, s) {
+  const why = (s.blocked || {})[t.id];
+  const line = (cls, text) => `<div class="move-status ${cls}">${text}</div>`;
+  if (inst?.state === "running") return line("running", "Running");
+  if (why) return line("blocked", `Blocked by the workflow: ${escapeHTML(why)}`);
+  if ((s.enabled || []).some(e => e.transition_id === t.id)) return line("enabled", "Can start now");
+  const n = s.needs?.[t.id];
+  if (!n) return "";
+  const label = (pid) => nodeOf(s.net, pid)?.label || pid;
+  const mark = (met) => met === true ? "✓" : met === false ? "✗" : "?";
+  const cls = (met) => met === true ? "met" : met === false ? "unmet" : "unknown";
+  const item = (text, met) => `<span class="need ${cls(met)}">${mark(met)} ${escapeHTML(text)}</span>`;
+  const group = (title, items) => items.length
+    ? `<div class="needs-group"><span class="muted">${title}</span> ${items.join(" ")}</div>` : "";
+  const when = n.when.map((alt, i) => (i ? `<span class="muted">or</span> ` : "")
+    + alt.map(x => item(termWords(x.term, label), x.met)).join(" "));
+  const all = [...n.take, ...n.room, ...n.when.flat()];
+  const together = all.every(x => x.met === true)
+    ? `<div class="muted small">Each need is met on its own, but not all by the same part.</div>` : "";
+  return line("waits", "Waits for")
+    + `<div class="needs">`
+    + group("takes from", n.take.map(x => item(label(x.place), x.met)))
+    + group("only when", when)
+    + group("room in", n.room.map(x => item(label(x.place), x.met)))
+    + together + `</div>`;
 }
 
 function selectNode(kind, id) {

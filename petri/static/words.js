@@ -13,3 +13,33 @@ export function moveDuration(t) {
   const ticks = phases.reduce((a, p) => a + Math.max(0, p.duration || 0), 0);
   return [...steps, `${ticks} tick${ticks === 1 ? "" : "s"}`].join(" · ");
 }
+
+// One term of a move's condition, in words. `labelOf` names a place as the
+// graph does. The grammar (petri/net.py): `place`, `!place`, `?place.role`,
+// `?place.role=id`, `?place.role.attr=value`, `?!…` for the negation,
+// `$var.attr=value`, `$var id`, `?var`, `?!var`, `@goal VALUE`.
+export function termWords(term, labelOf) {
+  const t = term.trim();
+  if (t.startsWith("@goal")) return `goal is ${t.slice(5).trim()}`;
+  if (t.startsWith("$")) {
+    const body = t.slice(1);
+    const eq = body.indexOf("=");
+    if (eq >= 0 && body.slice(0, eq).includes(".")) {
+      const [v, attr] = body.slice(0, eq).split(".");
+      return `${v} ${attr} is ${body.slice(eq + 1)}`;
+    }
+    const [v, id] = body.split(/\s+/, 2);
+    return `${v} is ${id}`;
+  }
+  const not = t.startsWith("?!") || t.startsWith("!");
+  const body = t.replace(/^\?!|^\?|^!/, "");
+  // `place` and `!place` name a whole place — a subnet's ids have dots in
+  // them (chuck.both); only a `?` term goes on to a role.
+  if (!t.startsWith("?")) return (not ? "not " : "") + labelOf(body);
+  if (!body.includes(".")) return not ? `no ${body}` : `a ${body}`;   // a binding variable
+  const [place, role, ...rest] = body.split("=")[0].split(".");
+  const value = body.includes("=") ? body.slice(body.indexOf("=") + 1) : null;
+  const words = labelOf(place) + (rest.length ? `: ${role} ${rest.join(".")} is ${value}`
+    : value ? ` holds ${value} as ${role}` : ` holds a ${role}`);
+  return not ? `not ${words}` : words;
+}
