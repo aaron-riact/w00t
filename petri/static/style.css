@@ -622,3 +622,15 @@ body {
 
 /* A place's tokens, one line each, in words. */
 .token-lines { margin: 6px 0; padding-left: 16px; font-size: 12px; white-space: pre-line; }
+
+/* The legend: what the drawing's marks mean, over the graph's corner. */
+.legend {
+  position: absolute; left: 10px; bottom: 10px; z-index: 5;
+  max-width: calc(100% - 20px);
+  background: rgba(19,24,38,0.92); border: 1px solid var(--line); border-radius: 8px;
+  padding: 4px 10px; font-size: 11px;
+}
+.legend summary { color: var(--muted); cursor: pointer; }
+.legend-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0; }
+.legend-row > .muted { min-width: 58px; }
+.legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }

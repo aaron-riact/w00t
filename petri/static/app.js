@@ -18,7 +18,7 @@ import {
 import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
 import { freshTransient } from "./transient.js";
-import { buildPalette, centre, containment, inkOn } from "./palette.js";
+import { buildPalette, centre, containment, inkOn, BY_PRODUCT, PART_KINDS } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
 import {
@@ -369,8 +369,8 @@ function render() {
   _updateTransitions(s, act);
   _updateMacroTransitions(s, act);
   _updateGroups(s, act);
-  if (fresh) fitView();
   renderSidebar(s);
+  if (fresh) fitView();    // after the legend is filled: the net fits above it
   renderMeta(s);
   _updateButtonStates();
 }
@@ -379,13 +379,20 @@ function render() {
 // so no node sits off screen however far the layout reaches. Refitted when
 // the graph is built and after a drag — never during one, or the node
 // would slide away from the cursor.
+// The open legend covers the panel's bottom, so the net fits above it.
 const VIEW_MARGIN = 30;
 function fitView() {
   const svg = $("graph");
   const b = svg.getBBox();
   if (!b.width || !b.height) return;
   const m = VIEW_MARGIN;
-  svg.setAttribute("viewBox", `${b.x - m} ${b.y - m} ${b.width + 2 * m} ${b.height + 2 * m}`);
+  const w = b.width + 2 * m, h = b.height + 2 * m;
+  const W = svg.clientWidth || w, H = svg.clientHeight || h;
+  const legend = $("legend");
+  const reserve = legend.open ? legend.offsetHeight + 16 : 0;
+  const scale = Math.max(w / W, h / Math.max(H / 3, H - reserve));
+  svg.setAttribute("viewBox",
+    `${b.x - m - (W * scale - w) / 2} ${b.y - m} ${W * scale} ${H * scale}`);
 }
 
 // A closed group is drawn as one box, the size of a macro box, where its
@@ -1309,6 +1316,7 @@ function clipRect(ux, uy, w, h) {
 
 function renderSidebar(s) {
   renderCell(s);
+  renderLegend(s);
   renderWorld(s);
   renderDevices(s);
   renderResources(s);
@@ -1619,6 +1627,48 @@ function safetyHtml(r, s) {
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
     + (blocked.length ? `<h4>Blocked moves</h4><ul class="safety-list">${blocked.join("")}</ul>` : "")
     + (r.batch ? batchHtml(r.batch, row, name) : "");
+}
+
+// What the drawing's marks mean: moves' outlines, arcs, and this net's
+// colours — its part states in order and its resource types. Set once per
+// scenario; the colours come from the live palette, as the tokens' do.
+function renderLegend(s) {
+  const body = $("legendBody");
+  if (body.dataset.scenario === s.scenario) return;
+  body.dataset.scenario = s.scenario;
+  const box = (stroke, extra = "") =>
+    `<svg width="22" height="12"><rect x="1" y="1" width="20" height="10" rx="3" fill="var(--bg-card)" `
+    + `stroke="${stroke}" stroke-width="2" ${extra}/></svg>`;
+  const line = (dash, end) =>
+    `<svg width="26" height="12"><line x1="1" y1="6" x2="${end === "o" ? 19 : 21}" y2="6" stroke="var(--muted)" `
+    + `stroke-width="1.5" ${dash ? `stroke-dasharray="1.5 3" stroke-linecap="round"` : ""}/>`
+    + (end === "o" ? `<circle cx="22" cy="6" r="3" fill="var(--bg)" stroke="var(--muted)" stroke-width="1.5"/>`
+                   : `<path d="M20,2 L26,6 L20,10 Z" fill="var(--muted)"/>`) + `</svg>`;
+  const dot = (fill) => `<svg width="12" height="12"><circle cx="6" cy="6" r="5" fill="${fill}"/></svg>`;
+  const item = (mark, text) => `<span class="legend-item">${mark}${escapeHTML(text)}</span>`;
+  const row = (title, items) => items.length
+    ? `<div class="legend-row"><span class="muted">${title}</span>${items.join("")}</div>` : "";
+  const { stateColour, typeColour } = state.palette;
+  // A by-product is a token of another kind that holds nothing: in a place
+  // now, or made by an output that packs nothing (op1's offcut).
+  const byProduct = (kind) => kind && !PART_KINDS.includes(kind);
+  const hasByProduct = s.net.places.some(p => (p.tokens || []).some(t =>
+    byProduct(t.kind) && !t.resource_type && !Object.keys(t.parts || {}).length))
+    || s.net.transitions.some(t => (t.produce || []).some(a =>
+      a.expr?.pack && !Object.keys(a.expr.pack).length && byProduct(a.expr.kind)));
+  body.innerHTML =
+    row("moves", [
+      item(box("var(--ok)"), "can start"),
+      item(box("var(--accent)", `stroke-width="3"`), "next"),
+      item(box("var(--accent)", `stroke-dasharray="3 3"`), "one of the next"),
+      item(box("var(--warn)", `stroke-dasharray="4 3"`), "blocked"),
+      item(box("var(--info)"), "running"),
+    ])
+    + row("arcs", [item(line(false), "takes / gives"), item(line(true), "needs"),
+                   item(line(true, "o"), "needs empty")])
+    + row("parts", [...stateColour].map(([st, c]) => item(dot(c), st))
+                     .concat(hasByProduct ? [item(dot(BY_PRODUCT), "by-product")] : []))
+    + row("resources", [...typeColour].map(([type, c]) => item(dot(c), type)));
 }
 
 // What this cell is: the scenario's description, its first paragraph
@@ -2502,6 +2552,9 @@ async function init() {
     };
     render();
   });
+
+  $("legend").addEventListener("toggle", fitView);
+  window.addEventListener("resize", fitView);
 
   setupEditMode();
   connectSSE();
