@@ -79,3 +79,11 @@ export function containment(tok) {
   visit(tok);
   return { rings, contents };
 }
+
+// The token whose name a ringed token's centre shows: what fills the centre
+// — the part a gripper or vise holds — or, when the rings hold nothing, the
+// innermost ring itself. The rings' colours already say what holds it.
+export function centre(tok) {
+  const { rings, contents } = containment(tok);
+  return contents[0] || rings[rings.length - 1] || tok;
+}

@@ -79,3 +79,24 @@ test("containment: a plain part is a disc, no rings", () => {
   const { rings, contents } = containment(part("raw"));
   assert.deepEqual([rings.length, contents.length], [0, 1]);
 });
+
+import { centre } from "../../petri/static/palette.js";
+
+test("centre: a part in a gripper is named by the part, not the gripper", () => {
+  const held = { kind: "composite", parts: { gripper: res("gripper", "G1"),
+                                             part: { kind: "part", data: { label: "P1", state: "raw" } } } };
+  assert.equal(centre(held).data.label, "P1");
+});
+
+test("centre: a ring holding nothing is named by the ring", () => {
+  assert.equal(centre({ kind: "composite", parts: { vise: res("vise", "V2") } }).resource_id, "V2");
+  assert.equal(centre(res("gripper", "G2")).resource_id, "G2");
+});
+
+test("centre: nested rings name the innermost thing", () => {
+  const tok = { kind: "composite", parts: {
+    robot: res("robot", "R1"),
+    held: { kind: "composite", parts: { gripper: res("gripper", "G2") } },
+  } };
+  assert.equal(centre(tok).resource_id, "G2");   // nothing held: the inner ring
+});

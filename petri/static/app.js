@@ -18,7 +18,7 @@ import {
 import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
 import { freshTransient } from "./transient.js";
-import { buildPalette, containment, inkOn } from "./palette.js";
+import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 
 const $  = (id) => document.getElementById(id);
@@ -1093,7 +1093,8 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
       }
     }
   }
-  const label = tokenShortLabel(tok);
+  // Rings: the centre names what fills it; the rings' colours say what holds it.
+  const label = tokenShortLabel(state.rings ? centre(tok) : tok);
   const size = Math.max(8, r * 0.62);          // grows with the token
   if (label) g.appendChild(el("text", {
     class: "token-label", x: tx, y: ty + size * 0.36, text: label,
@@ -1101,15 +1102,17 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
   }));
 }
 
-// A short name for a token: a resource's id, a part's label. A composite is
-// named by the resources it holds — "V1" for a vise however loaded — since
-// its own id is an arbitrary hash.
+// A short name for a token: a resource's id, a part's label, else its kind
+// ("off" for an offcut) — an anonymous plain part says nothing, its shade
+// already says its state. A composite is named by the resources it holds —
+// "V1" for a vise however loaded — since its own id is an arbitrary hash.
 function tokenShortLabel(tok) {
   if (tok.parts && Object.keys(tok.parts).length) {
     const held = Object.values(tok.parts).map(p => p.resource_id).filter(Boolean);
     return (held[0] || tokenShortLabel(Object.values(tok.parts)[0])).slice(0, 3);
   }
-  const lab = tok.resource_id || tok.data?.label || tok.id;
+  const lab = tok.resource_id || tok.data?.label
+    || (["part", "token"].includes(tok.kind) ? "" : tok.kind);
   return (lab || "").slice(0, 3);
 }
 
