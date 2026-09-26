@@ -888,3 +888,12 @@ def test_an_unlabelled_node_is_its_id_read_aloud(tmp_path) -> None:
     assert net.places["in_chuck"].label == "in chuck"
     assert net.places["arm_out"].label == "arm outside"
     assert net.transitions["open_door"].label == "open door"
+
+
+def test_a_bare_id_in_a_pool_is_a_resource_of_its_type(tmp_path) -> None:
+    net = _load_text(tmp_path, "places: {gripper_free: {resource_pool: gripper}}\n"
+                               "marking: {gripper_free: [G1, G2]}\n")
+    assert [(t.resource_type, t.resource_id) for t in net.places["gripper_free"].tokens] == [
+        ("gripper", "G1"), ("gripper", "G2")]
+    with pytest.raises(ScenarioLoadError, match="is no resource_pool"):
+        _load_text(tmp_path, "places: {tray: {}}\nmarking: {tray: [P1]}\n")

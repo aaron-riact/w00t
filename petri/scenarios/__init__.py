@@ -139,8 +139,18 @@ def load_scenario(path: Path) -> PetriNet:
     for pid, tokens in (raw.get("marking") or {}).items():
         if pid not in net.places:
             raise ScenarioLoadError(f"marking references unknown place: {pid!r}")
+        place = net.places[pid]
         for tspec in tokens:
-            net.places[pid].add(_build_token(tspec))
+            if isinstance(tspec, (str, int)):
+                # A bare id in a pool: a resource of the pool's type.
+                if not place.resource_pool:
+                    raise ScenarioLoadError(
+                        f"marking {pid!r}: {tspec!r} is a bare id, but {pid!r} is no "
+                        f"resource_pool to say what it is")
+                place.add(ResourceToken(resource_type=str(place.resource_pool),
+                                        resource_id=str(tspec)))
+                continue
+            place.add(_build_token(tspec))
 
     _validate_phase_devices(net)
     return net
