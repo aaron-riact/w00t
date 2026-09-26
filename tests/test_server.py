@@ -1472,3 +1472,14 @@ def test_the_safety_report_carries_the_rhythm_when_throughput_is_preferred():
         rhythm = c.get("/api/safety").json()["rhythm"]
         assert (rhythm["parts"], rhythm["ticks"]) == (1, 37)
         assert all("marking" in e["example"] for e in rhythm["cycle"])
+
+
+def test_the_page_and_its_modules_are_revalidated_on_every_load():
+    """A stale cached module beside a fresh app.js crashed the page after an
+    upgrade; no-cache makes the browser check each file every load."""
+    with TestClient(create_app()) as c:
+        for path in ("/", "/static/app.js", "/static/activity-index.js"):
+            r = c.get(path)
+            assert r.status_code == 200, path
+            assert r.headers["cache-control"] == "no-cache", path
+        assert "cache-control" not in c.get("/api/state").headers

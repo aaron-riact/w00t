@@ -366,6 +366,18 @@ def create_app(
     # Static / SPA                                                       #
     # ------------------------------------------------------------------ #
     if STATIC_DIR.exists():
+        # The page is ES modules importing each other. Left to heuristic
+        # caching, a browser paired a fresh app.js with a stale module it
+        # imports and crashed on the first render after every upgrade.
+        # no-cache still caches, but revalidates each load (a 304 when
+        # nothing changed), so the modules always come as one set.
+        @app.middleware("http")
+        async def revalidate_the_page(request: Request, call_next):
+            response = await call_next(request)
+            if request.url.path == "/" or request.url.path.startswith("/static/"):
+                response.headers["Cache-Control"] = "no-cache"
+            return response
+
         app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
         @app.get("/")
