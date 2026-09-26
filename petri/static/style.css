@@ -407,6 +407,11 @@ body {
   fill: var(--text); font-size: 11px; text-anchor: middle;
   pointer-events: none; user-select: none;
 }
+/* A node's name keeps a band of background around its letters, so an arc
+   passing under it does not strike it through. */
+.place-label, .merge-label, .group-label {
+  paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round;
+}
 /* Token fills and label ink come from palette.js, per token. */
 .token {
   stroke: var(--bg); stroke-width: 1;

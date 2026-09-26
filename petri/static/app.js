@@ -848,9 +848,10 @@ function _updateGroups(s, act) {
     vis.classList.toggle("selected",
       state.selection?.kind === "group" && state.selection.id === g.id);
     if (lbl) {
+      // Above the box: inside it, the name sat under the nodes at its top.
       setAttrIfChanged(lbl, "text-anchor", "start");
-      setAttrIfChanged(lbl, "x", bounds.x + 10);
-      setAttrIfChanged(lbl, "y", bounds.y + 18);
+      setAttrIfChanged(lbl, "x", bounds.x + 6);
+      setAttrIfChanged(lbl, "y", bounds.y - 6);
     }
   }
 }
