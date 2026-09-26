@@ -797,15 +797,24 @@ def test_flip_cell_physics_includes_the_dangerous_moves() -> None:
     assert net.places["arm_in"].tokens and net.places["door_closed"].tokens
 
 
-def test_flip_cell_machine_enforces_its_own_interlocks() -> None:
-    """The CNC cuts only behind a closed door on a clamped part, and holds
-    both while it cuts; the arm cannot pass a closed door."""
+def test_flip_cell_physics_lets_the_machine_start_unsafely() -> None:
+    """Interlocks are rules, not the net: the arm drives into a closed door,
+    and the spindle starts with the door open and the chuck unclamped."""
     net, engine = _flip_cell_engine()
     enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
-    assert "enter" not in enabled()                     # door closed
-    for tid in ["pick", "open_door", "enter", "load", "leave", "close_door"]:
+    assert "enter" in enabled()                         # the door is closed
+    for tid in ["pick", "open_door", "enter", "load", "leave"]:
         _run_to_rest(engine, tid)
-    assert "op1" not in enabled()                       # chuck not clamped
-    _run_to_rest(engine, "clamp")
+    assert net.places["door_open"].tokens and net.places["chuck_open"].tokens
+    assert "op1" in enabled()
+
+
+def test_flip_cell_controller_does_one_thing_at_a_time() -> None:
+    """One CNC controller drives door, chuck and spindle: while it cuts,
+    neither the door nor the chuck can move."""
+    net, engine = _flip_cell_engine()
+    enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
+    for tid in ["pick", "open_door", "enter", "load", "clamp", "leave", "close_door"]:
+        _run_to_rest(engine, tid)
     engine.fire("op1")                                  # cutting now
     assert not {"open_door", "unclamp"} & enabled()

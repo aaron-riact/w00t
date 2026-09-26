@@ -6,13 +6,14 @@ description: |
   into the catcher. Modelled on the dsl/ demo cell (two_ops, op1).
 
   This net is the PHYSICS: every move the equipment can make, dangerous
-  ones included — the door closes whenever it is told to, arm inside or
-  not; the chuck opens with a part in it and nothing holding it. What the
-  cell must never do is a workflow's business (flip_cell_interlocks).
+  ones included — the door closes on the arm if told to; the arm drives
+  into a closed door; the spindle starts with the door open or the chuck
+  unclamped; the chuck opens with nothing holding the part. Every interlock
+  is a rule in a workflow (flip_cell_interlocks), not a shape of this net.
 
-  What the machine itself enforces stays here: it only cuts behind a
-  closed door on a clamped part, and holds door and chuck while it cuts.
-  The arm cannot pass a closed door, and cannot pull a clamped part.
+  What stays is how the equipment works: one CNC controller drives the
+  door, the chuck and the spindle, one thing at a time — so nothing moves
+  the door or the chuck while it cuts. A clamped part does not come out.
 
   Part states: raw -> op1 -> flipped -> done. Durations are in pump ticks,
   from the demo cell's timings at roughly one tick a second.
@@ -29,6 +30,7 @@ places:
   arm_in:        {label: "arm in CNC",      x:  760, y: 380}
   door_open:     {label: "door open",       x:  760, y: 540}
   door_closed:   {label: "door closed",     x: 1000, y: 540}
+  cnc_idle:      {label: "CNC controller",  x: 1240, y: 380, resource_pool: cnc}
   in_chuck:      {label: "in chuck",        x:  760, y: 140, capacity: 1}
   chuck_open:    {label: "chuck open",      x: 1000, y:  60}
   chuck_closed:  {label: "chuck clamped",   x: 1000, y: 220}
@@ -74,11 +76,9 @@ transitions:
     y: 460
     phases: [{name: moveJ, duration: 1}]
     consume:
-      - {place: arm_out,   bind: arm}
-      - {place: door_open, bind: door}      # cannot pass a closed door
+      - {place: arm_out, bind: arm}         # door open or not: a closed one is a crash
     produce:
-      - {place: arm_in,    ref: arm}
-      - {place: door_open, ref: door, is_return: true}
+      - {place: arm_in,  ref: arm}
 
   leave:
     label: "arm out of CNC"
@@ -96,32 +96,32 @@ transitions:
     x: 880
     y: 620
     phases: [{name: door, duration: 1}]
-    consume: [{place: door_closed, bind: door}]
-    produce: [{place: door_open, ref: door}]
+    consume: [{place: door_closed, bind: door}, {place: cnc_idle, bind: cnc}]
+    produce: [{place: door_open, ref: door}, {place: cnc_idle, ref: cnc, is_return: true}]
 
   close_door:
     label: "close door"
     x: 880
     y: 460
     phases: [{name: door, duration: 1}]
-    consume: [{place: door_open, bind: door}]
-    produce: [{place: door_closed, ref: door}]
+    consume: [{place: door_open, bind: door}, {place: cnc_idle, bind: cnc}]
+    produce: [{place: door_closed, ref: door}, {place: cnc_idle, ref: cnc, is_return: true}]
 
   clamp:
     label: "clamp chuck"
     x: 1120
     y: 60
     phases: [{name: chuck, duration: 1}]
-    consume: [{place: chuck_open, bind: chuck}]
-    produce: [{place: chuck_closed, ref: chuck}]
+    consume: [{place: chuck_open, bind: chuck}, {place: cnc_idle, bind: cnc}]
+    produce: [{place: chuck_closed, ref: chuck}, {place: cnc_idle, ref: cnc, is_return: true}]
 
   unclamp:
     label: "unclamp chuck"
     x: 1120
     y: 220
     phases: [{name: chuck, duration: 1}]
-    consume: [{place: chuck_closed, bind: chuck}]
-    produce: [{place: chuck_open, ref: chuck}]
+    consume: [{place: chuck_closed, bind: chuck}, {place: cnc_idle, bind: cnc}]
+    produce: [{place: chuck_open, ref: chuck}, {place: cnc_idle, ref: cnc, is_return: true}]
 
   # --- the arm, inside the machine --------------------------------
   load:
@@ -167,7 +167,7 @@ transitions:
       - {place: in_gripper,   pack: {gripper: gripper, part: {ref: part, state: {op1: flipped}}}}
       - {place: arm_in, ref: arm, is_return: true}
 
-  # --- the machine cuts: behind a closed door, on a clamped part --
+  # --- the machine cuts: whatever the door and chuck are doing ----
   op1:
     label: "machine op1"
     x: 880
@@ -175,14 +175,12 @@ transitions:
     phases: [{name: cut, duration: 8}]
     condition: "$part.state=raw"
     consume:
-      - {place: in_chuck,     bind: part}
-      - {place: door_closed,  bind: door}
-      - {place: chuck_closed, bind: chuck}
+      - {place: in_chuck, bind: part}
+      - {place: cnc_idle, bind: cnc}        # the controller runs the cycle
     produce:
-      - {place: in_chuck,     ref: part, state: {raw: op1}}
-      - {place: catcher,      pack: [], kind: offcut}
-      - {place: door_closed,  ref: door, is_return: true}
-      - {place: chuck_closed, ref: chuck, is_return: true}
+      - {place: in_chuck, ref: part, state: {raw: op1}}
+      - {place: catcher,  pack: [], kind: offcut}
+      - {place: cnc_idle, ref: cnc, is_return: true}
 
   op2:
     label: "machine op2"
@@ -191,13 +189,11 @@ transitions:
     phases: [{name: cut, duration: 6}]
     condition: "$part.state=flipped"
     consume:
-      - {place: in_chuck,     bind: part}
-      - {place: door_closed,  bind: door}
-      - {place: chuck_closed, bind: chuck}
+      - {place: in_chuck, bind: part}
+      - {place: cnc_idle, bind: cnc}        # the controller runs the cycle
     produce:
-      - {place: in_chuck,     ref: part, state: {flipped: done}}
-      - {place: door_closed,  ref: door, is_return: true}
-      - {place: chuck_closed, ref: chuck, is_return: true}
+      - {place: in_chuck, ref: part, state: {flipped: done}}
+      - {place: cnc_idle, ref: cnc, is_return: true}
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #
@@ -217,3 +213,5 @@ marking:
     - {resource: door, id: D}
   chuck_open:
     - {resource: chuck, id: C}
+  cnc_idle:
+    - {resource: cnc, id: M}

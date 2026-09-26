@@ -1,13 +1,21 @@
-# The flip cell's interlocks: what the equipment can do, trimmed to what
-# the cell must never do. The net stays physics; this file only names it.
+# The flip cell's interlocks: the net is what the equipment can do, the
+# dangerous things included; these rules are what the cell must never do.
+# The net stays physics; this file only names it.
 net: flip_cell
 description: |
-  The door never closes on the arm, and a part is never left unclamped in
-  the chuck with the arm outside. Only finished parts count as delivered —
-  op1's offcuts land in the catcher, a sink too.
+  Every interlock of the flip cell, as rules. The net lets the arm drive
+  into a closed door, the door close on the arm, the spindle start with the
+  door open or the chuck unclamped, and a part be left loose in the chuck;
+  these rules forbid each. "Never cut with the arm inside" needs no rule of
+  its own: it follows from the rest. Only finished parts count as
+  delivered — op1's offcuts land in the catcher, a sink too.
 never:
-  - "arm_in, door_closed"               # the door never closes on the arm
   - "in_chuck, chuck_open, arm_out"     # no part left unclamped, unattended
+never_fire:
+  close_door: arm_in                    # the door never closes on the arm
+  enter: door_closed                    # the arm never drives into a closed door
+  op1: "door_open | chuck_open"         # no cycle start unless closed and clamped
+  op2: "door_open | chuck_open"
 deliver: [output]
 prefer: throughput
 # Every phase in this net is timed, so nothing is left to declare.
