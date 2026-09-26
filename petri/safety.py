@@ -163,11 +163,11 @@ class SafeSet:
                 self.broken[k] = hit
         if self.start in self.broken:
             raise ValueError(f"the start state breaks {self.broken[self.start]}")
-        # Which moves a never_fire rule bans in each state (the start's check
-        # also validates every predicate, loudly, at load).
+        # Which of each state's moves a never_fire rule bans (checking every
+        # state also validates every predicate, loudly, at load).
         self.banned: Dict[Key, Set[str]] = {}
         for k, marking in self._examples.items():
-            hit = self.banned_in(marking)
+            hit = self.banned_in(marking) & {tid for tid, _ in self.moves[k]}
             if hit:
                 self.banned[k] = hit
         self.physics_safe = _can_reach_a_delivering_cycle(
@@ -298,7 +298,7 @@ class SafeSet:
         for rule in self.never:
             lines.append(f"  never {rule}: removes {len(self._removed_by(rule))} states")
         for tid, when in self.bans.items():
-            n = sum(tid in hit for hit in self.banned.values())
+            n = sum(tid in self.banned.get(k, ()) for k in self.safe)
             lines.append(f"  never_fire {tid} when {when}: bans it in {n} states")
         if self.never or self.bans:
             lines.append(f"{len(self.moves) - len(self.broken)} states left; "
@@ -323,6 +323,13 @@ class SafeSet:
                 {"rule": rule, "removes": len(ks),
                  "example": self.frame(_simplest(ks)) if ks else None}
                 for rule in self.never for ks in [self._removed_by(rule)]
+            ],
+            "bans": [
+                {"transition": tid, "when": when, "states": len(ks),
+                 "example": self.frame(_simplest(ks), blocked={
+                     tid: f"breaks never_fire {tid} when {when}"}) if ks else None}
+                for tid, when in self.bans.items()
+                for ks in [[k for k in self.safe if tid in self.banned.get(k, ())]]
             ],
             "stranded": len(self._stranded()),
             "start_can_produce": self.start in self.safe,

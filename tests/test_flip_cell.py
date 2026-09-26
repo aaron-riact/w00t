@@ -158,3 +158,20 @@ def test_a_workflow_file_takes_move_rules(tmp_path) -> None:
     path.write_text("net: flip_cell\ndeliver: [output]\n"
                     "never_fire:\n  close_door: arm_in\n")
     assert load_workflow(path).bans == {"close_door": "arm_in"}
+
+
+def test_the_summary_lists_move_rules_with_an_example(as_move_rule) -> None:
+    (ban,) = as_move_rule.summary()["bans"]
+    assert (ban["transition"], ban["when"]) == ("close_door", "arm_in")
+    assert ban["states"] > 0
+    assert ban["example"]["blocked"] == {"close_door": "breaks never_fire close_door when arm_in"}
+    assert "arm_in R1" in ban["example"]["description"]
+
+
+def test_a_move_rule_counts_the_states_where_it_bans_a_possible_move(as_move_rule) -> None:
+    """Counted where the move could actually be made — as the blocked list
+    counts it — not wherever the rule's condition happens to hold."""
+    (ban,) = as_move_rule.summary()["bans"]
+    blocked = as_move_rule.blocked()[("close_door", "breaks never_fire close_door when arm_in")]
+    assert ban["states"] == len(blocked) == 138
+    assert "never_fire close_door when arm_in: bans it in 138 states" in as_move_rule.report()
