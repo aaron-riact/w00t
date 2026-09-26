@@ -179,7 +179,12 @@ function viewState() {
       enabled: f.enabled || [],
       blocked: f.blocked || {},
       needs: null,       // what moves wait for is known for the live cell only
-      next: null,        // an example is a state, not the cell's next step
+      // A state, not the cell's next step — except a step of This run,
+      // whose move is the one that starts there.
+      next: state.example.next
+        ? { transition: state.example.next, among: [state.example.next], by: "schedule",
+            why: "the move This run starts at this tick" }
+        : null,
       _historyMarking: f.marking,
       _scrubbed: true,
     };
@@ -2012,6 +2017,18 @@ function blockedWords(s, reason) {
   return reasonWords(reason, labelIn(s), labelIn(s));
 }
 
+// What a drawn example is, in a sentence for the banner over the graph.
+function exampleTitle(kind, entry, s) {
+  const label = labelIn(s);
+  if (kind === "batch") return `This run at tick ${entry.tick}: `
+    + (entry.move ? `${label(entry.move)} starts` : "a part is delivered");
+  if (kind === "blocked") return `A state where ${label(entry.transition)} is blocked — it `
+    + blockedWords(s, entry.reason);
+  if (kind === "rules") return `A state the rule rules out: never ${predicateWords(entry.rule, label)}`;
+  if (kind === "bans") return `A state where the rule blocks ${label(entry.transition)}`;
+  return "An example state";
+}
+
 function selectNode(kind, id) {
   state.selection = { kind, id };
   render();
@@ -2042,8 +2059,15 @@ function renderMeta(s) {
   const max = Math.max(0, s.event_count || 0);
   const scrub = $("scrub");
   scrub.max = max;
+  // Anything but the live cell says so over the graph, with the way back.
+  const banner = $("viewBanner");
+  banner.classList.toggle("hidden", !state.example && state.scrubFrame === null);
+  $("viewBannerText").textContent = state.example
+    ? `Example, not the live cell — ${state.example.title}`
+    : `The past, not the live cell — tick ${s.tick}, `
+      + (state.scrubFrame === 0 ? "the start" : `after event #${state.scrubFrame - 1}`);
   if (state.example) {
-    $("scrubLabel").textContent = `example — ${state.example.title}`;
+    $("scrubLabel").textContent = "example";
   } else if (state.scrubFrame === null) {
     scrub.value = max;
     $("scrubLabel").textContent = "live";
@@ -2302,6 +2326,7 @@ async function init() {
     });
   });
   $("btnLive").addEventListener("click", () => scrubTo(Infinity));
+  $("btnBannerLive").addEventListener("click", () => scrubTo(Infinity));
 
   $("scheduler").addEventListener("change", (e) => api.sched(e.target.value));
   $("goalLabel").addEventListener("click", () => {
@@ -2434,7 +2459,8 @@ async function init() {
     state.example = {
       key: `${btn.dataset.show}:${btn.dataset.index}`,
       frame: entry.example,
-      title: entry.example.description,
+      title: exampleTitle(btn.dataset.show, entry, state.live),
+      next: btn.dataset.show === "batch" ? entry.move : null,
     };
     render();
   });
