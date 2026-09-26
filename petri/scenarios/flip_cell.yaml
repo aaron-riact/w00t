@@ -41,8 +41,8 @@ places:
   in_chuck:      {label: "in chuck",        x:  980, y: 140, capacity: 1}
   chuck_open:    {label: "chuck open",      x: 1120, y:  60}
   chuck_closed:  {label: "chuck clamped",   x: 1120, y: 220}
-  nest:          {label: "nest",            x:  320, y: 600}
-  in_nest:       {label: "in nest",         x:  520, y: 600, capacity: 1}
+  nest:          {label: "nest",            x:  320, y: 730}
+  in_nest:       {label: "in nest",         x:  520, y: 730, capacity: 1}
   catcher:       {label: "offcut catcher",  x: 1360, y: 140}
 
 # ---------------------------------------------------------------- #
@@ -62,7 +62,7 @@ use:
     ports: {in_gripper: in_gripper, gripper_free: gripper_free, arm: arm_out,
             holder_open: nest, in_holder: in_nest}
     x: 420
-    y: 470
+    y: 600
 
 # ---------------------------------------------------------------- #
 # Transitions                                                      #
@@ -100,7 +100,7 @@ transitions:
   turn:
     label: "go round the nest"
     x: 640
-    y: 600
+    y: 730
     phases: [{name: moveJ, duration: 2}]
     # The arm goes round to the nest's far side, so the part it grips next
     # faces the chuck the other way: face A done, face B to come.
