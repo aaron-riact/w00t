@@ -1,0 +1,75 @@
+description: |
+  A part passing between a gripper and a workholding — a chuck, a vise, a
+  nest. The part is held in one of three ways: in the gripper, gripped and
+  held (in the holder and still gripped — the internal place `both`), or
+  in the holder alone. Four gripper moves pass it between them; clamping
+  and unclamping stay the holder's own moves, in the parent net.
+
+  Both handover styles are in these physics:
+    both-closed   load: insert, clamp, release   take: grip, unclamp, withdraw
+    both-open     load: insert, release, clamp   take: unclamp, grip, withdraw
+  Which one a cell may use is a rule, not a second template: "never
+  in_holder with holder_open" (the part loose) leaves only both-closed.
+
+  Ports:
+    in_gripper    the part in a gripper, as {gripper, part}
+    gripper_free  free grippers
+    arm           the arm, where it must be to reach the holder
+    holder_open   the holder's open state — a part goes in and comes out
+                  only while it is open
+    in_holder     the part in the holder, released
+ports: [in_gripper, gripper_free, arm, holder_open, in_holder]
+places:
+  both: {label: "gripped and held", x: 0, y: 0}
+transitions:
+  insert:
+    label: "insert into holder"
+    x: -90
+    y: -60
+    condition: "!in_holder, !both"             # the holder is empty
+    phases: [{name: insert, duration: 1}]
+    consume:
+      - {place: in_gripper,  bind: h, unpack: [gripper, part]}
+      - {place: arm,         bind: arm}
+      - {place: holder_open, bind: holder}     # nothing goes into a closed holder
+    produce:
+      - {place: both,        pack: [gripper, part]}
+      - {place: arm,         ref: arm, is_return: true}
+      - {place: holder_open, ref: holder, is_return: true}
+  release:
+    label: "release gripper"
+    x: 90
+    y: -60
+    phases: [{name: release, duration: 1}]
+    consume:
+      - {place: both, bind: h, unpack: [gripper, part]}
+      - {place: arm,  bind: arm}
+    produce:
+      - {place: in_holder,    ref: part}
+      - {place: gripper_free, ref: gripper, is_return: true}
+      - {place: arm,          ref: arm, is_return: true}
+  grip:
+    label: "grip in holder"
+    x: 90
+    y: 60
+    phases: [{name: grip, duration: 1}]
+    consume:
+      - {place: in_holder,    bind: part}
+      - {place: gripper_free, bind: gripper}
+      - {place: arm,          bind: arm}
+    produce:
+      - {place: both, pack: [gripper, part]}
+      - {place: arm,  ref: arm, is_return: true}
+  withdraw:
+    label: "withdraw from holder"
+    x: -90
+    y: 60
+    phases: [{name: withdraw, duration: 1}]
+    consume:
+      - {place: both,        bind: h, unpack: [gripper, part]}
+      - {place: arm,         bind: arm}
+      - {place: holder_open, bind: holder}     # a clamped part does not come out
+    produce:
+      - {place: in_gripper,  pack: [gripper, part]}
+      - {place: arm,         ref: arm, is_return: true}
+      - {place: holder_open, ref: holder, is_return: true}
