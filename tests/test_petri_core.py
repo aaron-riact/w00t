@@ -3071,3 +3071,24 @@ def test_peek_says_what_choose_will_pick_without_moving_on() -> None:
     assert FirstAvailable().peek(enabled)[0].id == "work"
     assert RandomChoice(0).peek(enabled) is None                           # cannot be known ahead
     assert RandomChoice(0).peek(enabled[:1])[0].id == "work"              # one option is no choice
+
+
+def test_a_condition_names_its_places_negated_or_not() -> None:
+    from petri.net import condition_places
+
+    assert condition_places("door_closed, !arm_in, $part.state=raw") == [
+        ("door_closed", False), ("arm_in", True)]
+    assert condition_places("?station.vise=V2 | ?!station.part, ?part, @goal FEED") == [
+        ("station", False), ("station", True)]
+
+
+def test_a_condition_is_drawn_as_read_and_inhibitor_arcs() -> None:
+    """A condition takes no token; the graph still shows what it tests."""
+    net = PetriNet("test")
+    for pid in ("src", "dst", "door", "arm"):
+        net.places[pid] = Place(pid)
+    net.transitions["t"] = Transition(
+        "t", condition="door, !arm",
+        consume=[InputArc(place="src", bind="x")], produce=[OutputArc(place="dst", expr=Ref("x"))])
+    kinds = {(a["src"], a["kind"]) for a in net.arcs() if a["dst"] == "t"}
+    assert kinds == {("src", "in"), ("door", "read"), ("arm", "inhibit")}

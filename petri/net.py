@@ -157,6 +157,39 @@ class MergeNode:
 
 
 # --------------------------------------------------------------------------- #
+# The places a condition names                                                #
+# --------------------------------------------------------------------------- #
+
+def place_term(term: str) -> Optional[Tuple[str, str, str]]:
+    """A condition term as (prefix, place, rest), or None if it names no place.
+
+    The grammar's place terms are `place`, `!place`, `?place.role…` and
+    `?!place.role…`; `?var` (no dot), `$…` and `@goal …` name bindings and
+    goals, not places."""
+    t = term.strip()
+    if not t or t.startswith("$") or t.startswith("@goal"):
+        return None
+    prefix = next(p for p in ("?!", "?", "!", "") if t.startswith(p))
+    body = t[len(prefix):]
+    if prefix.startswith("?") and "." not in body:
+        return None                                # a binding variable
+    name = body.split(".", 1)[0]
+    return prefix, name, body[len(name):]
+
+
+def condition_places(condition: str) -> List[Tuple[str, bool]]:
+    """The places a condition tests, each once, with whether the test is
+    negated (`!place`, `?!place…`) — read and inhibitor arcs on the graph."""
+    out: List[Tuple[str, bool]] = []
+    for alt in condition.split("|"):
+        for raw in alt.split(","):
+            parsed = place_term(raw)
+            if parsed and (parsed[1], "!" in parsed[0]) not in out:
+                out.append((parsed[1], "!" in parsed[0]))
+    return out
+
+
+# --------------------------------------------------------------------------- #
 # Group (visual-only container)                                               #
 # --------------------------------------------------------------------------- #
 
@@ -572,9 +605,20 @@ class PetriNet:
         for macro in self.macro_transitions.values():
             macro_children.update(macro.children)
 
+        def reads(condition: Optional[str], dst: str) -> None:
+            """What a condition tests, drawn: it takes no token."""
+            for pid, negated in condition_places(condition or ""):
+                place = self.places.get(pid)
+                out.append({
+                    "src": pid, "dst": dst, "kind": "inhibit" if negated else "read",
+                    "is_return": False,
+                    "is_resource": bool(place and place.resource_pool),
+                })
+
         for t in self.transitions.values():
             if t.id in macro_children:
                 continue  # rendered via its parent macro
+            reads(t.condition, t.id)
             for arc in t.consume:
                 src_place = self.places.get(arc.place)
                 d: Dict[str, Any] = {
@@ -604,6 +648,7 @@ class PetriNet:
                 child = self.transitions.get(child_id)
                 if child is None:
                     continue
+                reads(child.condition, macro_id)
                 for arc in child.consume:
                     if arc.place not in in_places:
                         src_place = self.places.get(arc.place)

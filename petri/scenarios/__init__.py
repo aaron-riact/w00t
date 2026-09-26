@@ -39,6 +39,7 @@ from ruamel.yaml import YAML
 from ..net import (
     DeviceCommand, GoalRule, Group, InputArc, MacroTransition, MergeNode, NodeLayout,
     OutputArc, OutputExpr, Pack, PetriNet, Phase, Place, Ref, StateTransition, Transition,
+    place_term,
 )
 from ..tokens import ResourceToken, Token
 from world.factory import WORLD_KINDS
@@ -266,21 +267,14 @@ def _load_template(subnet_dir: Path, name: str, where: str) -> Mapping[str, Any]
 
 
 def _rename_places(condition: str, rename) -> str:
-    """A condition with every place it names passed through `rename`.
-
-    The grammar's place terms are `place`, `!place`, `?place.role…` and
-    `?!place.role…`; `?var` (no dot), `$…` and `@goal …` name bindings and
-    goals, not places, and pass through unchanged."""
+    """A condition with every place it names (`place_term`) passed through
+    `rename`; bindings and goals pass through unchanged."""
     def term(raw: str) -> str:
-        t = raw.strip()
-        if not t or t.startswith("$") or t.startswith("@goal"):
-            return t
-        prefix = next(p for p in ("?!", "?", "!", "") if t.startswith(p))
-        body = t[len(prefix):]
-        if prefix.startswith("?") and "." not in body:
-            return t                               # a binding variable
-        name = body.split(".", 1)[0]
-        return prefix + rename(name) + body[len(name):]
+        parsed = place_term(raw)
+        if parsed is None:
+            return raw.strip()
+        prefix, name, rest = parsed
+        return prefix + rename(name) + rest
     return " | ".join(", ".join(term(x) for x in alt.split(",")) for alt in condition.split("|"))
 
 

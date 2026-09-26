@@ -447,6 +447,8 @@ body {
 .arc.resource { opacity: 0.5; stroke-width: 1; }
 .arc.return { stroke-dasharray: 4 3; }
 .arc.merge-in { stroke-dasharray: 6 3; stroke: var(--accent); opacity: 0.6; }
+/* A condition's test takes no token: dotted, an arrow to read, a circle to inhibit. */
+.arc.read, .arc.inhibit { stroke-dasharray: 1.5 3; stroke-linecap: round; }
 .arc-label {
   fill: var(--warn); font-size: 9px; text-anchor: middle;
   font-weight: 700; pointer-events: none; user-select: none;

@@ -459,11 +459,14 @@ function _buildArcs(s) {
     if (!src || !dst) return;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
     const isMergeIn = a.kind === "merge_in";
-    const cls = isMergeIn ? "arc merge-in"
+    // A condition's test takes no token: a read arc, or an inhibitor for `!place`.
+    const test = a.kind === "read" || a.kind === "inhibit" ? ` ${a.kind}` : "";
+    const cls = (isMergeIn ? "arc merge-in"
       : a.is_return ? "arc resource return"
       : a.is_resource ? "arc resource"
-      : "arc";
-    const marker = isMergeIn ? "url(#arrow)" : a.is_return ? "url(#arrow-return)" : "url(#arrow)";
+      : "arc") + test;
+    const marker = a.kind === "inhibit" ? "url(#inhibit)"
+      : a.is_return ? "url(#arrow-return)" : "url(#arrow)";
     arcsG._lines.set(i, el("line", {
       x1, y1, x2, y2, class: cls,
       "marker-end": marker,
