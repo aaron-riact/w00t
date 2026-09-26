@@ -1,0 +1,14 @@
+# The flip cell's interlocks: what the equipment can do, trimmed to what
+# the cell must never do. The net stays physics; this file only names it.
+net: flip_cell
+description: |
+  The door never closes on the arm, and a part is never left unclamped in
+  the chuck with the arm outside. Only finished parts count as delivered —
+  op1's offcuts land in the catcher, a sink too.
+never:
+  - "arm_in, door_closed"               # the door never closes on the arm
+  - "in_chuck, chuck_open, arm_out"     # no part left unclamped, unattended
+deliver: [output]
+prefer: throughput
+# Every phase in this net is timed, so nothing is left to declare.
+durations: {}
