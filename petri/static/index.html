@@ -37,22 +37,31 @@
           <option value="random" title="Picks a move at random">random</option>
         </select>
       </label>
-      <button id="toggleResources" class="btn small" title="Show resources, hide returns">res</button>
-      <label class="toggle" title="Draw each resource as a ring around what it holds — hollow when it holds nothing">
-        <input id="toggleRings" type="checkbox" />
-        <span>rings</span>
-      </label>
-      <label class="toggle" title="Drag places &amp; transitions to reposition">
-        <input id="toggleEdit" type="checkbox" />
-        <span>edit</span>
-      </label>
-      <button id="btnSaveYaml" class="btn small" title="Save current node positions to the YAML file">Save YAML</button>
-      <button id="btnCompress" class="btn small" title="Compress layout history (keep only latest position per node)">Compress</button>
+      <div class="group">
+        <span class="group-label">show</span>
+        <button id="toggleResources" class="btn small" title="Show resources, hide returns">arcs: no returns</button>
+        <label class="toggle" title="Draw each resource as a ring around what it holds — hollow when it holds nothing">
+          <input id="toggleRings" type="checkbox" />
+          <span>rings</span>
+        </label>
+      </div>
+      <!-- Arranging the drawing is the net's author's work, not the cell's: one menu. -->
+      <details class="menu">
+        <summary class="btn small" title="Move the nodes and save where they are">Layout ▾</summary>
+        <div class="menu-body">
+          <label class="toggle" title="Drag places &amp; transitions to reposition">
+            <input id="toggleEdit" type="checkbox" />
+            <span>drag nodes</span>
+          </label>
+          <button id="btnSaveYaml" class="btn small" title="Save current node positions to the YAML file">Save to YAML</button>
+          <button id="btnCompress" class="btn small" title="Compress layout history (keep only latest position per node)">Compress history</button>
+        </div>
+      </details>
     </div>
     <div class="meta">
       tick <strong id="tick">0</strong>
       · events <strong id="evCount">0</strong>
-      · <span id="goalLabel" class="goal" title="Active goal from the decision table — click to turn goal gating off/on">goal —</span>
+      <span id="goalWrap">· <span id="goalLabel" class="goal" title="Active goal from the decision table — click to turn goal gating off/on">goal —</span></span>
       · <span id="connStatus" class="conn">…</span>
     </div>
   </header>

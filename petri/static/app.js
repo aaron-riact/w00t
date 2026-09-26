@@ -2043,6 +2043,8 @@ function renderMeta(s) {
   $("evCount").textContent = s.event_count;
   const goal = $("goalLabel");
   const off = !!s.goal_override;
+  // A net without a goal table has no goal to show or lift.
+  $("goalWrap").hidden = !(s.net.goals || []).length;
   if (s.goal) {
     goal.textContent = `goal ${s.goal}` + (off ? " (off)" : "");
     goal.classList.add("active");
@@ -2357,7 +2359,8 @@ async function init() {
   });
   $("scrub").addEventListener("input", (e) => scrubTo(parseInt(e.target.value, 10)));
 
-  const RES_LABELS = [["all", "Show all arcs"], ["res", "Show resources, hide returns"], ["part", "Show part flow only"]];
+  const RES_LABELS = [["arcs: all", "Show all arcs"], ["arcs: no returns", "Show resources, hide returns"],
+                      ["arcs: parts only", "Show part flow only"]];
   {
     const [label, title] = RES_LABELS[state.resState];
     const btn = $("toggleResources");
@@ -2386,6 +2389,13 @@ async function init() {
     state.editMode = e.target.checked;
     $("graph").classList.toggle("editing", state.editMode);
     if (!state.editMode) await flushLayout();
+  });
+
+  // A menu closes on a click anywhere outside it, as menus do.
+  document.addEventListener("click", (ev) => {
+    for (const d of document.querySelectorAll("details.menu[open]")) {
+      if (!d.contains(ev.target)) d.open = false;
+    }
   });
 
   $("btnSaveYaml").addEventListener("click", async () => {
