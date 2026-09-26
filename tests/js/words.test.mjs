@@ -80,3 +80,15 @@ test("an event reads as what happened to which move", async () => {
   assert.equal(w({ type: "transition_failed", payload: { instance_id: "i1", reason: "timeout" } }),
                "pick raw part failed: timeout");
 });
+
+test("a token's drawn name keeps what tells it apart", async () => {
+  const { shortName } = await import("../../petri/static/words.js");
+  assert.equal(shortName({ resource_id: "G1" }), "G1");
+  assert.equal(shortName({ resource_id: "CNC_A" }), "A");
+  assert.equal(shortName({ resource_id: "CNC_B" }), "B");
+  assert.equal(shortName({ resource_id: "washer" }), "was");
+  assert.equal(shortName({ data: { label: "P12" } }), "P12");
+  assert.equal(shortName({ kind: "offcut", parts: {}, data: {} }), "");
+  assert.equal(shortName({ kind: "c", parts: { vise: { resource_id: "V1" }, part: { data: { label: "P1" } } } }), "V1");
+  assert.equal(shortName({ kind: "c", parts: { part: { data: { label: "P3" } } } }), "P3");
+});

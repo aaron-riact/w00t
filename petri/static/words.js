@@ -111,3 +111,24 @@ export function eventWords(e, labelOf, moveOf) {
     default:                     return `${e.type} ${move}`;
   }
 }
+
+// The name drawn inside a token, three characters at most: a resource's id,
+// a part's label. A longer id keeps its last segment — CNC_A and CNC_B are
+// "A" and "B", not both "CNC"; the colour already says CNC. An anonymous
+// part says nothing, its shade already says its state, and a by-product (an
+// offcut) says nothing either: "off" read as a switch. A composite is named
+// by the resources it holds — "V1" for a vise however loaded — since its
+// own id is an arbitrary hash.
+export function shortName(tok) {
+  if (tok.parts && Object.keys(tok.parts).length) {
+    const held = Object.values(tok.parts).map(p => p.resource_id).filter(Boolean);
+    return held.length ? fitName(held[0]) : shortName(Object.values(tok.parts)[0]);
+  }
+  return fitName(tok.resource_id || tok.data?.label || "");
+}
+
+function fitName(name) {
+  if (name.length <= 3) return name;
+  const last = name.split(/[_\-. ]/).pop();
+  return (last && last.length <= 3 ? last : name).slice(0, 3);
+}

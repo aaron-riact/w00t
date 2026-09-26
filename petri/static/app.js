@@ -21,7 +21,9 @@ import { freshTransient } from "./transient.js";
 import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
-import { eventWords, moveDuration, predicateWords, reasonWords, termWords, waysWords } from "./words.js";
+import {
+  eventWords, moveDuration, predicateWords, reasonWords, shortName, termWords, waysWords,
+} from "./words.js";
 import { followSchedule } from "./schedule.js";
 
 const $  = (id) => document.getElementById(id);
@@ -1235,26 +1237,12 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
     }
   }
   // Rings: the centre names what fills it; the rings' colours say what holds it.
-  const label = tokenShortLabel(state.rings ? centre(tok) : tok);
+  const label = shortName(state.rings ? centre(tok) : tok);
   const size = Math.max(8, r * 0.62);          // grows with the token
   if (label) g.appendChild(el("text", {
     class: "token-label", x: tx, y: ty + size * 0.36, text: label,
     style: `fill:${under ? inkOn(under) : "var(--text)"};font-size:${size}px`,
   }));
-}
-
-// A short name for a token: a resource's id, a part's label — an anonymous
-// part says nothing, its shade already says its state, and a by-product
-// (an offcut) says nothing either: "off" read as a switch. Its colour says
-// it is not a workpiece; the tooltip names it. A composite is named by the resources it holds —
-// "V1" for a vise however loaded — since its own id is an arbitrary hash.
-function tokenShortLabel(tok) {
-  if (tok.parts && Object.keys(tok.parts).length) {
-    const held = Object.values(tok.parts).map(p => p.resource_id).filter(Boolean);
-    return (held[0] || tokenShortLabel(Object.values(tok.parts)[0])).slice(0, 3);
-  }
-  const lab = tok.resource_id || tok.data?.label || "";
-  return lab.slice(0, 3);
 }
 
 function tokenTooltip(tok) {
