@@ -51,6 +51,14 @@ class RandomChoice(Scheduler):
         flat = self._flatten(enabled)
         return self.rng.choice(flat) if flat else None
 
+    def peek(self, enabled):
+        """Known ahead only when one transition is possible — which of its
+        bindings the choice takes stays random."""
+        if len(enabled) != 1:
+            return None
+        t, bindings = enabled[0]
+        return (t, bindings[0][0])
+
 
 class RoundRobin(Scheduler):
     """Cycles through enabled transitions — fair across competing transitions."""

@@ -3070,3 +3070,4 @@ def test_peek_says_what_choose_will_pick_without_moving_on() -> None:
     assert rr.peek(enabled)[0].id == rr.choose(enabled)[0].id == "two"
     assert FirstAvailable().peek(enabled)[0].id == "work"
     assert RandomChoice(0).peek(enabled) is None                           # cannot be known ahead
+    assert RandomChoice(0).peek(enabled[:1])[0].id == "work"              # one option is no choice
