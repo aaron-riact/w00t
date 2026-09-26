@@ -53,3 +53,30 @@ test("a blocked move's reason names places and moves as the graph does", async (
                "would jam the cell: after it, no part could be delivered");
   assert.equal(r("something new"), "something new");
 });
+
+test("the ways to start a move are counted per input", async () => {
+  const { waysWords } = await import("../../petri/static/words.js");
+  const b = (part, gripper) => ({ vars: { part: { id: part }, gripper: { id: gripper },
+                                          _occupied0: { id: "R1" } } });
+  assert.equal(waysWords([b("p1", "g1"), b("p1", "g2"), b("p2", "g1"), b("p2", "g2")]),
+               "2 parts × 2 grippers");
+  assert.equal(waysWords([b("p1", "g1")]), "");
+  const held = { vars: { h: { id: "c1", parts: { part: {} } }, part: { id: "p1" } } };
+  assert.equal(waysWords([held, { vars: { h: { id: "c2", parts: { part: {} } }, part: { id: "p1" } } }]),
+               "2 ways");
+});
+
+test("an event reads as what happened to which move", async () => {
+  const { eventWords } = await import("../../petri/static/words.js");
+  const labelOf = (id) => ({ pick: "pick raw part" })[id] || id;
+  const moveOf = (iid) => ({ i1: "pick" })[iid];
+  const w = (e) => eventWords(e, labelOf, moveOf);
+  assert.equal(w({ type: "transition_fired", payload: { instance_id: "i1", transition_id: "pick",
+    binding: { part: { data: { label: "P1" } }, gripper: { resource_id: "G1" }, _occupied0: { resource_id: "R1" } } } }),
+    "started pick raw part (P1, G1)");
+  assert.equal(w({ type: "transition_completed", payload: { transition_id: "pick" } }), "finished pick raw part");
+  assert.equal(w({ type: "phase_advanced", payload: { instance_id: "i1", phase: "grasp" } }),
+               "pick raw part: step grasp");
+  assert.equal(w({ type: "transition_failed", payload: { instance_id: "i1", reason: "timeout" } }),
+               "pick raw part failed: timeout");
+});

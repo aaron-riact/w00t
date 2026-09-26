@@ -21,7 +21,7 @@ import { freshTransient } from "./transient.js";
 import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
-import { moveDuration, predicateWords, reasonWords, termWords } from "./words.js";
+import { eventWords, moveDuration, predicateWords, reasonWords, termWords, waysWords } from "./words.js";
 import { followSchedule } from "./schedule.js";
 
 const $  = (id) => document.getElementById(id);
@@ -1404,7 +1404,7 @@ function renderTransitionList(s) {
       li.className = "enabled";
       li.innerHTML =
         `<div><span class="label"></span> <span class="meta"></span></div>` +
-        `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}">Fire ▸</button></div>`;
+        `<div class="actions"><button class="btn small primary" data-action="fire" data-tid="${item.tid}" title="Start this move now">Start ▸</button></div>`;
     }
   }
 
@@ -1446,7 +1446,7 @@ function updateEnabledItem(li, e, s) {
   const isNext = s.next && s.next.transition === e.transition_id;
   li.querySelector(".meta").textContent = why
     ? `blocked · ${blockedWords(s, why)}`
-    : (isNext ? "next · " : "") + `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
+    : [isNext ? "next" : "", waysWords(bindings)].filter(Boolean).join(" · ");
   // The physics allows it; the workflow does not. Shown, never fired — and
   // marked so _updateButtonStates keeps the button disabled.
   li.className = why ? "blocked" : "enabled" + (isNext ? " next" : "");
@@ -1482,8 +1482,9 @@ function updateRunningItem(li, inst, s) {
   }
   btn.dataset.action = "complete";
   li.className = "running" + (isManual ? " manual" : "");
-  li.querySelector(".meta").textContent =
-    `total ${totalText} · phase ${inst.phase_index + 1}/${inst.phase_count} ${phaseText}`;
+  li.querySelector(".meta").textContent = inst.phase_count > 1
+    ? `${totalText} ticks · step ${inst.phase_index + 1} of ${inst.phase_count}: ${phaseText}`
+    : isManual || inst.phase_command ? phaseText : `${totalText} ticks`;
   if (inst.phase_command) {
     // The device owns this phase's completion; the row's button is a
     // status, not a control. Marked so _updateButtonStates keeps it
@@ -1891,6 +1892,11 @@ function renderEvents(s) {
 
 function drawEvents(events) {
   const ev = $("eventList"); ev.innerHTML = "";
+  const s = state.live;
+  const label = s ? labelIn(s) : (id) => id;
+  // Phase and failure events name only the instance; its fired event, the move.
+  const moveOf = new Map(events.filter(e => e.type === "transition_fired")
+    .map(e => [e.payload.instance_id, e.payload.transition_id]));
   // Show newest first; cap to 200.
   const slice = events.slice(-200);
   for (let i = slice.length - 1; i >= 0; i--) {
@@ -1899,12 +1905,11 @@ function drawEvents(events) {
     const li = document.createElement("li");
     const cls = (e.type || "").toLowerCase().replace(/[^a-z]/g, "-");
     li.className = cls;
+    li.title = `event #${seq} — click to see the cell just after it`;
     if (state.scrubFrame === seq + 1) li.classList.add("scrubbed");
-    const detail = e.payload?.transition_id || e.payload?.label
-      || JSON.stringify(e.payload).slice(0, 60);
     li.innerHTML =
-      `<span class="t">#${seq}</span>` +
-      `<span><span class="k">${escapeHTML(e.type)}</span> ${escapeHTML(detail)}</span>`;
+      `<span class="t">t ${escapeHTML(e.t)}</span>` +
+      `<span>${escapeHTML(eventWords(e, label, (iid) => moveOf.get(iid)))}</span>`;
     li.addEventListener("click", () => scrubTo(seq + 1));
     ev.appendChild(li);
   }
@@ -1922,7 +1927,7 @@ function renderDetails(s) {
   const title = $("detailsTitle");
   if (!sel) {
     title.textContent = "Details";
-    body.innerHTML = `<span class="muted">Click a place, transition or resource.</span>`;
+    body.innerHTML = `<span class="muted">Click a place, a move or a resource.</span>`;
     return;
   }
   if (sel.kind === "place") {
@@ -1933,11 +1938,13 @@ function renderDetails(s) {
     body.innerHTML =
       `<dl>` +
       `<dt>id</dt><dd>${escapeHTML(p.id)}</dd>` +
-      `<dt>capacity</dt><dd>${p.capacity ?? "∞"}</dd>` +
-      `<dt>tokens</dt><dd>${toks.length}</dd>` +
-      (p.resource_pool ? `<dt>pool</dt><dd>${escapeHTML(p.resource_pool)}</dd>` : "") +
+      `<dt>holds</dt><dd>${toks.length}${p.capacity != null ? ` of ${p.capacity}` : ""}</dd>` +
+      (p.resource_pool ? `<dt>home of</dt><dd>the ${escapeHTML(p.resource_pool)}s</dd>` : "") +
       `</dl>` +
-      `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre>`;
+      (toks.length ? `<ul class="token-lines">${toks.map(t =>
+        `<li>${escapeHTML(tokenTooltip(t))}</li>`).join("")}</ul>` : "") +
+      `<details><summary class="muted small">raw data</summary>`
+      + `<pre>${escapeHTML(JSON.stringify(toks, null, 2))}</pre></details>`;
   } else if (sel.kind === "merge") {
     const m = s.net.merges && s.net.merges.find(m => m.id === sel.id);
     if (!m) return;
@@ -1955,7 +1962,7 @@ function renderDetails(s) {
     if (!t) return;
     const insts = (s.instances || []).filter(i => i.transition_id === t.id);
     const inst = insts.find(i => i.state === "running") || insts[0];
-    title.textContent = `Transition — ${t.label}`;
+    title.textContent = `Move — ${t.label}`;
     body.innerHTML =
       `<dl>` +
       `<dt>id</dt><dd>${escapeHTML(t.id)}</dd>` +

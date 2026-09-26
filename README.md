@@ -291,8 +291,8 @@ python -m petri --scenario torquestation_goals --no-goals --workflow torquestati
 
 With `--workflow`, the side panel shows the workflow's report; **show**
 draws an entry's example state on the canvas — a refused move's example
-draws that move blocked — and **Live** returns. The pump and the operator's
-Fire both go through the filter. A move it will not allow is shown **blocked** — dashed on the graph, its
+draws that move blocked — and **Back to live** returns. The pump and the
+operator's **Start** both go through the filter. A move it will not allow is shown **blocked** — dashed on the graph, its
 reason in the sidebar — and firing a blocked move over HTTP is a 409 with the
 reason. Without the flag nothing changes.
 
@@ -316,7 +316,7 @@ wins over either:
 ## Multi-firing transitions
 
 A transition with N enabled bindings can have N concurrent firings
-alive at once. The Running side panel lists each instance separately
+alive at once. The Moves side panel lists each instance separately
 with its own progress bar and **Advance ▸** button (which short-circuits
 the timer for timed phases, or confirms a manual one). Inside the
 transition's rect, one tiny progress bar per concurrent instance stacks

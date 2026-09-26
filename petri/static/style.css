@@ -328,9 +328,6 @@ body {
 #eventList li:hover { background: var(--bg-soft); }
 #eventList li.scrubbed { background: rgba(124,92,255,0.18); }
 #eventList li .t { color: var(--muted); }
-#eventList li.fired    .k { color: var(--ok); }
-#eventList li.completed .k { color: var(--info); }
-#eventList li.failed    .k { color: var(--danger); }
 
 /* scrubber */
 .scrubber {
@@ -622,3 +619,6 @@ body {
 #cellAbout.single summary { cursor: default; list-style: none; }
 #cellAbout.single summary::after { content: none; }
 #cellMore p { margin: 6px 0 0; line-height: 1.4; color: var(--muted); }
+
+/* A place's tokens, one line each, in words. */
+.token-lines { margin: 6px 0; padding-left: 16px; font-size: 12px; white-space: pre-line; }

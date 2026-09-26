@@ -71,3 +71,43 @@ export function reasonWords(reason, labelOf, moveLabel) {
     return "waits for a running move to finish first";
   return reason;
 }
+
+// A token's short name: a resource's id, a part's label.
+const nameOf = (tok) => tok.resource_id || tok.data?.label || "";
+
+// The ways a move can start, from its enabled bindings: how many choices
+// each input offers — "4 parts × 2 grippers". Hidden variables (a held
+// resource, `_…`) and composites (their parts are counted) say nothing;
+// an input with one choice is no choice.
+export function waysWords(bindings) {
+  const seen = new Map();                       // variable -> Set of token ids
+  for (const b of bindings) {
+    for (const [v, tok] of Object.entries(b.vars || {})) {
+      if (v.startsWith("_") || (tok.parts && Object.keys(tok.parts).length)) continue;
+      if (!seen.has(v)) seen.set(v, new Set());
+      seen.get(v).add(tok.id);
+    }
+  }
+  const choices = [...seen].filter(([, ids]) => ids.size > 1)
+    .map(([v, ids]) => `${ids.size} ${v}s`);
+  return choices.length ? choices.join(" × ")
+    : bindings.length > 1 ? `${bindings.length} ways` : "";
+}
+
+// One event of the log, as a line: what happened to which move, and with
+// what. `moveOf` names the move an instance belongs to — phase and failure
+// events carry only the instance.
+export function eventWords(e, labelOf, moveOf) {
+  const p = e.payload || {};
+  const move = labelOf(p.transition_id || moveOf(p.instance_id) || "?");
+  const taken = Object.entries(p.binding || {})
+    .filter(([v]) => !v.startsWith("_")).map(([, tok]) => nameOf(tok)).filter(Boolean);
+  switch (e.type) {
+    case "transition_fired":     return `started ${move}` + (taken.length ? ` (${taken.join(", ")})` : "");
+    case "transition_completed": return `finished ${move}`;
+    case "phase_advanced":       return `${move}: step ${p.phase}`;
+    case "transition_failed":    return `${move} failed: ${p.reason}`;
+    case "tokens_returned":      return `${move}: its tokens went back`;
+    default:                     return `${e.type} ${move}`;
+  }
+}
