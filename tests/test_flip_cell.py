@@ -339,6 +339,10 @@ def test_the_batch_summary_shows_each_section_move_by_move(rhythm) -> None:
     first = summary["sections"][0]["steps"][0]
     assert (first["tick"], first["move"], first["takes"]) == (0, "pick", 4)
     assert first["example"]["description"].startswith("tick 0: pick raw part — ")
+    second = summary["sections"][0]["steps"][1]
+    assert (second["tick"], second["example"]["tick"]) == (3, 3)   # the frame says its tick
+    running = second["example"]["instances"]
+    assert [(i["transition_id"], i["phase_name"]) for i in running] == [("pick", "pick")]
 
 
 def test_the_report_and_the_api_carry_the_batch() -> None:

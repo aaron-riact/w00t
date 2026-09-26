@@ -151,8 +151,12 @@ class Rhythm:
             raise ValueError(f"{safe.scenario}: the workflow declares no durations")
         self.safe = safe
         net = load_scenario(safe.path)
+        # One timed phase per move, named as the live net names it — its one
+        # phase's name, or the move's own when it has several.
         self._net = replace(net, transitions={
-            tid: replace(t, static_phases=(Phase("run", safe.ticks[tid]),))
+            tid: replace(t, static_phases=(Phase(
+                t.static_phases[0].name if len(t.static_phases) == 1 else tid,
+                safe.ticks[tid]),))
             for tid, t in net.transitions.items()
         })
         # One scratch engine, cleared and refilled for every state tried: the
@@ -392,6 +396,7 @@ class Rhythm:
                     continue
                 what = self._net.transitions[action[0]].label if action else "part delivered"
                 frame = self.frame(k)
+                frame["tick"] = tick
                 frame["description"] = f"tick {tick}: {what} — {frame['description']}"
                 rows.append({"tick": tick, "move": action[0] if action else None,
                              "takes": self.safe.ticks[action[0]] if action else 0,
