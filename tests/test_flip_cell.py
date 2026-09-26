@@ -78,3 +78,22 @@ def test_without_it_round_robin_wedges_the_cell() -> None:
     engine = _pump(None)
     assert engine.net.places["output"].tokens == []
     assert engine.clock == 600
+
+
+def test_the_plan_waits_rather_than_fidget() -> None:
+    """While the robot is busy, clamping the empty chuck and unclamping it
+    again cost nothing and tied with waiting, and round robin picked them.
+    When waiting is as good as any move, the pump now makes none."""
+    from petri.runtime import Session, SessionConfig, _step_once
+    from petri.scenarios import list_scenarios
+
+    session = Session(SessionConfig(list_scenarios(), "flip_cell"),
+                      workflow="flip_cell_interlocks")
+    fired = []
+    for _ in range(60):
+        before = len(session.engine.events)
+        _step_once(session)
+        fired += [e.payload["transition_id"] for e in list(session.engine.events)[before:]
+                  if e.type == "transition_fired"]
+    assert not any((a, b) == ("clamp", "unclamp") for a, b in zip(fired, fired[1:]))
+    assert fired[:8] == ["pick", "open_door", "enter", "load", "clamp", "leave", "close_door", "op1"]

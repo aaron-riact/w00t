@@ -188,15 +188,15 @@ class Rhythm:
         g, b = self.gain[k], self.bias[k]
         best = {a for a, k2, r in self.steps[k]
                 if self.gain[k2] == g and r - g + self.bias[k2] == b}
+        if None in best:
+            return []      # waiting is as good as any move: make none
         out = []
         for t, bindings in allowed:
             kept = [(c, x) for c, x in bindings
                     if (t.id, tuple(_shape(tok) for tok in c)) in best]
             if kept:
                 out.append((t, kept))
-        if out:
-            return out
-        return [] if None in best else None
+        return out or None
 
     def cycle(self) -> Tuple[List[Step], List[Step]]:
         """The best policy followed from the start: the steps that lead in,
