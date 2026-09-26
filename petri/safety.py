@@ -81,12 +81,16 @@ def _shape(tok: Token) -> Hashable:
 
 def _describe(shape: Hashable) -> str:
     """A token shape in a few characters: V1[semi] is vise V1 holding a semi
-    part, G2[done] gripper G2 holding a done one, a bare part its state."""
+    part, G2[done] gripper G2 holding a done one, a bare part what it
+    carries — its state first, then any other attribute (op1/B: op1 done,
+    face B to the chuck)."""
     if shape[0] == "R":
         return shape[2]
     _, kind, data, parts = shape
     if not parts:
-        return dict(data).get("state", "").strip("'") or kind
+        attrs = dict(data)
+        values = [attrs.pop("state", None)] + [attrs[k] for k in sorted(attrs)]
+        return "/".join(v.strip("'") for v in values if v) or kind
     held = [_describe(p) for _, p in parts if p[0] == "R"]
     inside = [_describe(p) for _, p in parts if p[0] != "R"]
     return "+".join(held) + (f"[{','.join(inside)}]" if inside else "")

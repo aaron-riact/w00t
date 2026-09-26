@@ -195,6 +195,14 @@ def test_describe_names_what_sits_where(safe) -> None:
         "gripper_free G1 G2 · machine_v2 V2 · robot_free R1 · station V1")
 
 
+def test_describe_shows_every_attribute_of_a_part_state_first() -> None:
+    from petri.safety import _describe, _shape
+
+    assert _describe(_shape(Token(kind="part", data={"label": "P1", "state": "op1", "face": "B"}))) == "op1/B"
+    assert _describe(_shape(Token(kind="part", data={"label": "P1", "state": "raw"}))) == "raw"
+    assert _describe(_shape(Token(kind="offcut", data={}))) == "offcut"
+
+
 def test_the_physics_alone_refuses_only_the_last_gripper_while_v2_is_full(safe) -> None:
     """The one doomed situation has one way in: pick_part lifting V1's semi
     into the last free gripper while the other holds a semi and V2 a part."""
