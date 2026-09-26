@@ -776,14 +776,18 @@ def _run_to_rest(engine, tid):
         engine.tick()
 
 
-def test_flip_cell_machines_a_part_twice_with_a_flip_between() -> None:
+def test_flip_cell_machines_a_part_twice_with_a_regrasp_between() -> None:
+    """op1 on face A; put down in the nest, the arm goes round it and picks
+    the part up by the other side; op2 on face B."""
     net, engine = _flip_cell_engine()
-    assert net.part_states() == ["raw", "op1", "flipped", "done"]
-    for tid in ["pick", "open_door", "enter", "load", "clamp", "leave", "close_door", "op1",
-                "open_door", "enter", "unclamp", "take", "flip", "load", "clamp", "leave",
-                "close_door", "op2", "open_door", "enter", "unclamp", "take", "leave", "put"]:
+    assert net.part_states() == ["raw", "op1", "done"]
+    in_chuck = ["enter", "chuck.insert", "clamp", "chuck.release", "leave", "close_door"]
+    out_of_chuck = ["open_door", "enter", "chuck.grip", "unclamp", "chuck.withdraw", "leave"]
+    regrasp = ["station.insert", "station.release", "turn", "station.grip", "station.withdraw"]
+    for tid in (["pick", "open_door", *in_chuck, "op1", *out_of_chuck, *regrasp, *in_chuck,
+                 "op2", *out_of_chuck, "put"]):
         _run_to_rest(engine, tid)
-    assert [t.data["state"] for t in net.places["output"].tokens] == ["done"]
+    assert [(t.data["state"], t.data["face"]) for t in net.places["output"].tokens] == [("done", "B")]
     assert [t.kind for t in net.places["catcher"].tokens] == ["offcut"]   # op1's offcut
 
 
@@ -803,7 +807,7 @@ def test_flip_cell_physics_lets_the_machine_start_unsafely() -> None:
     net, engine = _flip_cell_engine()
     enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
     assert "enter" in enabled()                         # the door is closed
-    for tid in ["pick", "open_door", "enter", "load", "leave"]:
+    for tid in ["pick", "open_door", "enter", "chuck.insert", "chuck.release", "leave"]:
         _run_to_rest(engine, tid)
     assert net.places["door_open"].tokens and net.places["chuck_open"].tokens
     assert "op1" in enabled()
@@ -814,7 +818,8 @@ def test_flip_cell_controller_does_one_thing_at_a_time() -> None:
     neither the door nor the chuck can move."""
     net, engine = _flip_cell_engine()
     enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
-    for tid in ["pick", "open_door", "enter", "load", "clamp", "leave", "close_door"]:
+    for tid in ["pick", "open_door", "enter", "chuck.insert", "clamp", "chuck.release", "leave",
+                "close_door"]:
         _run_to_rest(engine, tid)
     engine.fire("op1")                                  # cutting now
     assert not {"open_door", "unclamp"} & enabled()

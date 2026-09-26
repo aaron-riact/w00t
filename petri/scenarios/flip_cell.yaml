@@ -1,21 +1,28 @@
 name: flip_cell
 description: |
   One arm with two grippers tends one CNC with a door and a chuck. Every
-  part is machined twice in the same chuck: op1, then flipped in the
-  gripper and put back, then op2. op1 also cuts an offcut, which falls
-  into the catcher. Modelled on the dsl/ demo cell (two_ops, op1).
+  part is machined twice in the same chuck, a face each: op1 on face A, a
+  regrasp at the nest to turn it, op2 on face B. op1 also cuts an offcut,
+  which falls into the catcher. Modelled on the dsl/ demo cell (two_ops).
+
+  Every handover between a gripper and a workholding is the handover
+  subnet (subnets/handover.yaml): the chuck's, and the nest's where the
+  part is put down and picked up from the other side. The part is in a
+  gripper, gripped and held, or in the holder alone.
 
   This net is the PHYSICS: every move the equipment can make, dangerous
   ones included — the door closes on the arm if told to; the arm drives
   into a closed door; the spindle starts with the door open or the chuck
-  unclamped; the chuck opens with nothing holding the part. Every interlock
-  is a rule in a workflow (flip_cell_interlocks), not a shape of this net.
+  unclamped; a part is released into the open chuck, loose. Every
+  interlock is a rule in a workflow (flip_cell_interlocks), not a shape of
+  this net. The nest has no clamp: a part rests in it, loose, by design.
 
   What stays is how the equipment works: one CNC controller drives the
   door, the chuck and the spindle, one thing at a time — so nothing moves
   the door or the chuck while it cuts. A clamped part does not come out.
 
-  Part states: raw -> op1 -> flipped -> done. Durations are in pump ticks,
+  A part carries its process state (raw -> op1 -> done) and its face: the
+  face towards the chuck when it is put in. Durations are in pump ticks,
   from the demo cell's timings at roughly one tick a second.
 
 # ---------------------------------------------------------------- #
@@ -31,10 +38,31 @@ places:
   door_open:     {label: "door open",       x:  760, y: 540}
   door_closed:   {label: "door closed",     x: 1000, y: 540}
   cnc_idle:      {label: "CNC controller",  x: 1240, y: 380, resource_pool: cnc}
-  in_chuck:      {label: "in chuck",        x:  760, y: 140, capacity: 1}
-  chuck_open:    {label: "chuck open",      x: 1000, y:  60}
-  chuck_closed:  {label: "chuck clamped",   x: 1000, y: 220}
-  catcher:       {label: "offcut catcher",  x: 1240, y: 140}
+  in_chuck:      {label: "in chuck",        x:  980, y: 140, capacity: 1}
+  chuck_open:    {label: "chuck open",      x: 1120, y:  60}
+  chuck_closed:  {label: "chuck clamped",   x: 1120, y: 220}
+  nest:          {label: "nest",            x:  320, y: 600}
+  in_nest:       {label: "in nest",         x:  520, y: 600, capacity: 1}
+  catcher:       {label: "offcut catcher",  x: 1360, y: 140}
+
+# ---------------------------------------------------------------- #
+# Handovers: every gripper-to-holder pass is the one template      #
+# ---------------------------------------------------------------- #
+use:
+  chuck:
+    subnet: handover
+    label: "chuck handover"
+    ports: {in_gripper: in_gripper, gripper_free: gripper_free, arm: arm_in,
+            holder_open: chuck_open, in_holder: in_chuck}
+    x: 760
+    y: 140
+  station:
+    subnet: handover
+    label: "nest handover"
+    ports: {in_gripper: in_gripper, gripper_free: gripper_free, arm: arm_out,
+            holder_open: nest, in_holder: in_nest}
+    x: 420
+    y: 470
 
 # ---------------------------------------------------------------- #
 # Transitions                                                      #
@@ -52,8 +80,8 @@ transitions:
       - {place: gripper_free, bind: gripper}
       - {place: arm_out,      bind: arm}
     produce:
-      - {place: in_gripper,    pack: [gripper, part]}
-      - {place: arm_out, ref: arm, is_return: true}
+      - {place: in_gripper, pack: [gripper, part]}
+      - {place: arm_out,    ref: arm, is_return: true}
 
   put:
     label: "put finished part"
@@ -62,12 +90,27 @@ transitions:
     phases: [{name: put, duration: 2}]
     condition: "$part.state=done"
     consume:
-      - {place: in_gripper,    bind: h, unpack: [gripper, part]}
-      - {place: arm_out, bind: arm}
+      - {place: in_gripper, bind: h, unpack: [gripper, part]}
+      - {place: arm_out,    bind: arm}
     produce:
       - {place: output,       ref: part}
       - {place: gripper_free, ref: gripper, is_return: true}
       - {place: arm_out,      ref: arm, is_return: true}
+
+  turn:
+    label: "go round the nest"
+    x: 640
+    y: 600
+    phases: [{name: moveJ, duration: 2}]
+    # The arm goes round to the nest's far side, so the part it grips next
+    # faces the chuck the other way: face A done, face B to come.
+    condition: "$part.state=op1, $part.face=A"
+    consume:
+      - {place: in_nest, bind: part}
+      - {place: arm_out, bind: arm}
+    produce:
+      - {place: in_nest, ref: part, face: {A: B}}
+      - {place: arm_out, ref: arm, is_return: true}
 
   # --- in and out through the door --------------------------------
   enter:
@@ -90,7 +133,7 @@ transitions:
     produce:
       - {place: arm_out, ref: arm}
 
-  # --- the door and the chuck: the machine's own actuators --------
+  # --- the door and the chuck: the controller's actuators ---------
   open_door:
     label: "open door"
     x: 880
@@ -109,7 +152,7 @@ transitions:
 
   clamp:
     label: "clamp chuck"
-    x: 1120
+    x: 1240
     y: 60
     phases: [{name: chuck, duration: 1}]
     consume: [{place: chuck_open, bind: chuck}, {place: cnc_idle, bind: cnc}]
@@ -117,63 +160,19 @@ transitions:
 
   unclamp:
     label: "unclamp chuck"
-    x: 1120
+    x: 1240
     y: 220
     phases: [{name: chuck, duration: 1}]
     consume: [{place: chuck_closed, bind: chuck}, {place: cnc_idle, bind: cnc}]
     produce: [{place: chuck_open, ref: chuck}, {place: cnc_idle, ref: cnc, is_return: true}]
 
-  # --- the arm, inside the machine --------------------------------
-  load:
-    label: "place in chuck"
-    x: 640
-    y: 60
-    phases: [{name: place, duration: 1}]
-    consume:
-      - {place: in_gripper,       bind: h, unpack: [gripper, part]}
-      - {place: arm_in,     bind: arm}
-      - {place: chuck_open, bind: chuck}   # a clamped chuck takes nothing
-    produce:
-      - {place: in_chuck,     ref: part}
-      - {place: gripper_free, ref: gripper, is_return: true}
-      - {place: arm_in,       ref: arm, is_return: true}
-      - {place: chuck_open,   ref: chuck, is_return: true}
-
-  take:
-    label: "take from chuck"
-    x: 880
-    y: 60
-    phases: [{name: grasp, duration: 1}]
-    consume:
-      - {place: in_chuck,     bind: part}
-      - {place: gripper_free, bind: gripper}
-      - {place: arm_in,       bind: arm}
-      - {place: chuck_open,   bind: chuck}  # a clamped part does not come out
-    produce:
-      - {place: in_gripper,       pack: [gripper, part]}
-      - {place: arm_in,     ref: arm, is_return: true}
-      - {place: chuck_open, ref: chuck, is_return: true}
-
-  flip:
-    label: "flip in gripper"
-    x: 520
-    y: 140
-    phases: [{name: reorient, duration: 2}]
-    condition: "$part.state=op1"
-    consume:
-      - {place: in_gripper,   bind: h, unpack: [gripper, part]}
-      - {place: arm_in, bind: arm}
-    produce:
-      - {place: in_gripper,   pack: {gripper: gripper, part: {ref: part, state: {op1: flipped}}}}
-      - {place: arm_in, ref: arm, is_return: true}
-
   # --- the machine cuts: whatever the door and chuck are doing ----
   op1:
     label: "machine op1"
-    x: 880
+    x: 980
     y: 300
     phases: [{name: cut, duration: 8}]
-    condition: "$part.state=raw"
+    condition: "$part.state=raw, $part.face=A"
     consume:
       - {place: in_chuck, bind: part}
       - {place: cnc_idle, bind: cnc}        # the controller runs the cycle
@@ -187,12 +186,12 @@ transitions:
     x: 1120
     y: 300
     phases: [{name: cut, duration: 6}]
-    condition: "$part.state=flipped"
+    condition: "$part.state=op1, $part.face=B"
     consume:
       - {place: in_chuck, bind: part}
       - {place: cnc_idle, bind: cnc}        # the controller runs the cycle
     produce:
-      - {place: in_chuck, ref: part, state: {flipped: done}}
+      - {place: in_chuck, ref: part, state: {op1: done}}
       - {place: cnc_idle, ref: cnc, is_return: true}
 
 # ---------------------------------------------------------------- #
@@ -200,10 +199,10 @@ transitions:
 # ---------------------------------------------------------------- #
 marking:
   source:
-    - {label: P1, state: raw}
-    - {label: P2, state: raw}
-    - {label: P3, state: raw}
-    - {label: P4, state: raw}
+    - {label: P1, state: raw, face: A}
+    - {label: P2, state: raw, face: A}
+    - {label: P3, state: raw, face: A}
+    - {label: P4, state: raw, face: A}
   gripper_free:
     - {resource: gripper, id: G1}
     - {resource: gripper, id: G2}
@@ -215,3 +214,5 @@ marking:
     - {resource: chuck, id: C}
   cnc_idle:
     - {resource: cnc, id: M}
+  nest:
+    - {resource: nest, id: N}

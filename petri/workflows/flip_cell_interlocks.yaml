@@ -5,12 +5,14 @@ net: flip_cell
 description: |
   Every interlock of the flip cell, as rules. The net lets the arm drive
   into a closed door, the door close on the arm, the spindle start with the
-  door open or the chuck unclamped, and a part be left loose in the chuck;
-  these rules forbid each. "Never cut with the arm inside" needs no rule of
-  its own: it follows from the rest. Only finished parts count as
+  door open or the chuck unclamped, and a part be released into the open
+  chuck; these rules forbid each. The chuck's handovers are therefore
+  both-closed: the part is never in the chuck while it is open. The nest
+  has no rule — a part rests in it loose, by design. "Never cut with the
+  arm inside" needs no rule of its own: it follows from the rest. Only finished parts count as
   delivered — op1's offcuts land in the catcher, a sink too.
 never:
-  - "in_chuck, chuck_open, arm_out"     # no part left unclamped, unattended
+  - "in_chuck, chuck_open"              # never loose in the chuck: handovers both-closed
 never_fire:
   close_door: arm_in                    # the door never closes on the arm
   enter: door_closed                    # the arm never drives into a closed door
