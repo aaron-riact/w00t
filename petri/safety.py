@@ -99,7 +99,8 @@ class SafeSet:
                  never: Sequence[str] = (), prefer: Optional[str] = None,
                  durations: Optional[Mapping[str, int]] = None,
                  deliver: Optional[Sequence[str]] = None,
-                 never_fire: Optional[Mapping[str, str]] = None) -> None:
+                 never_fire: Optional[Mapping[str, str]] = None,
+                 max_states: int = 5_000) -> None:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
         self.prefer = prefer
@@ -152,6 +153,7 @@ class SafeSet:
         # state -> {(transition, next state)}: every firing the physics allows.
         # _examples: one concrete marking per state, to test rules on and to
         # draw the state with.
+        self._max_states = max_states
         self.moves, self._delivering, self._examples = self._explore(start)
         # Which rules each state breaks. A rule the start breaks is a
         # contradiction in the setup, not a state to avoid.
@@ -255,6 +257,8 @@ class SafeSet:
             k = frontier.pop()
             if k in moves:
                 continue
+            if len(moves) >= self._max_states:
+                raise ValueError(_unbounded(example, self._max_states))
             moves[k] = set()
             for tid, after, delivered in self._successors(example[k]):
                 k2 = self.key(after)
@@ -467,6 +471,19 @@ def _transition_ticks(net: PetriNet, durations: Mapping[str, int]) -> Dict[str, 
     if unknown:
         raise ValueError(f"durations for commands no phase issues: {unknown}")
     return ticks
+
+
+def _unbounded(examples: Mapping[Key, Marking], limit: int) -> str:
+    """Why a search passed its limit, naming the place most likely to blame:
+    with endless supply, a place with no capacity can fill without end."""
+    fullest: Dict[str, int] = {}
+    for marking in examples.values():
+        for pid, toks in marking.items():
+            fullest[pid] = max(fullest.get(pid, 0), len(toks))
+    pid = max(fullest, key=fullest.get)
+    return (f"the state space passed {limit} states — with endless supply, a place "
+            f"with no capacity can fill without end: {pid!r} reached "
+            f"{fullest[pid]} tokens. Give it a capacity.")
 
 
 def _parts(shape: Hashable) -> int:

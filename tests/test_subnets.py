@@ -189,3 +189,14 @@ def test_a_template_has_only_the_keys_a_template_has(scenarios) -> None:
     path.write_text("places: {}\nuse:\n  x: {subnet: odd, ports: {}}\n")
     with pytest.raises(ScenarioLoadError, match=r"unknown keys \['merges'\]"):
         load_scenario(path)
+
+
+def test_an_unbounded_place_stops_the_analysis_with_its_name(scenarios) -> None:
+    """The first leg can pile parts into an unbounded middle place faster
+    than the second takes them; with endless supply the state space never
+    ends. The analysis used to search forever; now it stops and says where."""
+    text = (scenarios / "line.yaml").read_text().replace(
+        "middle: {x: 200, y: 0, capacity: 2}", "middle: {x: 200, y: 0}")
+    (scenarios / "unbounded.yaml").write_text(text)
+    with pytest.raises(ValueError, match="'middle' reached .* tokens. Give it a capacity"):
+        SafeSet(scenarios / "unbounded.yaml", max_states=300)
