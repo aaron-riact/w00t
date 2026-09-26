@@ -3044,3 +3044,14 @@ def test_an_engine_can_run_without_history_frames() -> None:
     assert [e.type for e in eng.events] == ["transition_fired", "transition_completed"]
     with pytest.raises(IndexError, match="keeps no history"):
         eng.history_frame(0)
+
+
+def test_part_states_follow_the_nets_state_tables() -> None:
+    """The UI shades parts by state, darkest first; the order is the net's."""
+    from petri.scenarios import list_scenarios, load_scenario
+
+    assert load_scenario(list_scenarios()["torquestation_goals"]).part_states() == [
+        "raw", "semi", "done"]
+    assert load_scenario(list_scenarios()["machine_tending"]).part_states() == []
+    net = load_scenario(list_scenarios()["torquestation_goals"])
+    assert net.to_dict()["part_states"] == ["raw", "semi", "done"]

@@ -629,6 +629,29 @@ class PetriNet:
                 out.append({"src": pid, "dst": mid, "kind": "merge_in"})
         return out
 
+    def part_states(self) -> List[str]:
+        """The states the net's `state` tables move parts through, in order.
+
+        Read from every StateTransition on `state` — `{raw: semi, semi: done,
+        done: done}` gives raw, semi, done. A state comes after every state
+        that leads to it; ties keep the order they are first written in.
+        Self-loops are ignored; a cycle keeps its written order."""
+        edges: List[Tuple[str, str]] = []
+        for t in self.transitions.values():
+            for arc in t.produce:
+                exprs = ([arc.expr] if isinstance(arc.expr, StateTransition) else
+                         [v for v in arc.expr.roles.values() if isinstance(v, StateTransition)]
+                         if isinstance(arc.expr, Pack) else [])
+                edges += [(a, b) for e in exprs if e.attr == "state"
+                          for a, b in e.table.items() if a != b]
+        states = list(dict.fromkeys(s for edge in edges for s in edge))
+        into = {s: {a for a, b in edges if b == s} for s in states}
+        order: List[str] = []
+        while len(order) < len(states):
+            ready = [s for s in states if s not in order and into[s] <= set(order)]
+            order.append((ready or [s for s in states if s not in order])[0])
+        return order
+
     def with_layout(self, layouts: Mapping[str, Mapping[str, float]]) -> "PetriNet":
         """Return a copy with positions overridden from a {id: {x,y}} map."""
         def new_layout(node_id: str, current: NodeLayout) -> NodeLayout:
@@ -669,6 +692,7 @@ class PetriNet:
             "groups": [g.to_dict() for g in self.groups.values()],
             "macro_transitions": [m.to_dict() for m in self.macro_transitions.values()],
             "goals": [{"when": r.when, "goal": r.goal} for r in self.goals],
+            "part_states": self.part_states(),
             "devices": {did: sorted(cmds) for did, cmds in self.devices.items()},
             "world_spec": {did: dict(spec) for did, spec in self.world_spec.items()},
             "arcs": self.arcs(),
