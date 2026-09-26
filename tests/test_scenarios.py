@@ -792,17 +792,12 @@ def test_flip_cell_machines_a_part_twice_with_a_regrasp_between() -> None:
 
 
 def test_flip_cell_door_does_not_close_on_the_arm() -> None:
-    """Nor while the arm is on its way out: it holds the door open as it
-    passes, so the door can only start to close once the arm is clear."""
     net, engine = _flip_cell_engine()
     enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
     _run_to_rest(engine, "open_door")
     _run_to_rest(engine, "enter")
     assert "close_door" not in enabled()
-    engine.fire("leave")                                # retracting now
-    assert "close_door" not in enabled()
-    while engine.instances:
-        engine.tick()
+    _run_to_rest(engine, "leave")
     assert "close_door" in enabled()
 
 

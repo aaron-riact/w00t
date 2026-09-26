@@ -63,12 +63,23 @@ def test_never_cutting_with_the_arm_inside_follows_from_the_net(rhythm) -> None:
     """No rule says it. A cycle starts only with the door shut, the door does
     not close on the arm, and the arm passes only an open door — so in every
     reachable timed state where the machine cuts, the arm is outside and
-    the door and chuck are held shut by the cycle itself."""
+    the door and chuck are shut; the controller, busy cutting, moves
+    neither."""
     place = lambda k, pid: next((toks for p, toks in k[0] if p == pid), ())
     cutting = [k for k in rhythm.steps if any(run[0] in ("op1", "op2") for run in k[1])]
     assert cutting
     for k in cutting:
         assert not place(k, "arm_in") and not place(k, "door_open") and not place(k, "chuck_open")
+
+
+def test_the_door_never_starts_to_close_while_the_arm_moves(rhythm) -> None:
+    """The net reads the door rather than holding it, and the arm is in no
+    place while it passes. That is safe because each pass takes one tick
+    and a step starts one move, then ticks: a pass has landed before the
+    next move can start, so no timed state has the arm between places.
+    Make either pass slower and this fails."""
+    assert rhythm.safe.ticks["enter"] == rhythm.safe.ticks["leave"] == 1
+    assert not any({run[0] for run in k[1]} & {"enter", "leave"} for k in rhythm.steps)
 
 
 def test_offcuts_do_not_count_as_deliveries(safe) -> None:
