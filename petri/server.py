@@ -39,6 +39,8 @@ from .runtime import (
 from .runtime import DeviceMonitor, NullBackend, SCHEDULERS  # noqa: F401
 
 STATIC_DIR = Path(__file__).parent / "static"
+# A finished or resolved instance leaves the engine; a button still showing it is late.
+_GONE = "that move is over — it has finished, or its tokens went back"
 
 
 # --------------------------------------------------------------------------- #
@@ -244,7 +246,9 @@ def create_app(
         async with session._lock:
             try:
                 session.engine.complete_phase(instance_id)
-            except (KeyError, RuntimeError) as e:
+            except KeyError:
+                raise HTTPException(404, _GONE)
+            except RuntimeError as e:
                 raise HTTPException(400, str(e))
             # The confirmed phase's successor may be a command phase.
             session.device_monitor.dispatch()
@@ -259,7 +263,9 @@ def create_app(
         async with session._lock:
             try:
                 session.engine.return_tokens(instance_id)
-            except (KeyError, RuntimeError) as e:
+            except KeyError:
+                raise HTTPException(404, _GONE)
+            except RuntimeError as e:
                 raise HTTPException(400, str(e))
             session._publish()
             return {"status": "accepted"}

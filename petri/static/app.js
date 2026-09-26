@@ -65,7 +65,13 @@ const _post = async (url, body) => {
     body: JSON.stringify(body || {}),
   });
   if (!res.ok) {
-    const msg = await res.text().catch(() => "request failed");
+    // FastAPI answers {"detail": "..."}: the sentence is what a person reads.
+    const text = await res.text().catch(() => "");
+    let msg = text || "request failed";
+    try {
+      const { detail } = JSON.parse(text);
+      if (typeof detail === "string") msg = detail;
+    } catch { /* not JSON: show it as it came */ }
     throw new Error(msg);
   }
   return res.json();

@@ -148,6 +148,15 @@ def test_fire_unknown_transition_is_404(client):
     assert r.status_code == 404
 
 
+@pytest.mark.parametrize("verb", ["complete-phase", "return-tokens"])
+def test_acting_on_a_finished_instance_says_so(client, verb):
+    """A row's button can outlive its instance; the answer is a sentence,
+    not the repr of a missing key."""
+    r = client.post(f"/api/{verb}/no-such-instance")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "that move is over — it has finished, or its tokens went back"
+
+
 def test_fire_then_step_completes_pick(client):
     r = client.post("/api/fire", json={"transition_id": "pick"}).json()
     inst_id = r["instance_id"]
@@ -1427,7 +1436,7 @@ def test_return_tokens_endpoint_resolves_a_failed_instance():
         st = c.get("/api/state").json()
         assert [i for i in st["instances"] if i["id"] == iid] == []
         assert {p["id"]: len(p["tokens"]) for p in st["net"]["places"]} == before
-        assert c.post(f"/api/return-tokens/{iid}").status_code == 400
+        assert c.post(f"/api/return-tokens/{iid}").status_code == 404
 
 
 def test_a_held_move_is_a_409_that_says_why():

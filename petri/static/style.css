@@ -542,10 +542,11 @@ body {
 }
 .transition-bg.running:hover { animation: pulse-soft 3s ease-in-out infinite; }
 
-/* Flash toast in top-right corner */
+/* Above the scrubber, not over the header: the tick and the connection
+   status stay readable while a message shows. */
 #toast {
   position: fixed;
-  top: 12px;
+  bottom: 56px;
   right: 12px;
   z-index: 9999;
   background: var(--danger);
@@ -555,7 +556,7 @@ body {
   font-size: 13px;
   font-weight: 600;
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(8px);
   transition: opacity .2s, transform .2s;
   pointer-events: none;
   max-width: 360px;
