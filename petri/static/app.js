@@ -18,6 +18,7 @@ import {
 import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
 import { freshTransient } from "./transient.js";
+import { buildPalette, inkOn } from "./palette.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -45,6 +46,7 @@ const state = {
   sessionId: null,    // backend Session id — changes when the server restarts
   scenarios: {},
   transient: freshTransient(), // everything that dies on reset — see transient.js
+  palette: buildPalette(null), // token colours, rebuilt from the live snapshot each render
 };
 
 // --------------------------------------------------------------------------- //
@@ -289,6 +291,9 @@ function _pulseFromEvents(s) {
 function render() {
   const s = viewState();
   if (!s || !s.net) return;
+  // From the live snapshot even when showing a past frame or an example: its
+  // resource types never change, so neither does any type's colour.
+  state.palette = buildPalette(state.live || s);
   if (!s._scrubbed && state.live) {
     _pulseFromEvents(s);
     if (state.transient.accumulatedEvents.length < s.event_count && !state.transient.bootstrapping) {
@@ -1012,8 +1017,8 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
       const x1 = tx + Math.cos(a1) * r, y1 = ty + Math.sin(a1) * r;
       const large = (a1 - a0) > Math.PI ? 1 : 0;
       const d = `M${tx},${ty} L${x0},${y0} A${r},${r} 0 ${large} 1 ${x1},${y1} Z`;
-      const cls = ["token", "composite", tokenColourClass(p)].join(" ");
-      const path = el("path", { d, class: cls });
+      const path = el("path", { d, class: "token composite",
+                                style: `fill:${state.palette.colourOf(p)}` });
       path.appendChild(el("title", { text: tokenTooltip(tok) }));
       g.appendChild(path);
     });
@@ -1023,8 +1028,8 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
     g.appendChild(wrap);
   } else {
     const head = parts ? parts[0] : tok;   // 1-part composite ≈ ref token
-    const cls = ["token", tokenColourClass(head)].join(" ");
-    const c = el("circle", { class: cls, cx: tx, cy: ty, r });
+    const c = el("circle", { class: "token", cx: tx, cy: ty, r,
+                             style: `fill:${state.palette.colourOf(head)}` });
     c.appendChild(el("title", { text: tokenTooltip(tok) }));
     g.appendChild(c);
   }
@@ -1055,19 +1060,21 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
     }
   }
   const label = tokenShortLabel(tok);
+  const under = parts && parts.length ? parts[0] : tok;
   if (label) g.appendChild(el("text", {
     class: "token-label", x: tx, y: ty + 3, text: label,
+    style: `fill:${inkOn(state.palette.colourOf(under))}`,
   }));
 }
 
-function tokenColourClass(tok) {
-  if (!tok) return "";
-  if (tok.resource_type) return `resource kind-resource-${tok.resource_type}`;
-  if (tok.data && tok.data.state) return `state-${tok.data.state}`;
-  return `kind-${(tok.kind || "token").replace(":", "-")}`;
-}
-
+// A short name for a token: a resource's id, a part's label. A composite is
+// named by the resources it holds — "V1" for a vise however loaded — since
+// its own id is an arbitrary hash.
 function tokenShortLabel(tok) {
+  if (tok.parts && Object.keys(tok.parts).length) {
+    const held = Object.values(tok.parts).map(p => p.resource_id).filter(Boolean);
+    return (held[0] || tokenShortLabel(Object.values(tok.parts)[0])).slice(0, 3);
+  }
   const lab = tok.resource_id || tok.data?.label || tok.id;
   return (lab || "").slice(0, 3);
 }
@@ -1608,11 +1615,12 @@ function renderResources(s) {
   }
   for (const { tok, busy } of sorted) {
     const li = document.createElement("li");
-    li.className = `resource-chip t-${tok.resource_type}`
+    li.className = "resource-chip"
       + (busy ? " busy" : "")
       + (manualSet.has(tok.resource_id) ? " manual" : "");
     li.title = `${tok.resource_type}: ${tok.resource_id}` + (busy ? " (busy)" : " (free)");
-    li.innerHTML = `<span class="swatch"></span><span>${escapeHTML(tok.resource_id)}</span>`;
+    li.innerHTML = `<span class="swatch" style="background:${state.palette.colourOf(tok)}"></span>`
+      + `<span>${escapeHTML(tok.resource_id)}</span>`;
     li.addEventListener("click", () => selectNode("resource", tok.resource_id));
     list.appendChild(li);
   }

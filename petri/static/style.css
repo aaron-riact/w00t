@@ -155,13 +155,11 @@ body {
 .resource-chip:hover { border-color: var(--accent); }
 .resource-chip.busy   { border-color: var(--info); }
 .resource-chip.manual { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+/* The swatch wears the same palette.js colour as the resource's tokens. */
 .resource-chip .swatch {
-  width: 10px; height: 10px; border-radius: 50%; background: var(--ok);
+  width: 10px; height: 10px; border-radius: 50%;
   display: inline-block;
 }
-.resource-chip.t-cnc    .swatch { background: var(--info); }
-.resource-chip.t-washer .swatch { background: var(--pink); }
-.resource-chip.t-robot  .swatch { background: var(--warn); }
 
 /* enabled / running lists in the side panel */
 .firelist { list-style: none; padding: 0; margin: 0;
@@ -366,20 +364,14 @@ body {
   fill: var(--text); font-size: 11px; text-anchor: middle;
   pointer-events: none; user-select: none;
 }
+/* Token fills and label ink come from palette.js, per token. */
 .token {
-  fill: var(--ok); stroke: #08231a; stroke-width: 1;
+  stroke: var(--bg); stroke-width: 1;
   cursor: pointer;
 }
-.token.resource              { fill: var(--warn); }
-.token.kind-resource-cnc     { fill: var(--info); }
-.token.kind-resource-washer  { fill: var(--pink); }
-.token.kind-resource-robot   { fill: var(--warn); }
-.token.state-raw             { fill: var(--ok); }
-.token.state-semi            { fill: var(--warn); }
-.token.state-done            { fill: var(--info); }
-.token.composite { stroke: #000; stroke-width: 1.2; }
+.token.composite { stroke: var(--bg); stroke-width: 1.2; }
 .token-label {
-  font-size: 8px; fill: #08231a; text-anchor: middle;
+  font-size: 8px; text-anchor: middle;
   pointer-events: none; user-select: none; font-weight: 700;
 }
 .token-count {
