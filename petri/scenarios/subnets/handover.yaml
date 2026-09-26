@@ -24,7 +24,7 @@ places:
 transitions:
   insert:
     x: -90
-    y: -60
+    y: -72
     ticks: 1
     condition: "!in_holder, !both"             # the holder is empty
     occupies: [arm, holder_open]               # nothing goes into a closed holder
@@ -32,21 +32,21 @@ transitions:
     produce: [{place: both, pack: [gripper, part]}]
   release:
     x: 90
-    y: -60
+    y: -72
     ticks: 1
     occupies: [arm]
     consume: [{place: both, bind: h, unpack: [gripper, part]}]
     produce: [{place: in_holder, ref: part}, {place: gripper_free, ref: gripper, is_return: true}]
   grip:
     x: 90
-    y: 60
+    y: 72
     ticks: 1
     occupies: [arm]
     consume: [{place: in_holder, bind: part}, {place: gripper_free, bind: gripper}]
     produce: [{place: both, pack: [gripper, part]}]
   withdraw:
     x: -90
-    y: 60
+    y: 72
     ticks: 1
     occupies: [arm, holder_open]               # a clamped part does not come out
     consume: [{place: both, bind: h, unpack: [gripper, part]}]

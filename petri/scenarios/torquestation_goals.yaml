@@ -72,7 +72,7 @@ places:
   station:       {label: "station",             x:  340, y: 200, capacity: 1}
   machine_v1:    {label: "V1 in CNC",           x:  600, y: 140, capacity: 1}
   machine_v2:    {label: "V2 in CNC",           x:  600, y: 320, capacity: 1}
-  holding:       {label: "part held",           x:  340, y: 80}
+  holding:       {label: "part held",           x:  340, y: 60}
   output:        {label: "output bin",          x:  900, y: 200}
 
   robot_free:    {label: "robot free",   x:  80,  y: 400, resource_pool: robot}
@@ -166,7 +166,7 @@ transitions:
   pick_part:
     label: "pick part"
     x: 340
-    y: 50
+    y: 140
     phases:
       - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: grasp}}
@@ -182,8 +182,8 @@ transitions:
 
   place_held:
     label: "place held"
-    x: 340
-    y: -10
+    x: 440
+    y: 20
     phases:
       - {command: {device: arm,      name: moveL, args: {target: station, tcp: $gripper}}}
       - {command: {device: $gripper, name: release}}

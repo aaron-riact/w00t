@@ -897,3 +897,35 @@ def test_a_bare_id_in_a_pool_is_a_resource_of_its_type(tmp_path) -> None:
         ("gripper", "G1"), ("gripper", "G2")]
     with pytest.raises(ScenarioLoadError, match="is no resource_pool"):
         _load_text(tmp_path, "places: {tray: {}}\nmarking: {tray: [P1]}\n")
+
+
+# --------------------------------------------------------------------------- #
+# A shipped layout draws no node over another                                 #
+# --------------------------------------------------------------------------- #
+
+def _drawn_boxes(net):
+    """Each node's drawn box as the UI draws it (app.js: PLACE_R 28, a
+    transition 96×44, a macro 150×80), and a place's label below it at
+    about 6 px a letter. A macro's children are drawn inside it."""
+    inside = {c for m in net.get("macro_transitions", []) for c in m["children"]}
+    for p in net["places"] + net.get("merges", []):
+        x, y = p["layout"]["x"], p["layout"]["y"]
+        half = max(28, 3 * len(p["label"]))
+        yield p["id"], (x - 28, y - 28, x + 28, y + 28)
+        yield f"{p['id']} label", (x - half, y + 30, x + half, y + 46)
+    for t in net["transitions"]:
+        if t["id"] not in inside:
+            x, y = t["layout"]["x"], t["layout"]["y"]
+            yield t["id"], (x - 48, y - 22, x + 48, y + 22)
+    for m in net.get("macro_transitions", []):
+        x, y = m["layout"]["x"], m["layout"]["y"]
+        yield m["id"], (x - 75, y - 40, x + 75, y + 40)
+
+
+@pytest.mark.parametrize("scenario", sorted(list_scenarios()))
+def test_no_node_is_drawn_over_another(scenario):
+    boxes = list(_drawn_boxes(load_scenario(list_scenarios()[scenario]).to_dict()))
+    overlaps = [(a, b) for i, (a, (ax0, ay0, ax1, ay1)) in enumerate(boxes)
+                for b, (bx0, by0, bx1, by1) in boxes[i + 1:]
+                if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1]
+    assert overlaps == []

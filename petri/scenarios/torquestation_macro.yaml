@@ -251,7 +251,7 @@ macro_transitions:
   station_holding:
     label: "station ↔ part held"
     x: 340
-    y: 20
+    y: 0
     children: [pick_part, place_held]
 
 # ---------------------------------------------------------------- #

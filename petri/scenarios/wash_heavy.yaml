@@ -14,8 +14,8 @@ places:
   holding_out:   {label: "robot holds (out)",  x:  820, y: 240}
   in_washer:     {label: "in washer",          x: 1000, y: 240}
   washed:        {label: "washed",             x: 1160, y: 240}
-  holding_end:   {label: "robot holds (end)",  x: 1180, y: 280}
-  output:        {label: "output bin",         x: 1320, y: 240}
+  holding_end:   {label: "robot holds (end)",  x: 1320, y: 240}
+  output:        {label: "output bin",         x: 1480, y: 240}
 
   robot_free:    {label: "robot free",   x:  280, y: 420, resource_pool: robot}
   cnc_free:      {label: "CNC free",     x:  460, y: 420, resource_pool: cnc}
@@ -98,7 +98,7 @@ transitions:
   pick_from_wash:
     label: "pick from wash"
     x: 1240
-    y: 200
+    y: 240
     phases: [{name: approach, duration: 1}, {name: grasp, duration: 1}, {name: retreat, duration: 1}]
     consume:
       - {place: robot_free, bind: robot}
@@ -112,7 +112,7 @@ transitions:
 
   place_out:
     label: "place out"
-    x: 1240
+    x: 1400
     y: 240
     phases: [{name: drop, duration: 1}]
     consume:
