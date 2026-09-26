@@ -50,6 +50,8 @@ Action = Optional[Tuple[str, Tuple[Hashable, ...]]]  # (transition, consumed sha
 TimedKey = Tuple[Key, Tuple[Hashable, ...]]
 Step = Tuple[Action, TimedKey, int]                  # (action, next state, parts delivered)
 
+_NO_PLAN = object()     # the plan has nothing to say from here
+
 # Up to this many parts left in the source, the pump follows the exact
 # fastest finish; beyond it, the steady rhythm, which the finish converges
 # to anyway — and whose tables do not grow with the batch.
@@ -194,35 +196,6 @@ class Rhythm:
                 else full(now))
         return left + sum(full(p) for p in inst.phases[inst.phase_index + 1:])
 
-    def best_moves(self, engine: PetriEngine,
-                   allowed: List[EnabledEntry]) -> Optional[List[EnabledEntry]]:
-        """Of the allowed moves, those a best policy takes from where the cell
-        stands; [] when waiting is best. None when the plan does not apply:
-
-        * supply has run out — the rhythm is a steady state for endless
-          supply, and following it now fetches parts that do not exist, each
-          fetch undone by whatever drains the cell, forever;
-        * the cell stands somewhere the search never reached;
-        * no best move is possible right now.
-        """
-        if not engine.net.places[self.safe.source].tokens:
-            return None
-        k = self.live_key(engine)
-        if k not in self.steps:
-            return None
-        g, b = self.gain[k], self.bias[k]
-        best = {a for a, k2, r in self.steps[k]
-                if self.gain[k2] == g and r - g + self.bias[k2] == b}
-        if None in best:
-            return []      # waiting is as good as any move: make none
-        out = []
-        for t, bindings in allowed:
-            kept = [(c, x) for c, x in bindings
-                    if (t.id, tuple(_shape(tok) for tok in c)) in best]
-            if kept:
-                out.append((t, kept))
-        return out or None
-
     # ------------------------------------------------------------------ #
     # Batches: the fastest way to finish the parts left                  #
     # ------------------------------------------------------------------ #
@@ -281,37 +254,64 @@ class Rhythm:
                 best.add(action)
         return best
 
-    def batch_moves(self, engine: PetriEngine,
-                    allowed: List[EnabledEntry]) -> Optional[List[EnabledEntry]]:
-        """Of the allowed moves, those on a fastest finish of the batch — the
-        parts in the cell and those left in the source; [] when waiting is as
-        fast. None when the cell stands somewhere the search never reached,
-        or no fastest move is possible right now."""
-        left = len(engine.net.places[self.safe.source].tokens)
-        best = self._finishing_steps(self.live_key(engine), left)
+    # ------------------------------------------------------------------ #
+    # The plan: one move from every state, the same at runtime and on screen
+    # ------------------------------------------------------------------ #
+    def _steady_best(self, key: TimedKey) -> Set[Action]:
+        """The steps from `key` that keep the best steady rhythm."""
+        g, b = self.gain[key], self.bias[key]
+        return {a for a, k2, r in self.steps[key]
+                if self.gain[k2] == g and r - g + self.bias[k2] == b}
+
+    def _plan_step(self, key: TimedKey, left: int):
+        """The one step the plan takes from `key` with `left` parts still in
+        the source, or _NO_PLAN where it has none.
+
+        Far from the end, a step of the steady rhythm; within BATCH_HORIZON
+        parts of it, a step of the fastest finish. Ties are broken the same
+        way everywhere, so what is shown is what is done: wait, if waiting is
+        as good; else the steady rhythm's own move, if it is among the best;
+        else the first in a fixed order."""
+        if key not in self.steps:
+            return _NO_PLAN
+        best = (self._steady_best(key) if left > BATCH_HORIZON
+                else self._finishing_steps(key, left))
         if not best:
-            return None
+            return _NO_PLAN
         if None in best:
+            return None
+        steady = self.steps[key][self.policy[key]][0]
+        return steady if steady in best else min(best)
+
+    def plan_moves(self, engine: PetriEngine,
+                   allowed: List[EnabledEntry]) -> Optional[List[EnabledEntry]]:
+        """The plan's one move from where the live cell stands, as the one
+        allowed binding it names; [] when the plan waits. None when the plan
+        has nothing to say — the cell stands somewhere the search never
+        reached, or the plan's move is not possible right now."""
+        left = len(engine.net.places[self.safe.source].tokens)
+        step = self._plan_step(self.live_key(engine), left)
+        if step is _NO_PLAN:
+            return None
+        if step is None:
             return []
-        out = []
         for t, bindings in allowed:
-            kept = [(c, x) for c, x in bindings
-                    if (t.id, tuple(_shape(tok) for tok in c)) in best]
-            if kept:
-                out.append((t, kept))
-        return out or None
+            for consumed, b in bindings:
+                if (t.id, tuple(_shape(tok) for tok in consumed)) == step:
+                    return [(t, [(consumed, b)])]
+        return None
 
     def batch(self, parts: int) -> List[Tuple[TimedKey, Step]]:
-        """The fastest schedule for a batch of `parts` from the start: each
-        tick's state and the step taken — waiting when that is as fast."""
+        """The schedule the pump follows for a run of `parts`, from the start:
+        each tick's state and the step taken. The same choice as at runtime,
+        so stepping the cell does exactly this."""
         path: List[Tuple[TimedKey, Step]] = []
         k, left = self.start, parts
         while not (left == 0 and self._finished(k)):
-            best = self._finishing_steps(k, left)
-            if not best:
-                raise ValueError(f"a batch of {parts} cannot be finished from here")
-            step = next(s for s in self.steps[k]
-                        if s[0] == (None if None in best else min(a for a in best if a)))
+            action = self._plan_step(k, left)
+            if action is _NO_PLAN:
+                raise ValueError(f"a run of {parts} cannot be finished from here")
+            step = next(st for st in self.steps[k] if st[0] == action)
             path.append((k, step))
             left -= self._picks(step[0])
             k = step[1]
@@ -381,11 +381,10 @@ class Rhythm:
                 rows.append({"tick": tick, "move": action[0] if action else None,
                              "delivered": delivered, "example": frame})
             sections.append({"name": name, "repeats": repeats, "ticks": len(steps), "steps": rows})
-        return {"parts": parts, "ticks": self.finish_ticks(self.start, parts), "sections": sections}
+        return {"parts": parts, "ticks": len(self.batch(parts)), "sections": sections}
 
     def batch_report(self, parts: int) -> str:
-        lines = [f"a batch of {parts}: {self.finish_ticks(self.start, parts)} ticks, "
-                 f"the fastest finish"]
+        lines = [f"a run of {parts}: {len(self.batch(parts))} ticks"]
         for name, steps, repeats in self.batch_sections(parts):
             lines.append(f"  {name}: {len(steps)} ticks" + (f" x {repeats}" if repeats > 1 else ""))
             for tick, _, (action, _, delivered) in steps:
@@ -396,20 +395,10 @@ class Rhythm:
         return "\n".join(lines)
 
     def summary(self) -> Dict[str, object]:
-        """The rhythm as data: its rate, and each move of one cycle with a
-        frame of the cell as it stands at that tick — running instances too."""
-        lead_in, loop, k = self._walk()
-        cycle = []
-        for tick, (action, after, delivered) in enumerate(loop):
-            if action is not None or delivered:
-                what = self._net.transitions[action[0]].label if action else "part delivered"
-                frame = self.frame(k)
-                frame["description"] = f"+{tick} of {len(loop)}: {what} — {frame['description']}"
-                cycle.append({"tick": tick, "move": action[0] if action else None,
-                              "delivered": delivered, "example": frame})
-            k = after
-        return {"parts": sum(d for _, _, d in loop), "ticks": len(loop),
-                "lead_in": len(lead_in), "cycle": cycle}
+        """The steady rhythm as a reference: parts per cycle, and its ticks.
+        The schedule itself is batch_summary — what the pump will do."""
+        _, loop = self.cycle()
+        return {"parts": sum(d for _, _, d in loop), "ticks": len(loop)}
 
     def frame(self, key: TimedKey) -> Dict[str, object]:
         """A timed state shaped like a history frame — its running instances
@@ -423,20 +412,10 @@ class Rhythm:
                 "description": self.safe.describe(key[0])}
 
     def report(self) -> str:
-        lead_in, loop = self.cycle()
+        _, loop = self.cycle()
         parts = sum(d for _, _, d in loop)
-        lines = [f"best steady state: {parts} part{'s' if parts != 1 else ''} every "
-                 f"{len(loop)} ticks ({float(self.best) * 100:.1f} per 100 ticks), "
-                 f"after {len(lead_in)} ticks of lead-in",
-                 "the rhythm, one cycle:"]
-        tick = 0
-        for action, _, delivered in loop:
-            if action is not None:
-                lines.append(f"  +{tick:<3} {action[0]}")
-            if delivered:
-                lines.append(f"  +{tick:<3} {'part' if delivered == 1 else f'{delivered} parts'} delivered")
-            tick += 1
-        return "\n".join(lines)
+        return (f"steady state: {parts} part{'s' * (parts != 1)} every {len(loop)} ticks "
+                f"({len(loop) / parts:.1f} ticks per part)")
 
     # ------------------------------------------------------------------ #
     # Timed state                                                         #

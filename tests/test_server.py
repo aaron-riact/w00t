@@ -1469,9 +1469,9 @@ def test_the_workflows_written_for_a_net_are_listed():
 def test_the_safety_report_carries_the_rhythm_when_throughput_is_preferred():
     app = create_app(scenario="torquestation_goals", workflow="torquestation_routing")
     with TestClient(app) as c:
-        rhythm = c.get("/api/safety").json()["rhythm"]
-        assert (rhythm["parts"], rhythm["ticks"]) == (1, 37)
-        assert all("marking" in e["example"] for e in rhythm["cycle"])
+        body = c.get("/api/safety").json()
+        assert body["rhythm"] == {"parts": 1, "ticks": 37}
+        assert body["batch"]["sections"]
 
 
 def test_the_page_and_its_modules_are_revalidated_on_every_load():

@@ -242,14 +242,15 @@ wins over either:
 
 - `fewest_moves` — only moves on a shortest path to the next delivery.
   Keeps the cell producing, but serially.
-- `throughput` — the move that keeps the cell on its best rhythm, found
-  from the workflow's `durations:` (`petri.rhythm`). On torquestation with
-  the shipped durations: 9 parts in 400 ticks, against 8 for the
-  hand-written goal table and 6 for `fewest_moves`. It is a plan for
-  endless supply: when the source runs out, `fewest_moves` drains the cell.
-  The Workflow panel lists the rhythm move by move; **show** draws the
-  cell at that tick, with what is running — the machine cutting while the
-  robot works.
+- `throughput` — one plan from the workflow's `durations:`
+  (`petri.rhythm`): the fastest finish of the parts left, and far from the
+  end (over 50 parts) the steady rhythm it converges to. It picks one move
+  per state, so what the Workflow panel shows is what Step and Auto do:
+  **This run**, move by move, as lead-in, loop x k and lead-out, **show**
+  drawing the cell at each tick. The steady rate is a reference number.
+  Torquestation, shipped durations: 9 parts in 400 ticks, against 8 for
+  the hand-written goal table and 6 for `fewest_moves`; the flip cell's 4
+  parts in 132 ticks, the fastest finish there is.
 
 ## Multi-firing transitions
 

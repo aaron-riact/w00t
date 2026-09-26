@@ -542,8 +542,8 @@ def test_near_the_end_of_a_batch_next_is_its_fastest_finish():
     session = Session(SessionConfig(list_scenarios(), "flip_cell"),
                       workflow="flip_cell_interlocks")
     nxt = session.snapshot()["next"]
-    assert nxt["by"] == "batch"
-    assert nxt["why"] == "the fastest finish of the batch, 4 parts left in the source"
+    assert nxt["by"] == "plan"
+    assert nxt["why"] == "the plan: the fastest finish, 4 parts left in the source"
     assert _fires_next(session) == nxt["transition"]
 
 
@@ -557,8 +557,8 @@ def test_far_from_the_end_next_is_the_steady_rhythm():
     session = Session(SessionConfig(list_scenarios(), "flip_cell"),
                       workflow="flip_cell_interlocks", parts=BATCH_HORIZON + 10)
     nxt = session.snapshot()["next"]
-    assert nxt["by"] == "throughput"
-    assert nxt["why"].startswith("the throughput plan's best move")
+    assert nxt["by"] == "plan"
+    assert nxt["why"] == f"the plan: the steady rhythm, {BATCH_HORIZON + 10} parts left in the source"
     assert _fires_next(session) == nxt["transition"]
 
 

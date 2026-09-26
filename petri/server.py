@@ -29,7 +29,6 @@ from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
 from .layout import compress_layout, load_layout, save_layout
-from .rhythm import BATCH_HORIZON
 from .safety import workflows_for
 from .scenarios import dump_scenario, list_scenarios, load_scenario
 from .runtime import (
@@ -161,8 +160,7 @@ def create_app(
             raise HTTPException(404, "no workflow applies to this scenario")
         rhythm = session.rhythm.summary() if session.rhythm is not None else None
         batch = (session.rhythm.batch_summary(session.batch_size)
-                 if session.rhythm is not None and 0 < session.batch_size <= BATCH_HORIZON
-                 else None)
+                 if session.rhythm is not None and session.batch_size > 0 else None)
         return {"workflow": session.workflow, **session.safety.summary(),
                 "rhythm": rhythm, "batch": batch}
 

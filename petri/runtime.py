@@ -374,17 +374,11 @@ class Session:
         if self.engine.net.goals and not self.engine.goal_override:
             return allowed, None
         if self.rhythm is not None:
-            # Near the end of a batch, its exact fastest finish; before that,
-            # the steady rhythm the finish converges to.
-            left = len(self.engine.net.places[self.safety.source].tokens)
-            if left <= BATCH_HORIZON:
-                finish = self.rhythm.batch_moves(self.engine, allowed)
-                if finish is not None:
-                    return finish, "batch"
-            best = self.rhythm.best_moves(self.engine, allowed)
-            if best is not None:
-                return best, "throughput"
-            # Neither plan can say from here: steer by moves.
+            # The plan: one move, the one the schedule on screen shows.
+            planned = self.rhythm.plan_moves(self.engine, allowed)
+            if planned is not None:
+                return planned, "plan"
+            # The plan cannot say from here: steer by moves.
             return self.safety.fewest_moves(self.engine, allowed), "fewest_moves_standing_in"
         return self.safety.fewest_moves(self.engine, allowed), "fewest_moves"
 
@@ -403,22 +397,21 @@ class Session:
         picker = SCHEDULER_NAMES[self.scheduler_name]
         left = (len(self.engine.net.places[self.safety.source].tokens)
                 if self.safety is not None else 0)
+        parts_left = f"{left} part{'s' * (left != 1)} left in the source"
         preference = {
-            "batch": f"the fastest finish of the batch, {left} part{'s' * (left != 1)} "
-                     f"left in the source",
-            "throughput": "the throughput plan's best move",
+            "plan": (f"the plan: the fastest finish, {parts_left}" if left <= BATCH_HORIZON
+                     else f"the plan: the steady rhythm, {parts_left}"),
             "fewest_moves": "on the shortest path to the next delivery",
             "fewest_moves_standing_in": "on the shortest path to the next delivery — "
-                                        "neither the batch plan nor the rhythm "
-                                        "knows where the cell stands",
+                                        "the plan does not know where the cell stands",
         }
         running = any(i.state is InstanceState.RUNNING for i in self.engine.instances.values())
         if not among:
             by = narrowed or self.scheduler_name
             why = ("waits for what is running to land" if running
                    else "nothing can fire — the pump rests")
-            if narrowed == "throughput" and running:
-                why = "the throughput plan waits for what is running to land"
+            if narrowed == "plan" and running:
+                why = "the plan waits for what is running to land"
         elif narrowed is not None:
             by = narrowed
             why = preference[narrowed]

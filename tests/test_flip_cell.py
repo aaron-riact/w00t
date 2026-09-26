@@ -298,9 +298,37 @@ def test_the_report_and_the_api_carry_the_batch() -> None:
     out = io.StringIO()
     with redirect_stdout(out):
         main(["flip_cell_interlocks"])
-    assert "a batch of 4: 132 ticks, the fastest finish" in out.getvalue()
+    assert "a run of 4: 132 ticks" in out.getvalue()
     with TestClient(create_app(scenario="flip_cell", workflow="flip_cell_interlocks",
                                parts=12)) as c:
         batch = c.get("/api/safety").json()["batch"]
     assert (batch["parts"], batch["ticks"]) == (12, 380)
     assert [s["name"] for s in batch["sections"]] == ["lead-in", "loop", "lead-out"]
+
+
+@pytest.mark.parametrize("parts", [4, 12])
+def test_the_schedule_on_screen_is_exactly_what_the_pump_does(rhythm, parts) -> None:
+    """One plan, one move per state, the same choice at runtime and on
+    screen: stepping a real session fires the shown schedule move for move."""
+    from petri.runtime import Session, SessionConfig, _step_once
+
+    shown = [(t, step[0][0]) for t, (_, step) in enumerate(rhythm.batch(parts)) if step[0]]
+    session = Session(SessionConfig(list_scenarios(), "flip_cell"),
+                      workflow="flip_cell_interlocks", parts=parts)
+    fired = []
+    for tick in range(len(rhythm.batch(parts))):
+        before = len(session.engine.events)
+        _step_once(session)
+        fired += [(tick, e.payload["transition_id"]) for e in list(session.engine.events)[before:]
+                  if e.type == "transition_fired"]
+    assert fired == shown
+
+
+def test_a_runs_loop_runs_at_the_steady_rate(rhythm) -> None:
+    """The loop in a run of twelve is as fast as the steady rhythm — one of
+    the equally fast loops, not necessarily the one the rhythm names; only
+    the run's own schedule is shown, so they cannot disagree on screen."""
+    (_, _, _), (_, loop, repeats), _ = rhythm.batch_sections(12)
+    delivered = sum(step[2] for _, _, step in loop)
+    assert repeats >= 2
+    assert Fraction(delivered, len(loop)) == rhythm.best

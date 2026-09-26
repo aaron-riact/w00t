@@ -1419,12 +1419,12 @@ function renderSafety(s) {
   });
 }
 
-// The batch the cell started with, fastest schedule first to last: the
-// lead-in, the loop that repeats (shown once, with how often), the lead-out.
+// This run, move by move — exactly what Step and Auto will do: the lead-in,
+// the loop that repeats (shown once, with how often), the lead-out.
 function batchHtml(b, row, name) {
   const title = (sec) => sec.name === "loop"
     ? `loop · ${sec.ticks} ticks × ${sec.repeats}` : `${sec.name} · ${sec.ticks} ticks`;
-  return `<h4>Batch of ${b.parts} — ${b.ticks} ticks, the fastest finish</h4>`
+  return `<h4>This run — ${b.parts} part${b.parts === 1 ? "" : "s"}, ${b.ticks} ticks</h4>`
     + b.sections.map((sec, si) =>
         `<div class="batch-section">${escapeHTML(title(sec))}</div><ul class="safety-list">`
         + sec.steps.map((x, i) =>
@@ -1459,18 +1459,15 @@ function safetyHtml(r, s) {
           `bans it in ${x.states}`, x.example)));
   const blocked = r.blocked.map((x, i) =>
     row("blocked", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
-  const rhythm = r.rhythm ? r.rhythm.cycle.map((x, i) =>
-    row("rhythm", i, `+${x.tick} ${x.move ? name(x.move) : "<b>part delivered</b>"}`, "", x.example)) : [];
-  const rate = r.rhythm
-    ? `${r.rhythm.parts} part${r.rhythm.parts === 1 ? "" : "s"} every ${r.rhythm.ticks} ticks,`
-      + ` after ${r.rhythm.lead_in} ticks of lead-in` : "";
+  // The steady rhythm is a reference number; the moves shown are the run's.
+  const steady = r.rhythm
+    ? ` · steady state ${(r.rhythm.ticks / r.rhythm.parts).toFixed(1)} ticks per part` : "";
   return `<div class="muted small">${r.states} states · ${r.doomed_by_physics} doomed by the physics`
     + (r.rules.length || (r.bans || []).length ? ` · ${r.stranded} only by the rules` : "")
-    + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + `</div>`
+    + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + steady + `</div>`
     + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
     + (blocked.length ? `<h4>Blocked moves</h4><ul class="safety-list">${blocked.join("")}</ul>` : "")
-    + (rhythm.length ? `<h4>Best rhythm — ${rate}</h4><ul class="safety-list">${rhythm.join("")}</ul>` : "")
     + (r.batch ? batchHtml(r.batch, row, name) : "");
 }
 
@@ -2233,8 +2230,7 @@ async function init() {
       const [si, i] = btn.dataset.index.split(":").map(Number);
       entry = summary.batch.sections[si].steps[i];
     } else {
-      const list = btn.dataset.show === "rhythm" ? summary.rhythm.cycle : summary[btn.dataset.show];
-      entry = list[Number(btn.dataset.index)];
+      entry = summary[btn.dataset.show][Number(btn.dataset.index)];
     }
     state.example = {
       frame: entry.example,

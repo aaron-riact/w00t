@@ -88,9 +88,7 @@ def test_torquestation_is_robot_bound_at_one_part_every_37_ticks(rhythm) -> None
     assert rhythm.best == Fraction(1, 37)
     _, loop = rhythm.cycle()
     assert Fraction(sum(d for _, _, d in loop), len(loop)) == rhythm.best
-    report = rhythm.report()
-    assert "best steady state: 1 part every 37 ticks" in report
-    assert "do_machine" in report
+    assert rhythm.report() == "steady state: 1 part every 37 ticks (37.0 ticks per part)"
 
 
 # --------------------------------------------------------------------------- #
@@ -124,7 +122,7 @@ def _timed_run(rhythm, mode, ticks=400):
         enabled = engine.enabled_transitions()
         if mode != "goal table":
             enabled = safe.filter(engine, enabled)
-            best = rhythm.best_moves(engine, enabled) if mode == "throughput" else None
+            best = rhythm.plan_moves(engine, enabled) if mode == "throughput" else None
             if best is None:
                 fallbacks += mode == "throughput"
                 enabled = safe.fewest_moves(engine, enabled)
@@ -156,9 +154,9 @@ def test_the_rhythm_beats_the_goal_table_and_fewest_moves(rhythm) -> None:
     assert (len(throughput), len(goal_table), len(fewest_moves)) == (9, 8, 6)
 
 
-def test_the_rhythm_stands_down_when_supply_runs_out(rhythm) -> None:
-    """Its steady state counts on endless supply: with the source empty the
-    plan says nothing, and draining the cell falls to fewest_moves."""
+def test_a_finished_cell_has_nothing_to_plan(rhythm) -> None:
+    """Source empty and nothing in the cell: the plan has no move to make,
+    and the pump rests."""
     from petri.engine import PetriEngine
     from petri.scenarios import load_scenario
 
@@ -167,29 +165,26 @@ def test_the_rhythm_stands_down_when_supply_runs_out(rhythm) -> None:
         net.places["source"].remove(tok)
     engine = PetriEngine(net, history=False)
     engine.set_goal_override(True)
-    assert rhythm.best_moves(engine, engine.enabled_transitions()) is None
+    assert rhythm.plan_moves(engine, engine.enabled_transitions()) is None
 
 
-def test_the_rhythm_summary_steps_through_one_cycle(rhythm) -> None:
-    summary = rhythm.summary()
-    assert (summary["parts"], summary["ticks"], summary["lead_in"]) == (1, 37, 50)
-    moves = [(e["tick"], e["move"]) for e in summary["cycle"]]
-    assert (31, "do_machine") in moves and (32, "place_done") in moves
-    # The tick after the machine starts, it is still cutting while the robot
-    # takes the done part to the output: the frame shows both.
-    frame = next(e["example"] for e in summary["cycle"] if e["move"] == "place_done")
-    assert [i["transition_id"] for i in frame["instances"]] == ["do_machine"]
-    # Captions name the move by its label, as the canvas does.
-    assert frame["description"].startswith("+32 of 37: place done part — ")
+def test_the_rhythm_is_a_reference_line_the_schedule_is_the_story(rhythm) -> None:
+    """The steady rhythm is shown as its rate only; the moves on screen are
+    the run's own schedule — what the pump will do."""
+    assert rhythm.summary() == {"parts": 1, "ticks": 37}
+    summary = rhythm.batch_summary(4)
+    assert summary["ticks"] == len(rhythm.batch(4))
+    assert all("marking" in row["example"] for sec in summary["sections"] for row in sec["steps"])
 
 
 def test_example_parts_carry_no_label(rhythm) -> None:
     """The analysis forgets part identity; its examples must not call every
     part P1, as copying the declared raw part used to."""
-    labels = [t["data"].get("label") for e in rhythm.summary()["cycle"]
-              for toks in e["example"]["marking"].values() for t in toks
+    rows = [row for sec in rhythm.batch_summary(4)["sections"] for row in sec["steps"]]
+    labels = [t["data"].get("label") for e in rows
+              for pid, toks in e["example"]["marking"].items() if pid != "source" for t in toks
               if t.get("kind") == "part"]
-    labels += [t["parts"]["part"]["data"].get("label") for e in rhythm.summary()["cycle"]
+    labels += [t["parts"]["part"]["data"].get("label") for e in rows
                for toks in e["example"]["marking"].values() for t in toks
                if "part" in t.get("parts", {})]
     assert labels and set(labels) == {None}
