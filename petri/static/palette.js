@@ -6,7 +6,9 @@
 //              — on a dark surface the lightest reads first, and done parts
 //              are the ones ready to leave;
 //   resources  one hue per resource type, assigned alphabetically so a type
-//              keeps its colour wherever its tokens go.
+//              keeps its colour wherever its tokens go;
+//   by-products anything else a net makes — an offcut, a chip — one dim
+//              slate, so it is never read as a workpiece.
 //
 // The hues were validated together, every pair against every other, on the
 // place surface (#1a2032): normal-vision separation >= 19.3, colour-blind
@@ -19,6 +21,9 @@ export const PART_RAMP = ["#256abf", "#2a78d6", "#3987e5", "#5598e7", "#6da7ec",
 export const PART_DEFAULT = "#3987e5";                       // a part with no known state
 export const RESOURCE_HUES = ["#c98500", "#d55181", "#008300"]; // yellow, magenta, green
 export const RESOURCE_OVERFLOW = "#8892a8";
+export const BY_PRODUCT = "#4a5468";
+// The kinds a workpiece has; any other kind is a by-product.
+export const PART_KINDS = ["part", "token"];
 
 // Build the colouring for a snapshot. Pass the *live* snapshot: its marking
 // plus its running instances hold every resource token there is, so the set
@@ -45,6 +50,7 @@ export function buildPalette(s) {
   const colourOf = (tok) => {
     if (!tok) return PART_DEFAULT;
     if (tok.resource_type) return typeColour.get(tok.resource_type) || RESOURCE_OVERFLOW;
+    if (tok.kind && !PART_KINDS.includes(tok.kind)) return BY_PRODUCT;
     return stateColour.get(tok.data && tok.data.state) || PART_DEFAULT;
   };
   return { colourOf, stateColour, typeColour };

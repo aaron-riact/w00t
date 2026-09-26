@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
-import { buildPalette, inkOn, PART_RAMP, PART_DEFAULT, RESOURCE_HUES, RESOURCE_OVERFLOW }
-  from "../../petri/static/palette.js";
+import { buildPalette, inkOn, PART_RAMP, PART_DEFAULT, RESOURCE_HUES, RESOURCE_OVERFLOW,
+         BY_PRODUCT } from "../../petri/static/palette.js";
 
 const res = (resource_type, resource_id) => ({ resource_type, resource_id, kind: `resource:${resource_type}` });
 const part = (state) => ({ kind: "part", data: state ? { state } : {} });
@@ -99,4 +99,10 @@ test("centre: nested rings name the innermost thing", () => {
     held: { kind: "composite", parts: { gripper: res("gripper", "G2") } },
   } };
   assert.equal(centre(tok).resource_id, "G2");   // nothing held: the inner ring
+});
+
+test("palette: a by-product is its own dim slate, never a part's blue", () => {
+  const { colourOf } = buildPalette(torquestation);
+  assert.equal(colourOf({ kind: "offcut", parts: {}, data: {} }), BY_PRODUCT);
+  assert.equal(colourOf({ kind: "token", data: {} }), PART_DEFAULT);   // a plain token is a workpiece
 });

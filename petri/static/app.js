@@ -1243,18 +1243,18 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
   }));
 }
 
-// A short name for a token: a resource's id, a part's label, else its kind
-// ("off" for an offcut) — an anonymous plain part says nothing, its shade
-// already says its state. A composite is named by the resources it holds —
+// A short name for a token: a resource's id, a part's label — an anonymous
+// part says nothing, its shade already says its state, and a by-product
+// (an offcut) says nothing either: "off" read as a switch. Its colour says
+// it is not a workpiece; the tooltip names it. A composite is named by the resources it holds —
 // "V1" for a vise however loaded — since its own id is an arbitrary hash.
 function tokenShortLabel(tok) {
   if (tok.parts && Object.keys(tok.parts).length) {
     const held = Object.values(tok.parts).map(p => p.resource_id).filter(Boolean);
     return (held[0] || tokenShortLabel(Object.values(tok.parts)[0])).slice(0, 3);
   }
-  const lab = tok.resource_id || tok.data?.label
-    || (["part", "token"].includes(tok.kind) ? "" : tok.kind);
-  return (lab || "").slice(0, 3);
+  const lab = tok.resource_id || tok.data?.label || "";
+  return lab.slice(0, 3);
 }
 
 function tokenTooltip(tok) {
