@@ -243,14 +243,27 @@ A **workflow** (`petri/workflows/*.yaml`) trims a net's physics down to
 what is wanted, without touching the net: it names the net and lists
 rules in the goal-rule predicate grammar — `never:` for states the cell
 must not enter, `never_fire:` for moves it must not make while a
-condition holds:
+condition holds, and `impossible:` for states the net itself must never
+reach:
 
 ```yaml
+impossible:
+  - "arm_in, door_closed"             # checked: the net's interlocks rule it out
 never:
   - "in_chuck, chuck_open"            # never loose in the chuck: handovers both-closed
 never_fire:
-  close_door: arm_in                  # the door never closes on the arm
+  clamp: "!in_chuck, !chuck.both"     # never clamp an empty chuck
 ```
+
+Where a condition goes follows one test: **the net holds every move whose
+outcome it describes truly; rules choose among those moves.** The CNC's
+controller refuses to start a cycle with the door open, and an arm driven
+into a shut door crashes rather than ending up inside — so both are the
+net's, as `flip_cell` has them. Releasing a part into the open chuck
+really happens, so forbidding it is a rule. An `impossible:` entry
+removes nothing; the load fails, with an example, if the net can reach
+it — so an edit that breaks an interlock is caught, not quietly covered
+by a rule.
 
 ```bash
 python -m petri.safety torquestation_routing   # what each rule removes, what is refused

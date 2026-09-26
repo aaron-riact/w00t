@@ -1,24 +1,20 @@
-# The flip cell's interlocks: the net is what the equipment can do, the
-# dangerous things included; these rules are what the cell must never do.
-# The net stays physics; this file only names it.
+# The flip cell's workflow: the interlocks are in the net, as the equipment
+# has them; this file checks the invariants they guarantee, and chooses
+# among the moves the net allows.
 net: flip_cell
 description: |
-  Every interlock of the flip cell, as rules. The net lets the arm drive
-  into a closed door, the door close on the arm, the spindle start with the
-  door open or the chuck unclamped, and a part be released into the open
-  chuck; these rules forbid each. The chuck's handovers are therefore
-  both-closed: the part is never in the chuck while it is open. The nest
-  has no rule — a part rests in it loose, by design. "Never cut with the
-  arm inside" needs no rule of its own: it follows from the rest. Only
-  finished parts count as delivered — op1's offcuts land in the catcher,
-  a sink too.
+  The net's interlocks — the door, the arm and the cycle start — make the
+  arm inside a shut door impossible; this workflow checks that they do, so
+  an edit that breaks one fails at load instead of being quietly covered
+  by a rule. "Never cut with the arm inside" follows from them too. What
+  is left to choose is the chuck's handover style: the part is never in
+  the chuck while it is open, so handovers are both-closed. The nest has
+  no rule — a part rests in it loose, by design. Only finished parts count
+  as delivered — op1's offcuts land in the catcher, a sink too.
+impossible:
+  - "arm_in, door_closed"               # the arm inside a shut door
 never:
   - "in_chuck, chuck_open"              # never loose in the chuck: handovers both-closed
-never_fire:
-  close_door: arm_in                    # the door never closes on the arm
-  enter: door_closed                    # the arm never drives into a closed door
-  op1: "door_open | chuck_open"         # no cycle start unless closed and clamped
-  op2: "door_open | chuck_open"
 deliver: [output]
 prefer: throughput
 # Every phase in this net is timed, so nothing is left to declare.

@@ -791,25 +791,34 @@ def test_flip_cell_machines_a_part_twice_with_a_regrasp_between() -> None:
     assert [t.kind for t in net.places["catcher"].tokens] == ["offcut"]   # op1's offcut
 
 
-def test_flip_cell_physics_includes_the_dangerous_moves() -> None:
-    """The net is what the equipment can do, not what it should: the door
-    closes on the arm if told to. Forbidding that is a workflow's rule."""
-    net, engine = _flip_cell_engine()
-    _run_to_rest(engine, "open_door")
-    _run_to_rest(engine, "enter")
-    _run_to_rest(engine, "close_door")
-    assert net.places["arm_in"].tokens and net.places["door_closed"].tokens
-
-
-def test_flip_cell_physics_lets_the_machine_start_unsafely() -> None:
-    """Interlocks are rules, not the net: the arm drives into a closed door,
-    and the spindle starts with the door open and the chuck unclamped."""
+def test_flip_cell_door_does_not_close_on_the_arm() -> None:
+    """Nor while the arm is on its way out: it holds the door open as it
+    passes, so the door can only start to close once the arm is clear."""
     net, engine = _flip_cell_engine()
     enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
-    assert "enter" in enabled()                         # the door is closed
+    _run_to_rest(engine, "open_door")
+    _run_to_rest(engine, "enter")
+    assert "close_door" not in enabled()
+    engine.fire("leave")                                # retracting now
+    assert "close_door" not in enabled()
+    while engine.instances:
+        engine.tick()
+    assert "close_door" in enabled()
+
+
+def test_flip_cell_interlocks_are_the_machines() -> None:
+    """The arm passes only an open door; the controller starts a cycle only
+    with the door shut and the chuck clamped. A part may still be released
+    into the open chuck, loose — that is a choice, and a workflow's rule."""
+    net, engine = _flip_cell_engine()
+    enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
+    assert "enter" not in enabled()                     # the door is shut
     for tid in ["pick", "open_door", "enter", "chuck.insert", "chuck.release", "leave"]:
         _run_to_rest(engine, tid)
-    assert net.places["door_open"].tokens and net.places["chuck_open"].tokens
+    assert net.places["in_chuck"].tokens and net.places["chuck_open"].tokens   # loose
+    assert "op1" not in enabled()
+    for tid in ["clamp", "close_door"]:
+        _run_to_rest(engine, tid)
     assert "op1" in enabled()
 
 

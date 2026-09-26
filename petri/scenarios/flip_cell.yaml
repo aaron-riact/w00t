@@ -11,16 +11,21 @@ description: |
   happen while a part is both in it and gripped. The arm puts a part down
   there and picks it up from the other side, which turns it over.
 
-  This net is the PHYSICS: every move the equipment can make, dangerous
-  ones included — the door closes on the arm if told to; the arm drives
-  into a closed door; the spindle starts with the door open or the chuck
-  unclamped; a part is released into the open chuck, loose. Every
-  interlock is a rule in a workflow (flip_cell_interlocks), not a shape of
-  this net. In the nest a part rests loose, by design.
+  This net is the PHYSICS: every move whose outcome it describes truly.
+  The interlocks are part of it, as the equipment has them: the CNC's
+  controller does not start a cycle unless the door is shut and the chuck
+  clamped; the arm passes only through an open door, and holds it open
+  while it does; the door does not close on the arm. A move that would
+  crash is not a move — the net has no state for "arm inside a shut door".
+  The workflow (flip_cell_interlocks) checks that it cannot happen.
 
-  What stays is how the equipment works: one CNC controller drives the
-  door, the chuck and the spindle, one thing at a time — so nothing moves
-  the door or the chuck while it cuts. A clamped part does not come out.
+  What the net still allows are choices, dangerous or not: a part may be
+  released into the open chuck, loose — a workflow's rule forbids that.
+  In the nest a part rests loose, by design.
+
+  One CNC controller drives the door, the chuck and the spindle, one thing
+  at a time — so nothing moves the door or the chuck while it cuts. A
+  clamped part does not come out.
 
   A part carries its process state (raw -> op1 -> done) and its face: the
   face towards the chuck when it is put in. Picked from the nest, a part
@@ -122,15 +127,19 @@ transitions:
       - {place: arm_out,    ref: arm, is_return: true}
 
   # --- in and out through the door --------------------------------
+  # The arm holds the door open while it passes, so the door cannot
+  # start to close on it half-way.
   enter:
     label: "arm into CNC"
     x: 640
     y: 460
     phases: [{name: moveJ, duration: 1}]
     consume:
-      - {place: arm_out, bind: arm}         # door open or not: a closed one is a crash
+      - {place: arm_out,   bind: arm}
+      - {place: door_open, bind: door}      # a shut door would be a crash
     produce:
-      - {place: arm_in,  ref: arm}
+      - {place: arm_in,    ref: arm}
+      - {place: door_open, ref: door, is_return: true}
 
   leave:
     label: "arm out of CNC"
@@ -138,9 +147,11 @@ transitions:
     y: 300
     phases: [{name: retract, duration: 1}]
     consume:
-      - {place: arm_in,  bind: arm}
+      - {place: arm_in,    bind: arm}
+      - {place: door_open, bind: door}
     produce:
-      - {place: arm_out, ref: arm}
+      - {place: arm_out,   ref: arm}
+      - {place: door_open, ref: door, is_return: true}
 
   # --- the door and the chuck: the controller's actuators ---------
   open_door:
@@ -156,6 +167,7 @@ transitions:
     x: 880
     y: 460
     phases: [{name: door, duration: 1}]
+    condition: "!arm_in"                    # the door does not close on the arm
     consume: [{place: door_open, bind: door}, {place: cnc_idle, bind: cnc}]
     produce: [{place: door_closed, ref: door}, {place: cnc_idle, ref: cnc, is_return: true}]
 
@@ -175,7 +187,7 @@ transitions:
     consume: [{place: chuck_closed, bind: chuck}, {place: cnc_idle, bind: cnc}]
     produce: [{place: chuck_open, ref: chuck}, {place: cnc_idle, ref: cnc, is_return: true}]
 
-  # --- the machine cuts: whatever the door and chuck are doing ----
+  # --- the machine cuts: the controller starts a cycle only shut and clamped
   op1:
     label: "machine op1"
     x: 980
@@ -183,12 +195,16 @@ transitions:
     phases: [{name: cut, duration: 8}]
     condition: "$part.state=raw, $part.face=A"
     consume:
-      - {place: in_chuck, bind: part}
-      - {place: cnc_idle, bind: cnc}        # the controller runs the cycle
+      - {place: in_chuck,     bind: part}
+      - {place: cnc_idle,     bind: cnc}    # the controller runs the cycle
+      - {place: door_closed,  bind: door}
+      - {place: chuck_closed, bind: chuck}
     produce:
-      - {place: in_chuck, ref: part, state: {raw: op1}}
-      - {place: catcher,  pack: [], kind: offcut}
-      - {place: cnc_idle, ref: cnc, is_return: true}
+      - {place: in_chuck,     ref: part, state: {raw: op1}}
+      - {place: catcher,      pack: [], kind: offcut}
+      - {place: cnc_idle,     ref: cnc, is_return: true}
+      - {place: door_closed,  ref: door, is_return: true}
+      - {place: chuck_closed, ref: chuck, is_return: true}
 
   op2:
     label: "machine op2"
@@ -197,11 +213,15 @@ transitions:
     phases: [{name: cut, duration: 6}]
     condition: "$part.state=op1, $part.face=B"
     consume:
-      - {place: in_chuck, bind: part}
-      - {place: cnc_idle, bind: cnc}        # the controller runs the cycle
+      - {place: in_chuck,     bind: part}
+      - {place: cnc_idle,     bind: cnc}    # the controller runs the cycle
+      - {place: door_closed,  bind: door}
+      - {place: chuck_closed, bind: chuck}
     produce:
-      - {place: in_chuck, ref: part, state: {op1: done}}
-      - {place: cnc_idle, ref: cnc, is_return: true}
+      - {place: in_chuck,     ref: part, state: {op1: done}}
+      - {place: cnc_idle,     ref: cnc, is_return: true}
+      - {place: door_closed,  ref: door, is_return: true}
+      - {place: chuck_closed, ref: chuck, is_return: true}
 
 # ---------------------------------------------------------------- #
 # Initial marking                                                  #
