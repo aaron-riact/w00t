@@ -1575,11 +1575,13 @@ function safetyHtml(r, s) {
     `<li><span class="text">${text}</span> <span class="muted">${n}</span>`
     + (example ? ` <button class="btn small ghost" data-show="${kind}" data-index="${i}">show</button>` : "")
     + `</li>`;
-  const rules = r.rules.map((x, i) =>
+  const checks = (r.impossible || []).map(rule =>
+    row("impossible", 0, `impossible <code>${escapeHTML(rule)}</code>`, "holds in every state", null));
+  const rules = checks.concat(r.rules.map((x, i) =>
     row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example))
     .concat((r.bans || []).map((x, i) =>
       row("bans", i, `never fire ${name(x.transition)} when <code>${escapeHTML(x.when)}</code>`,
-          `bans it in ${x.states}`, x.example)));
+          `bans it in ${x.states}`, x.example))));
   const blocked = r.blocked.map((x, i) =>
     row("blocked", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
   // The steady rhythm is a reference number; the moves shown are the run's.

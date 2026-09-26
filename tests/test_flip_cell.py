@@ -227,6 +227,32 @@ def test_a_move_rule_counts_the_states_where_it_bans_a_possible_move(safe) -> No
 
 
 # --------------------------------------------------------------------------- #
+# impossible: states the net itself must never reach                          #
+# --------------------------------------------------------------------------- #
+
+def test_an_impossible_state_the_net_reaches_fails_the_load() -> None:
+    """A part loose in the open chuck is physics — a rule's job to forbid,
+    not an interlock's — so declaring it impossible is refused, with an
+    example state."""
+    with pytest.raises(ValueError, match=r"impossible in_chuck, chuck_open: the net "
+                                         r"reaches it in \d+ states, e.g. .*in_chuck"):
+        _with(impossible=["in_chuck, chuck_open"])
+
+
+def test_an_impossible_state_that_holds_is_reported_and_removes_nothing() -> None:
+    checked = _with(impossible=["door_open, door_closed"])     # one door, one place
+    assert "impossible door_open, door_closed: holds in every state" in checked.report()
+    assert checked.summary()["impossible"] == ["door_open, door_closed"]
+    assert len(checked.safe) == len(_with().safe)
+
+
+def test_a_workflow_file_takes_impossible_states(tmp_path) -> None:
+    path = tmp_path / "w.yaml"
+    path.write_text("net: flip_cell\ndeliver: [output]\nimpossible: [\"door_open, door_closed\"]\n")
+    assert load_workflow(path).impossible == ["door_open, door_closed"]
+
+
+# --------------------------------------------------------------------------- #
 # Batches: the fastest way to finish the parts left                           #
 # --------------------------------------------------------------------------- #
 

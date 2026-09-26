@@ -15,6 +15,12 @@ by every other move. Rules remove states; the safe set is then computed on
 what remains, so a rule that strands the cell shows up as doomed states at
 setup, not as a stuck cell on the floor.
 
+`impossible` names states the net itself must never reach — the safety
+invariants its interlocks are there to guarantee, such as the arm inside
+a shut door. Nothing is removed: the load fails, with an example, if the
+physics can reach one, so an edit that breaks an interlock cannot go
+unnoticed behind a rule that quietly takes its place.
+
 That question has an exact answer, because the state space of a continual
 cell is finite once four things are forgotten:
 
@@ -60,7 +66,8 @@ Move = Tuple[str, Key]          # (transition id, the state it leads to)
 # Workflows live apart from nets: a workflow names the net it trims, so no
 # scenario file changes and nothing that runs a scenario ever reads one.
 WORKFLOW_DIR = Path(__file__).parent / "workflows"
-WORKFLOW_KEYS = {"net", "description", "never", "never_fire", "prefer", "durations", "deliver"}
+WORKFLOW_KEYS = {"net", "description", "never", "never_fire", "impossible", "prefer",
+                 "durations", "deliver"}
 # What a workflow may ask the pump to prefer among the moves it allows.
 PREFERENCES = {
     "fewest_moves",    # the next delivery in the fewest moves
@@ -104,6 +111,7 @@ class SafeSet:
                  durations: Optional[Mapping[str, int]] = None,
                  deliver: Optional[Sequence[str]] = None,
                  never_fire: Optional[Mapping[str, str]] = None,
+                 impossible: Sequence[str] = (),
                  max_states: int = 50_000) -> None:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
@@ -169,6 +177,14 @@ class SafeSet:
                 self.broken[k] = hit
         if self.start in self.broken:
             raise ValueError(f"the start state breaks {self.broken[self.start]}")
+        self.impossible = list(impossible)
+        for rule in self.impossible:
+            reached = [k for k, marking in self._examples.items()
+                       if self._load(marking).holds(rule)]
+            if reached:
+                raise ValueError(f"impossible {rule}: the net reaches it in "
+                                 f"{len(reached)} states, e.g. "
+                                 f"{self.describe(_simplest(reached))}")
         # Which of each state's moves a never_fire rule bans (checking every
         # state also validates every predicate, loudly, at load).
         self.banned: Dict[Key, Set[str]] = {}
@@ -304,6 +320,8 @@ class SafeSet:
         """What the physics allows, what each rule removes, what is left."""
         lines = [f"{len(self.moves)} states the physics allows; "
                  f"{len(self.moves) - len(self.physics_safe)} doomed by the physics alone"]
+        for rule in self.impossible:
+            lines.append(f"  impossible {rule}: holds in every state")
         for rule in self.never:
             lines.append(f"  never {rule}: removes {len(self._removed_by(rule))} states")
         for tid, when in self.bans.items():
@@ -340,6 +358,7 @@ class SafeSet:
                 for tid, when in self.bans.items()
                 for ks in [[k for k in self.safe if tid in self.banned.get(k, ())]]
             ],
+            "impossible": list(self.impossible),
             "stranded": len(self._stranded()),
             "start_can_produce": self.start in self.safe,
             "prefer": self.prefer,
@@ -555,7 +574,8 @@ def load_workflow(path: Path) -> SafeSet:
     return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []],
                    prefer=raw.get("prefer"), durations=raw.get("durations"),
                    deliver=raw.get("deliver"),
-                   never_fire={str(t): str(w) for t, w in never_fire.items()})
+                   never_fire={str(t): str(w) for t, w in never_fire.items()},
+                   impossible=[str(r) for r in raw.get("impossible") or []])
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
