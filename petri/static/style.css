@@ -171,6 +171,9 @@ body {
   border-radius: 6px; font-size: 12px;
 }
 .firelist li.enabled { border-color: var(--ok); }
+.firelist li.next    { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.next-line { margin: 0 0 6px; line-height: 1.35; }
+.next-line.hidden { display: none; }
 .firelist li.running { border-color: var(--info); }
 .firelist li.manual  { border-color: var(--warn); }
 .firelist li.failed  { border-color: var(--danger); }
@@ -386,6 +389,11 @@ body {
   cursor: pointer; transition: stroke .15s;
 }
 .transition-bg.enabled { stroke: var(--ok); }
+/* What the pump's next step fires, and — for ties or random choice — the
+   candidates. After .enabled, so it wins the stroke. */
+.transition-bg.next      { stroke: var(--accent); stroke-width: 3.5;
+                           filter: drop-shadow(0 0 5px var(--accent)); }
+.transition-bg.candidate { stroke: var(--accent); stroke-dasharray: 3 3; }
 .transition-bg.blocked { stroke: var(--warn); stroke-dasharray: 4 3; }
 .transition-bg.running { stroke: var(--info); }
 .transition-bg.failed  { stroke: var(--danger); }

@@ -95,3 +95,23 @@ test("activityIndex: a running instance owns its transition, blocked or not", ()
   assert.equal(act.isBlocked("t1"), false);
   assert.equal(act.isEnabled("t1"), false);
 });
+
+test("activityIndex: next marks the move the pump's next step fires", () => {
+  const act = activityIndex({
+    ...snap([], [{ transition_id: "t1" }, { transition_id: "t2" }]),
+    next: { transition: "t2", among: ["t2"], by: "throughput", why: "the throughput plan's best move" },
+  });
+  assert.equal(act.isNext("t2"), true);
+  assert.equal(act.isNext("t1"), false);
+  assert.equal(act.isCandidate("t1"), false);
+});
+
+test("activityIndex: random choice marks only the candidates", () => {
+  const act = activityIndex({
+    ...snap([], [{ transition_id: "t1" }, { transition_id: "t2" }]),
+    next: { transition: null, among: ["t1", "t2"], by: "random", why: "random choice: any of 2" },
+  });
+  assert.equal(act.isNext("t1"), false);
+  assert.equal(act.isCandidate("t1"), true);
+  assert.equal(act.isCandidate("t2"), true);
+});

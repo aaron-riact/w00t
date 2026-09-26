@@ -35,7 +35,15 @@ export function activityIndex(s) {
     enabledSet.has(tid) && !runningSet.has(tid) && !blockedMap.has(tid);
   const isBlocked = (tid) => blockedMap.has(tid) && !runningSet.has(tid);
 
-  return { enabledSet, runningSet, runningByTr, failedSet, blockedMap, isEnabled, isBlocked };
+  // What the pump's next step fires (`s.next`): one move, or — for random
+  // choice, and ties — only the candidates it will choose among.
+  const next = s.next || null;
+  const amongSet = new Set((next && next.among) || []);
+  const isNext = (tid) => !!next && next.transition === tid;
+  const isCandidate = (tid) => amongSet.has(tid) && !isNext(tid);
+
+  return { enabledSet, runningSet, runningByTr, failedSet, blockedMap,
+           isEnabled, isBlocked, next, isNext, isCandidate };
 }
 
 // Does any child transition of the given macro have an enabled or running

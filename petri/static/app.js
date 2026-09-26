@@ -167,6 +167,7 @@ function viewState() {
       instances: f.instances || [],   // a rhythm frame shows what is under way
       enabled: f.enabled || [],
       blocked: f.blocked || {},
+      next: null,        // an example is a state, not the cell's next step
       _historyMarking: f.marking,
       _scrubbed: true,
     };
@@ -181,6 +182,7 @@ function viewState() {
     instances: f.instances || [],
     enabled: f.enabled || [],
     blocked: {},       // frames do not record what a workflow blocked
+    next: null,        // nor what the pump would have fired next
     _historyMarking: f.marking,
     _scrubbed: true,
   };
@@ -630,6 +632,8 @@ function _updateTransitions(s, act) {
     const cls = ["transition"];
     if (enabled)        cls.push("enabled");
     if (act.isBlocked(t.id)) cls.push("blocked");
+    if (act.isNext(t.id))    cls.push("next");
+    if (act.isCandidate(t.id)) cls.push("candidate");
     if (inst)           cls.push("running");
     if (failed)         cls.push("failed");
     if (manualPending)  cls.push("manual-pending");
@@ -856,6 +860,7 @@ function _updateMacroTransitions(s, act) {
       const cls = ["macro-btn"];
       if (enabled)        cls.push("enabled");
       if (act.isBlocked(childId)) cls.push("blocked");
+      if (act.isNext(childId)) cls.push("next");
       if (inst)           cls.push("running");
       if (failed)         cls.push("failed");
 
@@ -1182,6 +1187,7 @@ function renderSidebar(s) {
   renderWorld(s);
   renderDevices(s);
   renderResources(s);
+  renderNextLine(s);
   renderTransitionList(s);
   renderSafety(s);
   renderEvents(s);
@@ -1305,17 +1311,33 @@ function renderTransitionList(s) {
   );
 }
 
+// "Next step: …" — the move the pump's next step fires and, in the same
+// breath, the mechanism that decided it (s.next.why).
+function renderNextLine(s) {
+  const line = $("nextLine");
+  if (!line) return;   // a page cached from before the line existed
+  const n = s.next;
+  line.classList.toggle("hidden", !n);
+  if (!n) return;
+  const label = (tid) => escapeHTML(nodeOf(s.net, tid)?.label || tid);
+  const what = n.transition ? `<b>${label(n.transition)}</b>`
+    : n.among.length ? `one of ${n.among.map(t => `<b>${label(t)}</b>`).join(", ")}`
+    : "nothing";
+  line.innerHTML = `Next step: ${what} <span class="muted">— ${escapeHTML(n.why)}</span>`;
+}
+
 function updateEnabledItem(li, e, s) {
   const t = s.net.transitions.find(t => t.id === e.transition_id);
   const bindings = e.bindings || [];
   const why = (s.blocked || {})[e.transition_id];
   li.querySelector(".label").textContent = t?.label || e.transition_id;
+  const isNext = s.next && s.next.transition === e.transition_id;
   li.querySelector(".meta").textContent = why
     ? `blocked · ${why}`
-    : `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
+    : (isNext ? "next · " : "") + `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
   // The physics allows it; the workflow does not. Shown, never fired — and
   // marked so _updateButtonStates keeps the button disabled.
-  li.className = why ? "blocked" : "enabled";
+  li.className = why ? "blocked" : "enabled" + (isNext ? " next" : "");
   const btn = li.querySelector("button");
   if (why) btn.dataset.blocked = "1"; else delete btn.dataset.blocked;
   btn.disabled = !!why || !canAct();
