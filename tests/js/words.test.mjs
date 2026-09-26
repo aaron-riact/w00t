@@ -32,3 +32,24 @@ test("each condition term reads as the graph names it", async () => {
   assert.equal(w("?part"), "a part");
   assert.equal(w("@goal FEED_V1"), "goal is FEED_V1");
 });
+
+test("a blocked move's reason names places and moves as the graph does", async () => {
+  const { reasonWords, predicateWords } = await import("../../petri/static/words.js");
+  const labels = { in_chuck: "in chuck", chuck_open: "chuck open", clamp: "clamp chuck" };
+  const labelOf = id => labels[id] || id;
+  const r = (x) => reasonWords(x, labelOf, labelOf);
+  assert.equal(predicateWords("in_chuck, chuck_open | !in_chuck", labelOf),
+               "in chuck and chuck open, or not in chuck");
+  assert.equal(r("breaks never in_chuck, chuck_open"),
+               "would break the rule: never in chuck and chuck open");
+  assert.equal(r("would break never in_chuck, chuck_open & chuck_open"),
+               "would break the rule: never in chuck and chuck open; never chuck open");
+  assert.equal(r("breaks never_fire clamp when !in_chuck"),
+               "would break the rule: never start clamp chuck while not in chuck");
+  assert.equal(r("would break allow clamp only when in_chuck"),
+               "would break the rule: start clamp chuck only while in chuck");
+  assert.equal(r("dooms the cell"), "would jam the cell: after it, no part could be delivered");
+  assert.equal(r("would doom the cell: arm_out R1 · …"),
+               "would jam the cell: after it, no part could be delivered");
+  assert.equal(r("something new"), "something new");
+});

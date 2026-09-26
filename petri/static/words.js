@@ -43,3 +43,31 @@ export function termWords(term, labelOf) {
     : value ? ` holds ${value} as ${role}` : ` holds a ${role}`);
   return not ? `not ${words}` : words;
 }
+
+// A workflow predicate — terms joined by `,` (and) and `|` (or) — in words.
+export function predicateWords(predicate, labelOf) {
+  return predicate.split("|")
+    .map(alt => alt.split(",").map(t => termWords(t, labelOf)).join(" and "))
+    .join(", or ");
+}
+
+// Why the workflow blocks a move, in words. The sentences come from
+// petri/safety.py — SafeSet.blocked() ("breaks …", "dooms the cell") and
+// SafeSet.verdict() ("would break …", "would doom the cell: …") — and name
+// rules in the YAML's ids; here they name places and moves as the graph
+// does. A sentence of any other form is shown as it came.
+export function reasonWords(reason, labelOf, moveLabel) {
+  const p = (x) => predicateWords(x, labelOf);
+  let m;
+  if ((m = reason.match(/^(?:would break|breaks) never_fire (\S+) when (.+)$/)))
+    return `would break the rule: never start ${moveLabel(m[1])} while ${p(m[2])}`;
+  if ((m = reason.match(/^(?:would break|breaks) allow (\S+) only when (.+)$/)))
+    return `would break the rule: start ${moveLabel(m[1])} only while ${p(m[2])}`;
+  if ((m = reason.match(/^(?:would break|breaks) never (.+)$/)))
+    return `would break the rule: never ${m[1].split(" & ").map(p).join("; never ")}`;
+  if (/^(?:would doom|dooms) the cell/.test(reason))
+    return "would jam the cell: after it, no part could be delivered";
+  if (reason === "waits for a running instance to land first")
+    return "waits for a running move to finish first";
+  return reason;
+}

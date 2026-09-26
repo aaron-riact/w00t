@@ -21,7 +21,7 @@ import { freshTransient } from "./transient.js";
 import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
-import { moveDuration, termWords } from "./words.js";
+import { moveDuration, predicateWords, reasonWords, termWords } from "./words.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -1437,7 +1437,7 @@ function updateEnabledItem(li, e, s) {
   li.querySelector(".label").textContent = t?.label || e.transition_id;
   const isNext = s.next && s.next.transition === e.transition_id;
   li.querySelector(".meta").textContent = why
-    ? `blocked · ${why}`
+    ? `blocked · ${blockedWords(s, why)}`
     : (isNext ? "next · " : "") + `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
   // The physics allows it; the workflow does not. Shown, never fired — and
   // marked so _updateButtonStates keeps the button disabled.
@@ -1552,27 +1552,35 @@ function safetyHtml(r, s) {
     const t = nodeOf(s.net, tid);
     return `<b title="${escapeHTML(tid)}">${escapeHTML(t?.label || tid)}</b>`;
   };
+  const words = (p) => escapeHTML(predicateWords(p, labelIn(s)));
+  const count = (n) => Number(n).toLocaleString("en");
   const row = (kind, i, text, n, example) =>
     `<li><span class="text">${text}</span> <span class="muted">${n}</span>`
     + (example ? ` <button class="btn small ghost" data-show="${kind}" data-index="${i}">show</button>` : "")
     + `</li>`;
   const checks = (r.impossible || []).map(rule =>
-    row("impossible", 0, `impossible <code>${escapeHTML(rule)}</code>`, "holds in every state", null));
+    row("impossible", 0, `✓ never happens: ${words(rule)}`, `checked in all ${count(r.states)} states`, null));
   const rules = checks.concat(r.rules.map((x, i) =>
-    row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example))
+    row("rules", i, `never: ${words(x.rule)}`, `rules out ${count(x.removes)} states`, x.example))
     .concat((r.bans || []).map((x, i) =>
-      row("bans", i, (x.kind === "allow" ? `allow ${name(x.transition)} only when`
-                                          : `never fire ${name(x.transition)} when`)
-                     + ` <code>${escapeHTML(x.when)}</code>`,
-          `bans it in ${x.states}`, x.example))));
+      row("bans", i, (x.kind === "allow" ? `start ${name(x.transition)} only while`
+                                          : `never start ${name(x.transition)} while`)
+                     + ` ${words(x.when)}`,
+          `blocks it in ${count(x.states)} states`, x.example))));
   const blocked = r.blocked.map((x, i) =>
-    row("blocked", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
+    row("blocked", i, `${name(x.transition)} ${escapeHTML(blockedWords(s, x.reason))}`,
+        `in ${count(x.states)} states`, x.example));
+  const hasRules = r.rules.length || (r.bans || []).length;
   // The steady rhythm is a reference number; the moves shown are the run's.
-  const steady = r.rhythm
-    ? ` · steady state ${(r.rhythm.ticks / r.rhythm.parts).toFixed(1)} ticks per part` : "";
-  return `<div class="muted small">${r.states} states · ${r.doomed_by_physics} doomed by the physics`
-    + (r.rules.length || (r.bans || []).length ? ` · ${r.stranded} only by the rules` : "")
-    + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + steady + `</div>`
+  const summary = [
+    `Checked ${count(r.states)} states of the cell.`,
+    `In ${count(r.doomed_by_physics)} the cell would jam whatever it did; the plan keeps out of them.`,
+    hasRules ? (r.stranded ? `The rules make ${count(r.stranded)} more states jam.`
+                           : "The rules add no jams.") : "",
+    r.prefer ? `The plan goes for ${escapeHTML(r.prefer.replace("_", " "))}.` : "",
+    r.rhythm ? `Steady rate: ${(r.rhythm.ticks / r.rhythm.parts).toFixed(1)} ticks a part.` : "",
+  ].filter(Boolean).join(" ");
+  return `<div class="muted small">${summary}</div>`
     + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
     + (blocked.length ? `<h4>Blocked moves</h4><ul class="safety-list">${blocked.join("")}</ul>` : "")
@@ -1935,11 +1943,11 @@ function moveStatusHtml(t, inst, s) {
   const why = (s.blocked || {})[t.id];
   const line = (cls, text) => `<div class="move-status ${cls}">${text}</div>`;
   if (inst?.state === "running") return line("running", "Running");
-  if (why) return line("blocked", `Blocked by the workflow: ${escapeHTML(why)}`);
+  if (why) return line("blocked", `Blocked by the workflow: ${escapeHTML(blockedWords(s, why))}`);
   if ((s.enabled || []).some(e => e.transition_id === t.id)) return line("enabled", "Can start now");
   const n = s.needs?.[t.id];
   if (!n) return "";
-  const label = (pid) => nodeOf(s.net, pid)?.label || pid;
+  const label = labelIn(s);
   const mark = (met) => met === true ? "✓" : met === false ? "✗" : "?";
   const cls = (met) => met === true ? "met" : met === false ? "unmet" : "unknown";
   const item = (text, met) => `<span class="need ${cls(met)}">${mark(met)} ${escapeHTML(text)}</span>`;
@@ -1956,6 +1964,15 @@ function moveStatusHtml(t, inst, s) {
     + group("only when", when)
     + group("room in", n.room.map(x => item(label(x.place), x.met)))
     + together + `</div>`;
+}
+
+// A node's name as the graph shows it; the id when there is no such node.
+function labelIn(s) {
+  return (id) => nodeOf(s.net, id)?.label || id;
+}
+
+function blockedWords(s, reason) {
+  return reasonWords(reason, labelIn(s), labelIn(s));
 }
 
 function selectNode(kind, id) {
@@ -2330,7 +2347,7 @@ async function init() {
       if (canFire) {
         fireTransition(tid);
       } else if (act.isBlocked(tid)) {
-        flash(`${nodeOf(s.net, tid)?.label || tid} is blocked: ${act.blockedMap.get(tid)}`, "warn");
+        flash(`${nodeOf(s.net, tid)?.label || tid} is blocked: ${blockedWords(s, act.blockedMap.get(tid))}`, "warn");
         selectNode("transition", tid);
       } else {
         selectNode("transition", tid);
