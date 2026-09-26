@@ -83,6 +83,7 @@ def load_scenario(path: Path) -> PetriNet:
             id=gid,
             label=str(spec.get("label", gid)),
             children=list(spec.get("children", [])),
+            subnet=str(spec.get("subnet", "")),
         )
 
     for mid, spec in (raw.get("macro_transitions") or {}).items():
@@ -246,7 +247,8 @@ def _expand_subnets(raw: Mapping[str, Any], subnet_dir: Path) -> Dict[str, Any]:
             if pid not in own:
                 raise ScenarioLoadError(f"{where}: a template marks only its own places, not {pid!r}")
             marking.setdefault(own[pid], []).extend(toks)
-        groups[inst] = {"label": str(spec.get("label", inst)), "children": children}
+        groups[inst] = {"label": str(spec.get("label", inst)), "children": children,
+                        "subnet": str(spec["subnet"])}
     out.update(places=places, transitions=transitions, marking=marking, groups=groups)
     return out
 

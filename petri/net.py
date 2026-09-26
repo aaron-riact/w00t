@@ -199,17 +199,24 @@ class Group:
 
     Children may reference places, transitions, merges, or other groups
     (arbitrary nesting).
+
+    A group made by `use:` names the subnet it is an instance of; the UI
+    draws such a group closed, as one box, until it is opened.
     """
     id: str
     label: str = ""
     children: List[str] = field(default_factory=list)
+    subnet: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d = {
             "id": self.id,
             "label": self.label,
             "children": list(self.children),
         }
+        if self.subnet:
+            d["subnet"] = self.subnet
+        return d
 
 
 # --------------------------------------------------------------------------- #

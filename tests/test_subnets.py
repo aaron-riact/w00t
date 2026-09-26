@@ -7,7 +7,7 @@ import pytest
 
 from petri.engine import PetriEngine
 from petri.safety import SafeSet
-from petri.scenarios import ScenarioLoadError, _rename_places, load_scenario
+from petri.scenarios import ScenarioLoadError, _rename_places, list_scenarios, load_scenario
 from petri.scheduler import RoundRobin
 
 # A transfer: take a part from src into a one-slot buffer, then give it to
@@ -86,8 +86,10 @@ transitions:
     consume: [{place: second.buffer, bind: p}]
     produce: [{place: output, ref: p}]
 groups:
-  first:  {label: "first leg", children: [first.buffer, first.gate, first.take, first.give]}
-  second: {label: "second",    children: [second.buffer, second.gate, second.take, second.give]}
+  first:  {label: "first leg", subnet: transfer,
+           children: [first.buffer, first.gate, first.take, first.give]}
+  second: {label: "second",    subnet: transfer,
+           children: [second.buffer, second.gate, second.take, second.give]}
 marking:
   source: [{label: P1}, {label: P2}, {label: P3}]
   first.gate: [{label: G}]
@@ -117,6 +119,14 @@ def test_an_expanded_net_is_the_net_written_by_hand(scenarios) -> None:
     expanded = load_scenario(scenarios / "line.yaml").to_dict()
     by_hand = load_scenario(scenarios / "by_hand.yaml").to_dict()
     assert _without_ids(expanded) == _without_ids(by_hand)
+
+
+def test_an_instance_group_names_its_subnet(scenarios) -> None:
+    """So the UI can draw it closed, as one box."""
+    groups = {g["id"]: g for g in load_scenario(scenarios / "line.yaml").to_dict()["groups"]}
+    assert groups["first"]["subnet"] == "transfer"
+    plain = load_scenario(list_scenarios()["machine_tending"]).to_dict()["groups"]
+    assert plain and all("subnet" not in g for g in plain)   # a hand-drawn group stays open
 
 
 def test_a_labelled_node_says_which_instance_it_belongs_to(scenarios) -> None:
