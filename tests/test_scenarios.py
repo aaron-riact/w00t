@@ -756,3 +756,56 @@ def test_override_source_parts_copies_the_declared_raw_part() -> None:
     assert {t.kind for t in toks} == {declared.kind}
     assert all({**t.data, "label": None} == {**declared.data, "label": None} for t in toks)
     assert len({t.id for t in toks}) == 5
+
+
+# --------------------------------------------------------------------------- #
+# flip_cell: one arm, one CNC with door and chuck, a part machined twice      #
+# --------------------------------------------------------------------------- #
+
+def _flip_cell_engine():
+    from petri.engine import PetriEngine
+    from petri.scenarios import list_scenarios, load_scenario
+
+    net = load_scenario(list_scenarios()["flip_cell"])
+    return net, PetriEngine(net)
+
+
+def _run_to_rest(engine, tid):
+    engine.fire(tid)
+    while engine.instances:
+        engine.tick()
+
+
+def test_flip_cell_machines_a_part_twice_with_a_flip_between() -> None:
+    net, engine = _flip_cell_engine()
+    assert net.part_states() == ["raw", "op1", "flipped", "done"]
+    for tid in ["pick", "open_door", "enter", "load", "clamp", "leave", "close_door", "op1",
+                "open_door", "enter", "unclamp", "take", "flip", "load", "clamp", "leave",
+                "close_door", "op2", "open_door", "enter", "unclamp", "take", "leave", "put"]:
+        _run_to_rest(engine, tid)
+    assert [t.data["state"] for t in net.places["output"].tokens] == ["done"]
+    assert [t.kind for t in net.places["catcher"].tokens] == ["offcut"]   # op1's offcut
+
+
+def test_flip_cell_physics_includes_the_dangerous_moves() -> None:
+    """The net is what the equipment can do, not what it should: the door
+    closes on the arm if told to. Forbidding that is a workflow's rule."""
+    net, engine = _flip_cell_engine()
+    _run_to_rest(engine, "open_door")
+    _run_to_rest(engine, "enter")
+    _run_to_rest(engine, "close_door")
+    assert net.places["arm_in"].tokens and net.places["door_closed"].tokens
+
+
+def test_flip_cell_machine_enforces_its_own_interlocks() -> None:
+    """The CNC cuts only behind a closed door on a clamped part, and holds
+    both while it cuts; the arm cannot pass a closed door."""
+    net, engine = _flip_cell_engine()
+    enabled = lambda: {t.id for t, _ in engine.enabled_transitions()}
+    assert "enter" not in enabled()                     # door closed
+    for tid in ["pick", "open_door", "enter", "load", "leave", "close_door"]:
+        _run_to_rest(engine, tid)
+    assert "op1" not in enabled()                       # chuck not clamped
+    _run_to_rest(engine, "clamp")
+    engine.fire("op1")                                  # cutting now
+    assert not {"open_door", "unclamp"} & enabled()

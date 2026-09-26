@@ -1,0 +1,219 @@
+name: flip_cell
+description: |
+  One arm with two grippers tends one CNC with a door and a chuck. Every
+  part is machined twice in the same chuck: op1, then flipped in the
+  gripper and put back, then op2. op1 also cuts an offcut, which falls
+  into the catcher. Modelled on the dsl/ demo cell (two_ops, op1).
+
+  This net is the PHYSICS: every move the equipment can make, dangerous
+  ones included — the door closes whenever it is told to, arm inside or
+  not; the chuck opens with a part in it and nothing holding it. What the
+  cell must never do is a workflow's business (flip_cell_interlocks).
+
+  What the machine itself enforces stays here: it only cuts behind a
+  closed door on a clamped part, and holds door and chuck while it cuts.
+  The arm cannot pass a closed door, and cannot pull a clamped part.
+
+  Part states: raw -> op1 -> flipped -> done. Durations are in pump ticks,
+  from the demo cell's timings at roughly one tick a second.
+
+# ---------------------------------------------------------------- #
+# Places                                                           #
+# ---------------------------------------------------------------- #
+places:
+  source:        {label: "raw tray",        x:   80, y: 220}
+  output:        {label: "finished tray",   x:   80, y:  60}
+  held:          {label: "in gripper",      x:  320, y: 140}
+  gripper_free:  {label: "gripper free",    x:  320, y: 380, resource_pool: gripper}
+  arm_out:       {label: "arm outside",     x:  520, y: 380, resource_pool: robot}
+  arm_in:        {label: "arm in CNC",      x:  760, y: 380}
+  door_open:     {label: "door open",       x:  760, y: 540}
+  door_closed:   {label: "door closed",     x: 1000, y: 540}
+  in_chuck:      {label: "in chuck",        x:  760, y: 140, capacity: 1}
+  chuck_open:    {label: "chuck open",      x: 1000, y:  60}
+  chuck_closed:  {label: "chuck clamped",   x: 1000, y: 220}
+  catcher:       {label: "offcut catcher",  x: 1240, y: 140}
+
+# ---------------------------------------------------------------- #
+# Transitions                                                      #
+# ---------------------------------------------------------------- #
+transitions:
+
+  # --- the arm, outside the machine -------------------------------
+  pick:
+    label: "pick raw part"
+    x: 200
+    y: 220
+    phases: [{name: pick, duration: 4}]
+    consume:
+      - {place: source,       bind: part}
+      - {place: gripper_free, bind: gripper}
+      - {place: arm_out,      bind: arm}
+    produce:
+      - {place: held,    pack: [gripper, part]}
+      - {place: arm_out, ref: arm, is_return: true}
+
+  put:
+    label: "put finished part"
+    x: 200
+    y: 60
+    phases: [{name: put, duration: 2}]
+    condition: "$part.state=done"
+    consume:
+      - {place: held,    bind: h, unpack: [gripper, part]}
+      - {place: arm_out, bind: arm}
+    produce:
+      - {place: output,       ref: part}
+      - {place: gripper_free, ref: gripper, is_return: true}
+      - {place: arm_out,      ref: arm, is_return: true}
+
+  # --- in and out through the door --------------------------------
+  enter:
+    label: "arm into CNC"
+    x: 640
+    y: 460
+    phases: [{name: moveJ, duration: 1}]
+    consume:
+      - {place: arm_out,   bind: arm}
+      - {place: door_open, bind: door}      # cannot pass a closed door
+    produce:
+      - {place: arm_in,    ref: arm}
+      - {place: door_open, ref: door, is_return: true}
+
+  leave:
+    label: "arm out of CNC"
+    x: 640
+    y: 300
+    phases: [{name: retract, duration: 1}]
+    consume:
+      - {place: arm_in,  bind: arm}
+    produce:
+      - {place: arm_out, ref: arm}
+
+  # --- the door and the chuck: the machine's own actuators --------
+  open_door:
+    label: "open door"
+    x: 880
+    y: 620
+    phases: [{name: door, duration: 1}]
+    consume: [{place: door_closed, bind: door}]
+    produce: [{place: door_open, ref: door}]
+
+  close_door:
+    label: "close door"
+    x: 880
+    y: 460
+    phases: [{name: door, duration: 1}]
+    consume: [{place: door_open, bind: door}]
+    produce: [{place: door_closed, ref: door}]
+
+  clamp:
+    label: "clamp chuck"
+    x: 1120
+    y: 60
+    phases: [{name: chuck, duration: 1}]
+    consume: [{place: chuck_open, bind: chuck}]
+    produce: [{place: chuck_closed, ref: chuck}]
+
+  unclamp:
+    label: "unclamp chuck"
+    x: 1120
+    y: 220
+    phases: [{name: chuck, duration: 1}]
+    consume: [{place: chuck_closed, bind: chuck}]
+    produce: [{place: chuck_open, ref: chuck}]
+
+  # --- the arm, inside the machine --------------------------------
+  load:
+    label: "place in chuck"
+    x: 640
+    y: 60
+    phases: [{name: place, duration: 1}]
+    consume:
+      - {place: held,       bind: h, unpack: [gripper, part]}
+      - {place: arm_in,     bind: arm}
+      - {place: chuck_open, bind: chuck}   # a clamped chuck takes nothing
+    produce:
+      - {place: in_chuck,     ref: part}
+      - {place: gripper_free, ref: gripper, is_return: true}
+      - {place: arm_in,       ref: arm, is_return: true}
+      - {place: chuck_open,   ref: chuck, is_return: true}
+
+  take:
+    label: "take from chuck"
+    x: 880
+    y: 60
+    phases: [{name: grasp, duration: 1}]
+    consume:
+      - {place: in_chuck,     bind: part}
+      - {place: gripper_free, bind: gripper}
+      - {place: arm_in,       bind: arm}
+      - {place: chuck_open,   bind: chuck}  # a clamped part does not come out
+    produce:
+      - {place: held,       pack: [gripper, part]}
+      - {place: arm_in,     ref: arm, is_return: true}
+      - {place: chuck_open, ref: chuck, is_return: true}
+
+  flip:
+    label: "flip in gripper"
+    x: 520
+    y: 140
+    phases: [{name: reorient, duration: 2}]
+    condition: "$part.state=op1"
+    consume:
+      - {place: held,   bind: h, unpack: [gripper, part]}
+      - {place: arm_in, bind: arm}
+    produce:
+      - {place: held,   pack: {gripper: gripper, part: {ref: part, state: {op1: flipped}}}}
+      - {place: arm_in, ref: arm, is_return: true}
+
+  # --- the machine cuts: behind a closed door, on a clamped part --
+  op1:
+    label: "machine op1"
+    x: 880
+    y: 300
+    phases: [{name: cut, duration: 8}]
+    condition: "$part.state=raw"
+    consume:
+      - {place: in_chuck,     bind: part}
+      - {place: door_closed,  bind: door}
+      - {place: chuck_closed, bind: chuck}
+    produce:
+      - {place: in_chuck,     ref: part, state: {raw: op1}}
+      - {place: catcher,      pack: [], kind: offcut}
+      - {place: door_closed,  ref: door, is_return: true}
+      - {place: chuck_closed, ref: chuck, is_return: true}
+
+  op2:
+    label: "machine op2"
+    x: 1120
+    y: 300
+    phases: [{name: cut, duration: 6}]
+    condition: "$part.state=flipped"
+    consume:
+      - {place: in_chuck,     bind: part}
+      - {place: door_closed,  bind: door}
+      - {place: chuck_closed, bind: chuck}
+    produce:
+      - {place: in_chuck,     ref: part, state: {flipped: done}}
+      - {place: door_closed,  ref: door, is_return: true}
+      - {place: chuck_closed, ref: chuck, is_return: true}
+
+# ---------------------------------------------------------------- #
+# Initial marking                                                  #
+# ---------------------------------------------------------------- #
+marking:
+  source:
+    - {label: P1, state: raw}
+    - {label: P2, state: raw}
+    - {label: P3, state: raw}
+    - {label: P4, state: raw}
+  gripper_free:
+    - {resource: gripper, id: G1}
+    - {resource: gripper, id: G2}
+  arm_out:
+    - {resource: robot, id: R1}
+  door_closed:
+    - {resource: door, id: D}
+  chuck_open:
+    - {resource: chuck, id: C}
