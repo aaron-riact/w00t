@@ -324,7 +324,8 @@ function render() {
     state.transient.pendingHeld.clear();
     state.transient.pendingProduced.clear();
   }
-  if (!state._svgBuilt) {
+  const fresh = !state._svgBuilt;
+  if (fresh) {
     clear($("arcs")); clear($("places")); clear($("transitions")); clear($("merges")); clear($("macros")); clear($("groups"));
     _buildArcs(s);
     _buildPlaces(s);
@@ -341,9 +342,23 @@ function render() {
   _updateTransitions(s, act);
   _updateMacroTransitions(s, act);
   _updateGroups(s);
+  if (fresh) fitView();
   renderSidebar(s);
   renderMeta(s);
   _updateButtonStates();
+}
+
+// The view is whatever the net occupies, labels and group boxes included,
+// so no node sits off screen however far the layout reaches. Refitted when
+// the graph is built and after a drag — never during one, or the node
+// would slide away from the cursor.
+const VIEW_MARGIN = 30;
+function fitView() {
+  const svg = $("graph");
+  const b = svg.getBBox();
+  if (!b.width || !b.height) return;
+  const m = VIEW_MARGIN;
+  svg.setAttribute("viewBox", `${b.x - m} ${b.y - m} ${b.width + 2 * m} ${b.height + 2 * m}`);
 }
 
 function pulseArc(arc) {
@@ -1914,6 +1929,7 @@ function setupEditMode() {
     if (!dragging) return;
     dragging.node.classList.remove("dragging");
     dragging = null;
+    fitView();
     flushLayout();
     document.removeEventListener("mousemove", docMove);
     document.removeEventListener("mouseup", endDrag);
