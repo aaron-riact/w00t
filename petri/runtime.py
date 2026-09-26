@@ -583,9 +583,13 @@ class Session:
 # This is a multi-user system: every connected client observes the same
 # pump via the SSE stream; toggling Run / Auto from one tab affects all.
 
-def _step_once(session: "Session") -> None:
-    """One pump iteration: optionally fire a scheduled transition, then tick."""
-    if session.with_scheduler:
+def _step_once(session: "Session", *, fire: bool = True) -> None:
+    """One pump iteration: fire the scheduled transition, then tick.
+
+    `fire` is the caller's to say. The pump passes its mode — Run ticks
+    without firing — but Step always fires: reading the pump's flag here
+    made Step a bare tick for good once Run had been pressed."""
+    if fire:
         choice = session.scheduler.choose(session.scheduled())
         if choice is not None:
             t, consumed = choice
@@ -634,7 +638,7 @@ async def pump_loop(session: "Session", max_steps: Optional[int] = None) -> None
             steps += 1
             async with session._lock:
                 try:
-                    _step_once(session)
+                    _step_once(session, fire=session.with_scheduler)
                 except Exception:
                     session.pump_error = traceback.format_exc()
                     logger.error(

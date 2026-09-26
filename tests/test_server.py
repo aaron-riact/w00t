@@ -1483,3 +1483,18 @@ def test_the_page_and_its_modules_are_revalidated_on_every_load():
             assert r.status_code == 200, path
             assert r.headers["cache-control"] == "no-cache", path
         assert "cache-control" not in c.get("/api/state").headers
+
+
+def test_step_fires_the_next_move_even_after_run_was_pressed():
+    """Run sets the pump to tick without firing. Step read that same flag,
+    so once Run had been pressed, Step only ever ticked the clock."""
+    app = create_app(scenario="flip_cell", workflow="flip_cell_interlocks")
+    with TestClient(app) as c:
+        c.post("/api/auto", json={"enabled": True, "with_scheduler": False})   # Run
+        c.post("/api/auto", json={"enabled": False})                           # stop
+        nxt = c.get("/api/state").json()["next"]["transition"]
+        before = c.get("/api/events").json()["count"]
+        assert c.post("/api/step").status_code == 200
+        events = c.get("/api/events").json()["events"][before:]
+        fired = [e["payload"]["transition_id"] for e in events if e["type"] == "transition_fired"]
+        assert fired == [nxt]
