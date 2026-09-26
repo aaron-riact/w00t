@@ -19,6 +19,7 @@ import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
 import { freshTransient } from "./transient.js";
 import { buildPalette, containment, inkOn } from "./palette.js";
+import { tokenLayout } from "./token-layout.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -520,8 +521,7 @@ function _updatePlaces(s) {
     circle.setAttribute("class", cls.join(" "));
     const tokenG = g.querySelector(".place-tokens");
     clear(tokenG);
-    drawTokensInside(tokenG, shown, PLACE_R - 8, 0, false,
-                     maxMinAge.get(p.id) || 0);
+    drawTokensInside(tokenG, shown, PLACE_R - 3, maxMinAge.get(p.id) || 0);
   }
 }
 
@@ -573,7 +573,7 @@ function _updateMerges(s) {
     path.setAttribute("class", cls.join(" "));
     const tokenG = g.querySelector(".merge-tokens");
     clear(tokenG);
-    drawTokensInside(tokenG, toks, MERGE_R - 8, 0, false, 0);
+    drawTokensInside(tokenG, toks, MERGE_R - 3);
   }
 }
 
@@ -683,27 +683,18 @@ function _updateTransitions(s, act) {
   }
 }
 
-// Draw up to 4 tokens arranged inside a circular region of given radius.
-// For composite tokens, render a multi-coloured pie ("half green half blue").
-// `ageScale` (>0) enables a per-token age ring proportional to age vs the
-// largest min_age guard pointing at the containing place.
-function drawTokensInside(g, toks, radius, offsetY = 0, compact = false, ageScale = 0) {
+// Draw up to 4 tokens inside a circular region of the given radius, each as
+// large as fits (token-layout.js). `ageScale` (>0) enables a per-token age
+// ring proportional to age vs the largest min_age guard at the place.
+function drawTokensInside(g, toks, radius, ageScale = 0) {
   if (!toks || toks.length === 0) return;
   const shown = toks.slice(0, 4);
-  const TR = compact ? 6 : 9;
-  shown.forEach((tok, i) => {
-    let tx = 0, ty = offsetY;
-    if (shown.length > 1) {
-      const angle = (i / shown.length) * Math.PI * 2 - Math.PI / 2;
-      const ring = Math.max(8, radius - TR - 2);
-      tx = Math.cos(angle) * ring;
-      ty = Math.sin(angle) * ring + offsetY;
-    }
-    drawSingleToken(g, tok, tx, ty, TR, ageScale);
+  tokenLayout(shown.length, radius).forEach(({ x, y, r }, i) => {
+    drawSingleToken(g, shown[i], x, y, r, ageScale);
   });
   if (toks.length > shown.length) {
     g.appendChild(el("text", {
-      class: "token-count", x: 0, y: offsetY + 4,
+      class: "token-count", x: 0, y: 4,
       text: `+${toks.length - shown.length}`,
     }));
   }
@@ -1046,7 +1037,8 @@ function drawPie(g, toks, tx, ty, r, tip) {
 // a free gripper reads at a glance. Returns the centre's fill, for the label.
 function drawRinged(g, tok, tx, ty, r, tip) {
   const { rings, contents } = containment(tok);
-  const w = rings.length ? Math.min(2.6, (r - 3) / rings.length) : 0;
+  // Ring width grows with the token, but every ring leaves a centre.
+  const w = rings.length ? Math.min(r * 0.22, (r - 3) / rings.length) : 0;
   const core = r - w * rings.length;
   if (contents.length) drawPie(g, contents, tx, ty, core, tip);
   else {
@@ -1102,9 +1094,10 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
     }
   }
   const label = tokenShortLabel(tok);
+  const size = Math.max(8, r * 0.62);          // grows with the token
   if (label) g.appendChild(el("text", {
-    class: "token-label", x: tx, y: ty + 3, text: label,
-    style: `fill:${under ? inkOn(under) : "var(--text)"}`,
+    class: "token-label", x: tx, y: ty + size * 0.36, text: label,
+    style: `fill:${under ? inkOn(under) : "var(--text)"};font-size:${size}px`,
   }));
 }
 
