@@ -63,3 +63,19 @@ function luminance(hex) {
     .map(v => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
+
+// What a token is made of, for drawing it as rings: the resources in it
+// (outermost first, in the order the token names them) and the parts they
+// hold. Composites nest; a lone resource is a ring holding nothing.
+export function containment(tok) {
+  const rings = [], contents = [];
+  const visit = (t) => {
+    if (!t) return;
+    const inner = Object.values(t.parts || {});
+    if (t.resource_type) rings.push(t);
+    else if (!inner.length) contents.push(t);
+    inner.forEach(visit);
+  };
+  visit(tok);
+  return { rings, contents };
+}

@@ -18,7 +18,7 @@ import {
 import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
 import { freshTransient } from "./transient.js";
-import { buildPalette, inkOn } from "./palette.js";
+import { buildPalette, containment, inkOn } from "./palette.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -47,6 +47,7 @@ const state = {
   scenarios: {},
   transient: freshTransient(), // everything that dies on reset — see transient.js
   palette: buildPalette(null), // token colours, rebuilt from the live snapshot each render
+  rings: readPref("petri.rings") === "1", // draw a resource as a ring around what it holds
 };
 
 // --------------------------------------------------------------------------- //
@@ -105,6 +106,15 @@ function flash(msg, kind = "") {
 // --------------------------------------------------------------------------- //
 // SVG helpers                                                                 //
 // --------------------------------------------------------------------------- //
+
+// Per-viewer display preferences. Storage can be missing or refuse (private
+// windows, blocked site data); the page then simply starts from the default.
+function readPref(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function writePref(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* keep the in-memory value */ }
+}
 
 function el(tag, attrs = {}, kids = []) {
   const node = document.createElementNS(SVG_NS, tag);
@@ -1006,32 +1016,64 @@ function deviceCardHtml(s, inst) {
     + `</div>`;
 }
 
+// A disc split into one wedge per token — or a whole disc for one.
+function drawPie(g, toks, tx, ty, r, tip) {
+  if (toks.length === 1) {
+    const c = el("circle", { class: "token", cx: tx, cy: ty, r,
+                             style: `fill:${state.palette.colourOf(toks[0])}` });
+    c.appendChild(el("title", { text: tip }));
+    g.appendChild(c);
+    return;
+  }
+  toks.forEach((p, i) => {
+    const a0 = (i / toks.length) * Math.PI * 2 - Math.PI / 2;
+    const a1 = ((i + 1) / toks.length) * Math.PI * 2 - Math.PI / 2;
+    const x0 = tx + Math.cos(a0) * r, y0 = ty + Math.sin(a0) * r;
+    const x1 = tx + Math.cos(a1) * r, y1 = ty + Math.sin(a1) * r;
+    const large = (a1 - a0) > Math.PI ? 1 : 0;
+    const d = `M${tx},${ty} L${x0},${y0} A${r},${r} 0 ${large} 1 ${x1},${y1} Z`;
+    const path = el("path", { d, class: "token composite",
+                              style: `fill:${state.palette.colourOf(p)}` });
+    path.appendChild(el("title", { text: tip }));
+    g.appendChild(path);
+  });
+  g.appendChild(el("circle", { cx: tx, cy: ty, r: r + 0.5,
+                               fill: "none", stroke: "#000", "stroke-width": 1 }));
+}
+
+// Rings mode: each resource a ring in its colour, outermost first; what they
+// hold fills the centre — hollow when they hold nothing, so an empty vise or
+// a free gripper reads at a glance. Returns the centre's fill, for the label.
+function drawRinged(g, tok, tx, ty, r, tip) {
+  const { rings, contents } = containment(tok);
+  const w = rings.length ? Math.min(2.6, (r - 3) / rings.length) : 0;
+  const core = r - w * rings.length;
+  if (contents.length) drawPie(g, contents, tx, ty, core, tip);
+  else {
+    const c = el("circle", { class: "token hollow", cx: tx, cy: ty, r: core });
+    c.appendChild(el("title", { text: tip }));
+    g.appendChild(c);
+  }
+  rings.forEach((res, i) => {
+    const c = el("circle", { class: "token ring", cx: tx, cy: ty, r: r - w * i - w / 2,
+                             style: `stroke:${state.palette.colourOf(res)};stroke-width:${w}` });
+    c.appendChild(el("title", { text: tip }));
+    g.appendChild(c);
+  });
+  return contents.length ? state.palette.colourOf(contents[0]) : null;
+}
+
 function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
   const parts = tok.parts ? Object.values(tok.parts) : null;
-  if (parts && parts.length > 1) {
-    // Composite — draw an N-slice pie, one wedge per part.
-    parts.forEach((p, i) => {
-      const a0 = (i / parts.length) * Math.PI * 2 - Math.PI / 2;
-      const a1 = ((i + 1) / parts.length) * Math.PI * 2 - Math.PI / 2;
-      const x0 = tx + Math.cos(a0) * r, y0 = ty + Math.sin(a0) * r;
-      const x1 = tx + Math.cos(a1) * r, y1 = ty + Math.sin(a1) * r;
-      const large = (a1 - a0) > Math.PI ? 1 : 0;
-      const d = `M${tx},${ty} L${x0},${y0} A${r},${r} 0 ${large} 1 ${x1},${y1} Z`;
-      const path = el("path", { d, class: "token composite",
-                                style: `fill:${state.palette.colourOf(p)}` });
-      path.appendChild(el("title", { text: tokenTooltip(tok) }));
-      g.appendChild(path);
-    });
-    // Outer ring
-    const wrap = el("circle", { cx: tx, cy: ty, r: r + 0.5,
-                                fill: "none", stroke: "#000", "stroke-width": 1 });
-    g.appendChild(wrap);
+  const tip = tokenTooltip(tok);
+  let under;                       // the fill the label sits on; null = none
+  if (state.rings) {
+    under = drawRinged(g, tok, tx, ty, r, tip);
   } else {
-    const head = parts ? parts[0] : tok;   // 1-part composite ≈ ref token
-    const c = el("circle", { class: "token", cx: tx, cy: ty, r,
-                             style: `fill:${state.palette.colourOf(head)}` });
-    c.appendChild(el("title", { text: tokenTooltip(tok) }));
-    g.appendChild(c);
+    // Pie mode: a composite is one wedge per part (a 1-part composite ≈ its part).
+    const toks = parts && parts.length ? parts : [tok];
+    drawPie(g, toks, tx, ty, r, tip);
+    under = state.palette.colourOf(toks[0]);
   }
   // Age ring: outer arc that fills clockwise from 12 o'clock as the
   // token's age approaches the max min_age guard targeting its place.
@@ -1060,10 +1102,9 @@ function drawSingleToken(g, tok, tx, ty, r, ageScale = 0) {
     }
   }
   const label = tokenShortLabel(tok);
-  const under = parts && parts.length ? parts[0] : tok;
   if (label) g.appendChild(el("text", {
     class: "token-label", x: tx, y: ty + 3, text: label,
-    style: `fill:${inkOn(state.palette.colourOf(under))}`,
+    style: `fill:${under ? inkOn(under) : "var(--text)"}`,
   }));
 }
 
@@ -2059,6 +2100,15 @@ async function init() {
     render();
   });
 
+  const ringsBox = $("toggleRings");   // absent on a page cached from before it existed
+  if (ringsBox) {
+    ringsBox.checked = state.rings;
+    ringsBox.addEventListener("change", (e) => {
+      state.rings = e.target.checked;
+      writePref("petri.rings", state.rings ? "1" : "0");
+      render();
+    });
+  }
   $("toggleEdit").addEventListener("change", async (e) => {
     state.editMode = e.target.checked;
     $("graph").classList.toggle("editing", state.editMode);

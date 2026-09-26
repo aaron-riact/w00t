@@ -370,6 +370,8 @@ body {
   cursor: pointer;
 }
 .token.composite { stroke: var(--bg); stroke-width: 1.2; }
+.token.ring   { fill: none; }                 /* stroke colour and width per resource */
+.token.hollow { fill: var(--bg-soft); stroke: none; }
 .token-label {
   font-size: 8px; text-anchor: middle;
   pointer-events: none; user-select: none; font-weight: 700;

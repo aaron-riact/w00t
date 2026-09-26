@@ -50,3 +50,32 @@ test("inkOn: labels read on dark and light fills alike", () => {
   assert.equal(inkOn(PART_RAMP[0]), "#ffffff");   // raw: dark blue
   assert.equal(inkOn(PART_RAMP[6]), "#0b0b0b");   // done: light blue
 });
+
+import { containment } from "../../petri/static/palette.js";
+
+test("containment: a loaded vise is a vise ring around its part", () => {
+  const { rings, contents } = containment({ kind: "composite", parts: { vise: res("vise", "V1"), part: part("semi") } });
+  assert.deepEqual(rings.map(r => r.resource_id), ["V1"]);
+  assert.deepEqual(contents.map(p => p.data.state), ["semi"]);
+});
+
+test("containment: an empty vise and a free gripper are rings holding nothing", () => {
+  assert.deepEqual(containment({ kind: "composite", parts: { vise: res("vise", "V2") } }).contents, []);
+  const free = containment(res("gripper", "G1"));
+  assert.deepEqual([free.rings.length, free.contents.length], [1, 0]);
+});
+
+test("containment: nesting flattens — a robot carrying a gripper holding a part", () => {
+  const held = { kind: "composite", parts: {
+    robot: res("robot", "R1"),
+    held: { kind: "composite", parts: { gripper: res("gripper", "G2"), part: part("done") } },
+  } };
+  const { rings, contents } = containment(held);
+  assert.deepEqual(rings.map(r => r.resource_id), ["R1", "G2"]);
+  assert.deepEqual(contents.map(p => p.data.state), ["done"]);
+});
+
+test("containment: a plain part is a disc, no rings", () => {
+  const { rings, contents } = containment(part("raw"));
+  assert.deepEqual([rings.length, contents.length], [0, 1]);
+});
