@@ -412,9 +412,15 @@ def _build_place(pid: str, spec: Mapping[str, Any]) -> Place:
 
 
 def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
-    static_phases = tuple(
-        _build_phase(p) for p in spec.get("phases", [])
-    ) or (Phase("run", 1),)
+    if "ticks" in spec:
+        # `ticks: 4` — one phase, named after the move, that many ticks long.
+        if "phases" in spec:
+            raise ScenarioLoadError(f"transition {tid!r}: give ticks or phases, not both")
+        static_phases: Tuple[Phase, ...] = (Phase(tid.rsplit(".", 1)[-1], int(spec["ticks"])),)
+    else:
+        static_phases = tuple(
+            _build_phase(p) for p in spec.get("phases", [])
+        ) or (Phase("run", 1),)
     consume = [_build_input_arc(a) for a in spec.get("consume", [])]
     produce = [_build_output_arc(a) for a in spec.get("produce", [])]
     kwargs = dict(

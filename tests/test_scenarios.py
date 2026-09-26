@@ -9,7 +9,7 @@ from petri import (
     FirstAvailable, PetriEngine, PetriNet, RandomChoice, ResourceToken, RoundRobin, Token,
     pack,
 )
-from petri.net import DeviceCommand
+from petri.net import DeviceCommand, Phase
 from petri.scenarios import (
     ScenarioLoadError, dump_scenario, list_scenarios, load_scenario,
 )
@@ -827,3 +827,27 @@ def test_flip_cell_controller_does_one_thing_at_a_time() -> None:
         _run_to_rest(engine, tid)
     engine.fire("op1")                                  # cutting now
     assert not {"open_door", "unclamp"} & enabled()
+
+
+# --------------------------------------------------------------------------- #
+# Shorthands                                                                  #
+# --------------------------------------------------------------------------- #
+
+def _load_text(tmp_path, text):
+    path = tmp_path / "cell.yaml"
+    path.write_text(text)
+    return load_scenario(path)
+
+
+def test_ticks_is_one_phase_named_after_the_move(tmp_path) -> None:
+    net = _load_text(tmp_path, "places: {a: {}, b: {}}\n"
+                               "transitions:\n  pick:\n    ticks: 4\n"
+                               "    consume: [{place: a, bind: x}]\n"
+                               "    produce: [{place: b, ref: x}]\n")
+    assert net.transitions["pick"].static_phases == (Phase("pick", 4),)
+
+
+def test_ticks_and_phases_together_are_refused(tmp_path) -> None:
+    with pytest.raises(ScenarioLoadError, match="give ticks or phases, not both"):
+        _load_text(tmp_path, "places: {a: {}}\ntransitions:\n"
+                             "  t: {ticks: 2, phases: [{name: p, duration: 2}]}\n")
