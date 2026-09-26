@@ -777,13 +777,13 @@ def _run_to_rest(engine, tid):
 
 
 def test_flip_cell_machines_a_part_twice_with_a_regrasp_between() -> None:
-    """op1 on face A; put down in the nest, the arm goes round it and picks
-    the part up by the other side; op2 on face B."""
+    """op1 on face A; put down in the nest and picked up from the other
+    side, which turns it over; op2 on face B."""
     net, engine = _flip_cell_engine()
     assert net.part_states() == ["raw", "op1", "done"]
     in_chuck = ["enter", "chuck.insert", "clamp", "chuck.release", "leave", "close_door"]
     out_of_chuck = ["open_door", "enter", "chuck.grip", "unclamp", "chuck.withdraw", "leave"]
-    regrasp = ["station.insert", "station.release", "turn", "station.grip", "station.withdraw"]
+    regrasp = ["put_nest", "pick_nest"]
     for tid in (["pick", "open_door", *in_chuck, "op1", *out_of_chuck, *regrasp, *in_chuck,
                  "op2", *out_of_chuck, "put"]):
         _run_to_rest(engine, tid)

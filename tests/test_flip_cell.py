@@ -40,11 +40,11 @@ def _with(**rules):
 def test_the_interlocks_trim_the_physics_and_strand_nothing(safe) -> None:
     assert safe.start in safe.safe
     report = safe.report()
-    for line in ["never in_chuck, chuck_open: removes 2064 states",
-                 "never_fire close_door when arm_in: bans it in 1230 states",
-                 "never_fire enter when door_closed: bans it in 1230 states",
-                 "never_fire op1 when door_open | chuck_open: bans it in 218 states",
-                 "never_fire op2 when door_open | chuck_open: bans it in 218 states",
+    for line in ["never in_chuck, chuck_open: removes 896 states",
+                 "never_fire close_door when arm_in: bans it in 570 states",
+                 "never_fire enter when door_closed: bans it in 570 states",
+                 "never_fire op1 when door_open | chuck_open: bans it in 90 states",
+                 "never_fire op2 when door_open | chuck_open: bans it in 90 states",
                  "0 of them doomed only by the rules"]:
         assert line in report
 
@@ -143,7 +143,7 @@ def test_the_plan_waits_rather_than_fidget() -> None:
     """While the robot is busy, clamping the empty chuck and unclamping it
     again cost nothing and tied with waiting, and round robin picked them.
     When waiting is as good as any move, the pump now makes none — nor
-    grips a part in the nest only to let go of it again."""
+    grips a part in the chuck only to let go of it again."""
     from petri.runtime import Session, SessionConfig, _step_once
 
     session = Session(SessionConfig(list_scenarios(), "flip_cell"),
@@ -154,8 +154,7 @@ def test_the_plan_waits_rather_than_fidget() -> None:
         _step_once(session)
         fired += [e.payload["transition_id"] for e in list(session.engine.events)[before:]
                   if e.type == "transition_fired"]
-    undone = {("clamp", "unclamp"), ("chuck.grip", "chuck.release"),
-              ("station.grip", "station.release")}
+    undone = {("clamp", "unclamp"), ("chuck.grip", "chuck.release")}
     assert not any(pair in undone for pair in zip(fired, fired[1:]))
     assert fired[:9] == ["pick", "open_door", "enter", "chuck.insert", "clamp", "chuck.release",
                          "leave", "close_door", "op1"]
@@ -173,8 +172,8 @@ def test_one_state_rule_does_the_work_of_two_move_rules(rhythm) -> None:
                      never_fire={"op1": CLOSED_AND_CLAMPED, "op2": CLOSED_AND_CLAMPED})
     blocked = as_state.blocked()
     rule = "breaks never arm_in, door_closed"
-    assert len(blocked[("close_door", rule)]) == 1230
-    assert len(blocked[("enter", rule)]) == 1230
+    assert len(blocked[("close_door", rule)]) == 570
+    assert len(blocked[("enter", rule)]) == 570
     assert Rhythm(as_state).best == rhythm.best
 
 
@@ -232,9 +231,9 @@ def test_a_move_rule_counts_the_states_where_it_bans_a_possible_move(safe) -> No
 # --------------------------------------------------------------------------- #
 
 def test_the_fastest_finish_of_a_batch(rhythm) -> None:
-    """1 part 50 ticks, 2 parts 77, 4 parts 144, 8 parts 280 — per part
+    """1 part 50 ticks, 2 parts 76, 4 parts 144, 8 parts 280 — per part
     closing on the endless rhythm's 34 as start-up and finish spread out."""
-    assert [rhythm.finish_ticks(rhythm.start, n) for n in (1, 2, 4, 8)] == [50, 77, 144, 280]
+    assert [rhythm.finish_ticks(rhythm.start, n) for n in (1, 2, 4, 8)] == [50, 76, 144, 280]
 
 
 def test_the_finish_tables_agree_with_a_plain_search(rhythm, safe) -> None:
@@ -266,11 +265,11 @@ def test_a_batch_schedule_makes_every_part_in_the_fastest_time(rhythm) -> None:
 
 
 def test_a_batch_splits_into_lead_in_loop_and_lead_out(rhythm) -> None:
-    """Twelve parts: a lead-in, a 68-tick loop of two parts three times, a
+    """Twelve parts: a lead-in, a 68-tick loop of two parts four times, a
     lead-out."""
     sections = rhythm.batch_sections(12)
     assert [(name, repeats) for name, _, repeats in sections] == [
-        ("lead-in", 1), ("loop", 3), ("lead-out", 1)]
+        ("lead-in", 1), ("loop", 4), ("lead-out", 1)]
     (_, lead_in, _), (_, loop, r), (_, lead_out, _) = sections
     assert len(loop) == 68
     assert len(lead_in) + r * len(loop) + len(lead_out) == len(rhythm.batch(12))
@@ -285,7 +284,7 @@ def test_the_batch_summary_shows_each_section_move_by_move(rhythm) -> None:
     summary = rhythm.batch_summary(12)
     assert (summary["parts"], summary["ticks"]) == (12, 416)
     assert [(s["name"], s["ticks"], s["repeats"]) for s in summary["sections"]] == [
-        ("lead-in", 33, 1), ("loop", 68, 3), ("lead-out", 179, 1)]
+        ("lead-in", 37, 1), ("loop", 68, 4), ("lead-out", 107, 1)]
     first = summary["sections"][0]["steps"][0]
     assert (first["tick"], first["move"]) == (0, "pick")
     assert first["example"]["description"].startswith("tick 0: pick raw part — ")

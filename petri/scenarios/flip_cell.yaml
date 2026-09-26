@@ -5,24 +5,26 @@ description: |
   regrasp at the nest to turn it, op2 on face B. op1 also cuts an offcut,
   which falls into the catcher. Modelled on the dsl/ demo cell (two_ops).
 
-  Every handover between a gripper and a workholding is the handover
-  subnet (subnets/handover.yaml): the chuck's, and the nest's where the
-  part is put down and picked up from the other side. The part is in a
-  gripper, gripped and held, or in the holder alone.
+  The chuck's handover is the handover subnet (subnets/handover.yaml):
+  the part is in a gripper, gripped and held, or in the chuck alone. The
+  nest is a plain station, not a handover: it has no clamp, so nothing can
+  happen while a part is both in it and gripped. The arm puts a part down
+  there and picks it up from the other side, which turns it over.
 
   This net is the PHYSICS: every move the equipment can make, dangerous
   ones included — the door closes on the arm if told to; the arm drives
   into a closed door; the spindle starts with the door open or the chuck
   unclamped; a part is released into the open chuck, loose. Every
   interlock is a rule in a workflow (flip_cell_interlocks), not a shape of
-  this net. The nest has no clamp: a part rests in it, loose, by design.
+  this net. In the nest a part rests loose, by design.
 
   What stays is how the equipment works: one CNC controller drives the
   door, the chuck and the spindle, one thing at a time — so nothing moves
   the door or the chuck while it cuts. A clamped part does not come out.
 
   A part carries its process state (raw -> op1 -> done) and its face: the
-  face towards the chuck when it is put in. Durations are in pump ticks,
+  face towards the chuck when it is put in. Picked from the nest, a part
+  comes out the other way round, whichever way it went in. Durations are in pump ticks,
   from the demo cell's timings at roughly one tick a second.
 
 # ---------------------------------------------------------------- #
@@ -41,12 +43,11 @@ places:
   in_chuck:      {label: "in chuck",        x:  980, y: 140, capacity: 1}
   chuck_open:    {label: "chuck open",      x: 1120, y:  60}
   chuck_closed:  {label: "chuck clamped",   x: 1120, y: 220}
-  nest:          {label: "nest",            x:  320, y: 730}
-  in_nest:       {label: "in nest",         x:  520, y: 730, capacity: 1}
+  in_nest:       {label: "in nest",         x:  420, y: 640, capacity: 1}
   catcher:       {label: "offcut catcher",  x: 1360, y: 140}
 
 # ---------------------------------------------------------------- #
-# Handovers: every gripper-to-holder pass is the one template      #
+# The chuck's handover: gripper and chuck pass the part between    #
 # ---------------------------------------------------------------- #
 use:
   chuck:
@@ -56,13 +57,6 @@ use:
             holder_open: chuck_open, in_holder: in_chuck}
     x: 760
     y: 140
-  station:
-    subnet: handover
-    label: "nest handover"
-    ports: {in_gripper: in_gripper, gripper_free: gripper_free, arm: arm_out,
-            holder_open: nest, in_holder: in_nest}
-    x: 420
-    y: 600
 
 # ---------------------------------------------------------------- #
 # Transitions                                                      #
@@ -97,20 +91,35 @@ transitions:
       - {place: gripper_free, ref: gripper, is_return: true}
       - {place: arm_out,      ref: arm, is_return: true}
 
-  turn:
-    label: "go round the nest"
-    x: 640
-    y: 730
-    phases: [{name: moveJ, duration: 2}]
-    # The arm goes round to the nest's far side, so the part it grips next
-    # faces the chuck the other way: face A done, face B to come.
-    condition: "$part.state=op1, $part.face=A"
+  # --- the nest: put a part down, pick it up from the other side ---
+  put_nest:
+    label: "put in nest"
+    x: 300
+    y: 540
+    phases: [{name: put, duration: 2}]
+    condition: "$part.state=op1"            # what the nest is for: between the two ops
     consume:
-      - {place: in_nest, bind: part}
-      - {place: arm_out, bind: arm}
+      - {place: in_gripper, bind: h, unpack: [gripper, part]}
+      - {place: arm_out,    bind: arm}
     produce:
-      - {place: in_nest, ref: part, face: {A: B}}
-      - {place: arm_out, ref: arm, is_return: true}
+      - {place: in_nest,      ref: part}
+      - {place: gripper_free, ref: gripper, is_return: true}
+      - {place: arm_out,      ref: arm, is_return: true}
+
+  pick_nest:
+    label: "pick from other side"
+    x: 540
+    y: 540
+    # The arm goes round to the nest's far side first, so the part comes
+    # out facing the chuck the other way.
+    phases: [{name: pick, duration: 4}]
+    consume:
+      - {place: in_nest,      bind: part}
+      - {place: gripper_free, bind: gripper}
+      - {place: arm_out,      bind: arm}
+    produce:
+      - {place: in_gripper, pack: {gripper: gripper, part: {ref: part, face: {A: B, B: A}}}}
+      - {place: arm_out,    ref: arm, is_return: true}
 
   # --- in and out through the door --------------------------------
   enter:
@@ -214,5 +223,3 @@ marking:
     - {resource: chuck, id: C}
   cnc_idle:
     - {resource: cnc, id: M}
-  nest:
-    - {resource: nest, id: N}

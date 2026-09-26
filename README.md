@@ -86,7 +86,7 @@ ordinary places and transitions, prefixed with the instance name, and
 maps the template's `ports` onto its own places. The shipped `handover`
 template is one pass of a part between a gripper and a workholding —
 `insert`, `release`, `grip`, `withdraw`, with `both` for "gripped and
-held". `flip_cell` uses it twice:
+held". `flip_cell` uses it for the chuck:
 
 ```yaml
 use:
@@ -98,9 +98,10 @@ use:
 
 Which handover style a cell uses is a rule, not a second template:
 `never: "in_chuck, chuck_open"` leaves only both-closed (clamp before
-release, grip before unclamp). The nest in `flip_cell` has no such rule
-and no clamp — the part rests there loose, and the arm goes round it to
-pick it up by the other face.
+release, grip before unclamp). A holder without a clamp is not a
+handover: nothing can happen while the part is both in it and gripped.
+The nest in `flip_cell` is a plain station — put a part down, pick it up
+from the other side, which turns it over.
 
 ## Architecture
 
