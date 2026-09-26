@@ -188,9 +188,28 @@ def test_the_runtime_verdict_names_the_move_rule(unclamped) -> None:
     assert unclamped.verdict(engine, "clamp", ids("clamp")) is None     # a part to clamp on
 
 
+def test_allow_is_never_fire_the_other_way_round(unclamped) -> None:
+    """'Clamp only on a part' bans exactly what 'never clamp an empty chuck'
+    does, and says it its own way."""
+    allowed = _with(never=[LOOSE_PART], allow={"clamp": "in_chuck | chuck.both"})
+    rule = "allow clamp only when in_chuck | chuck.both"
+    assert allowed.banned == unclamped.banned
+    assert f"{rule}: bans it in 225 states" in allowed.report()
+    assert len(allowed.blocked()[("clamp", f"breaks {rule}")]) == 225
+    (ban,) = allowed.summary()["bans"]
+    assert (ban["kind"], ban["when"]) == ("allow", "in_chuck | chuck.both")
+
+
+def test_a_move_takes_one_move_rule() -> None:
+    with pytest.raises(ValueError, match=r"both name \['clamp'\]: give a move one rule"):
+        _with(never_fire={"clamp": EMPTY_CHUCK}, allow={"clamp": "in_chuck"})
+
+
 def test_move_rules_are_checked_at_load() -> None:
     with pytest.raises(ValueError, match=r"unknown transitions: \['slam_door'\]"):
         _with(never_fire={"slam_door": "arm_in"})
+    with pytest.raises(ValueError, match=r"allow names unknown transitions: \['slam_door'\]"):
+        _with(allow={"slam_door": "arm_in"})
     with pytest.raises(ValueError, match="unknown place 'arm_inside'"):
         _with(never_fire={"close_door": "arm_inside"})
 
@@ -198,13 +217,15 @@ def test_move_rules_are_checked_at_load() -> None:
 def test_a_workflow_file_takes_move_rules(tmp_path) -> None:
     path = tmp_path / "w.yaml"
     path.write_text("net: flip_cell\ndeliver: [output]\n"
-                    "never_fire:\n  close_door: arm_in\n")
-    assert load_workflow(path).bans == {"close_door": "arm_in"}
+                    "never_fire:\n  close_door: arm_in\n"
+                    "allow:\n  op1: door_closed\n")
+    workflow = load_workflow(path)
+    assert (workflow.bans, workflow.allows) == ({"close_door": "arm_in"}, {"op1": "door_closed"})
 
 
 def test_the_summary_lists_move_rules_with_an_example(unclamped) -> None:
     (ban,) = unclamped.summary()["bans"]
-    assert (ban["transition"], ban["when"]) == ("clamp", EMPTY_CHUCK)
+    assert (ban["transition"], ban["kind"], ban["when"]) == ("clamp", "never_fire", EMPTY_CHUCK)
     assert ban["example"]["blocked"] == {"clamp": f"breaks never_fire clamp when {EMPTY_CHUCK}"}
     assert "chuck_open C" in ban["example"]["description"]
 

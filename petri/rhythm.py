@@ -495,7 +495,7 @@ class Rhythm:
         raw = self.safe.supply()
         state = ({**marking, self.safe.source: [raw]}, running)
         engine = self._load(state)
-        # Moves a never_fire rule bans here — judged, like every rule, on the
+        # Moves a move rule bans here — judged, like every rule, on the
         # state once what is running has landed.
         banned = self.safe.banned_in(self._projected(engine))
         choices: Dict[Action, List[str]] = {None: []}

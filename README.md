@@ -243,8 +243,9 @@ A **workflow** (`petri/workflows/*.yaml`) trims a net's physics down to
 what is wanted, without touching the net: it names the net and lists
 rules in the goal-rule predicate grammar — `never:` for states the cell
 must not enter, `never_fire:` for moves it must not make while a
-condition holds, and `impossible:` for states the net itself must never
-reach:
+condition holds — or `allow:`, the same the other way round, for a move
+it may make only while one holds — and `impossible:` for states the net
+itself must never reach:
 
 ```yaml
 impossible:
@@ -253,6 +254,7 @@ never:
   - "in_chuck, chuck_open"            # never loose in the chuck: handovers both-closed
 never_fire:
   clamp: "!in_chuck, !chuck.both"     # never clamp an empty chuck
+# or, the same rule:  allow: {clamp: "in_chuck | chuck.both"}
 ```
 
 Where a condition goes follows one test: **the net holds every move whose

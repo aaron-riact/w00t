@@ -1580,7 +1580,9 @@ function safetyHtml(r, s) {
   const rules = checks.concat(r.rules.map((x, i) =>
     row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example))
     .concat((r.bans || []).map((x, i) =>
-      row("bans", i, `never fire ${name(x.transition)} when <code>${escapeHTML(x.when)}</code>`,
+      row("bans", i, (x.kind === "allow" ? `allow ${name(x.transition)} only when`
+                                          : `never fire ${name(x.transition)} when`)
+                     + ` <code>${escapeHTML(x.when)}</code>`,
           `bans it in ${x.states}`, x.example))));
   const blocked = r.blocked.map((x, i) =>
     row("blocked", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
