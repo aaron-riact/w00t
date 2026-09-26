@@ -880,3 +880,11 @@ def test_a_template_occupies_the_parents_place(tmp_path) -> None:
     net = _load_text(tmp_path, "places: {a: {}, b: {}, robot: {}}\n"
                                "use:\n  s: {subnet: step, ports: {src: a, dst: b, arm: robot}}\n")
     assert "robot" in {arc.place for arc in net.transitions["s.go"].consume}
+
+
+def test_an_unlabelled_node_is_its_id_read_aloud(tmp_path) -> None:
+    net = _load_text(tmp_path, "places: {in_chuck: {}, arm_out: {label: arm outside}}\n"
+                               "transitions:\n  open_door: {}\n")
+    assert net.places["in_chuck"].label == "in chuck"
+    assert net.places["arm_out"].label == "arm outside"
+    assert net.transitions["open_door"].label == "open door"

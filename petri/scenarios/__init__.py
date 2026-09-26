@@ -82,7 +82,7 @@ def load_scenario(path: Path) -> PetriNet:
     for gid, spec in (raw.get("groups") or {}).items():
         net.groups[gid] = Group(
             id=gid,
-            label=str(spec.get("label", gid)),
+            label=_label(spec, gid),
             children=list(spec.get("children", [])),
             subnet=str(spec.get("subnet", "")),
         )
@@ -97,7 +97,7 @@ def load_scenario(path: Path) -> PetriNet:
             )
         net.macro_transitions[mid] = MacroTransition(
             id=mid,
-            label=str(spec.get("label", mid)),
+            label=_label(spec, mid),
             children=children,
             layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
         )
@@ -398,16 +398,21 @@ def override_source_parts(net: PetriNet, parts: Optional[int]) -> None:
 def _build_merge(mid: str, spec: Mapping[str, Any]) -> MergeNode:
     return MergeNode(
         id=mid,
-        label=str(spec.get("label", mid)),
+        label=_label(spec, mid),
         inputs=tuple(spec.get("inputs") or ()),
         layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
     )
 
 
+def _label(spec: Mapping[str, Any], nid: str) -> str:
+    """A node's label: as written, or its id read aloud — in_chuck, "in chuck"."""
+    return str(spec.get("label", nid.replace("_", " ")))
+
+
 def _build_place(pid: str, spec: Mapping[str, Any]) -> Place:
     return Place(
         id=pid,
-        label=str(spec.get("label", pid)),
+        label=_label(spec, pid),
         capacity=spec.get("capacity"),
         layout=NodeLayout(float(spec.get("x", 0)), float(spec.get("y", 0))),
         resource_pool=spec.get("resource_pool"),
@@ -434,7 +439,7 @@ def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
         produce.append(OutputArc(place=str(pid), expr=Ref(var), is_return=True))
     kwargs = dict(
         id=tid,
-        label=str(spec.get("label", tid)),
+        label=_label(spec, tid),
         consume=consume,
         produce=produce,
         static_phases=static_phases,
