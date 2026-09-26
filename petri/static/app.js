@@ -21,6 +21,7 @@ import { freshTransient } from "./transient.js";
 import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
+import { moveDuration } from "./words.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -720,7 +721,7 @@ function _updateTransitions(s, act) {
     g.querySelector(".transition-phase").textContent = inst
       ? `▸ ${inst.phase_name} ${instPhaseLabel(inst)}`
             + (insts.length > 1 ? ` ×${insts.length}` : "")
-      : phaseChain(t, s);
+      : moveDuration(t);
 
     // Replace dynamic content (progress bars + held tokens).
     const dyn = g.querySelector(".transition-dynamic");
@@ -1089,16 +1090,8 @@ function instFrac(inst) {
     : progressFraction(inst.total_elapsed, inst.total_duration);
 }
 
-// Pre-fire phase summary for a transition: how many phases it will run
-// and which entity resolves them (s.phases_from is the driver's source).
-function phaseChain(t, s) {
-  const n = (t.phases || []).length;
-  const from = s && s.phases_from;
-  return `${n} phase${n === 1 ? "" : "s"}${from ? ` · ${from}` : ""}`;
-}
-
 // --- drill-in: phase stepper + device command card ---------------------
-function phaseStripHtml(t, inst, s) {
+function phaseStripHtml(t, inst) {
   const phases = inst ? inst.phases : (t.phases || []);
   if (!phases.length) return "";
   const total = phases.reduce((a, p) => a + Math.max(0, p.duration || 0), 0);
@@ -1116,7 +1109,7 @@ function phaseStripHtml(t, inst, s) {
   }).join("");
   const state = inst
     ? `<div class="phase-state">▸ ${instPhaseLabel(inst)}</div>`
-    : `<div class="phase-state muted">${phaseChain(t, s)}</div>`;
+    : `<div class="phase-state muted">${moveDuration(t)}</div>`;
   return `<div class="phase-strip">${segs}</div>${state}`;
 }
 
@@ -1901,7 +1894,7 @@ function renderDetails(s) {
       `<dt>id</dt><dd>${escapeHTML(t.id)}</dd>` +
       (inst ? `<dt>instance</dt><dd>${escapeHTML(inst.id)}</dd>` : "") +
       `</dl>` +
-      phaseStripHtml(t, inst, s) +
+      phaseStripHtml(t, inst) +
       (inst && inst.phase_command ? deviceCardHtml(s, inst) : "");
     const failed = inst && inst.state === "failed";
     if (failed && !inst.phase_command) {
