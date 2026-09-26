@@ -20,6 +20,7 @@ import { setAttrIfChanged } from "./set-attr.js";
 import { freshTransient } from "./transient.js";
 import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
+import { renderKeyedList } from "./keyed-list.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -1324,30 +1325,6 @@ function renderSidebar(s) {
 // Enabled / Running side panels                                               //
 // --------------------------------------------------------------------------- //
 
-// Diff-based list rendering — recreates the innerHTML only for brand new
-// rows.  Existing rows get their text content and progress bar updated
-// in-place without touching the button element, so it never flickers.
-function _renderList(ul, items, getId, createItem, updateItem) {
-  const ids = new Set(items.map(getId));
-  for (const li of ul.children) {
-    if (!ids.has(li.dataset.listId)) li.remove();
-  }
-  let prev = null;
-  for (const item of items) {
-    const id = getId(item);
-    let li = ul.querySelector(`[data-list-id="${id}"]`);
-    if (!li) {
-      li = document.createElement("li");
-      li.dataset.listId = id;
-      createItem(li, item);
-      if (prev) prev.after(li); else ul.prepend(li);
-    } else {
-      updateItem(li, item);
-    }
-    prev = li;
-  }
-}
-
 // Stable-order transition list — each transition gets one row that
 // never moves.  New transitions appear at the top; existing rows stay
 // in place and just change appearance (enabled ↔ running) until they
@@ -1427,7 +1404,7 @@ function renderTransitionList(s) {
     else updateEnabledItem(li, item.en, s);
   }
 
-  _renderList(ul, items,
+  renderKeyedList(ul, items,
     item => item.key,
     (li, item) => { buildRow(li, item); updateRow(li, item); },
     (li, item) => {
