@@ -240,7 +240,7 @@ class Rhythm:
                    for p in snap["net"]["places"]}
         marking.update(snap["merge_marking"])
         return {"tick": 0, "marking": marking, "enabled": snap["enabled"],
-                "instances": snap["instances"], "held": {},
+                "instances": snap["instances"], "blocked": {},
                 "description": self.safe.describe(key[0])}
 
     def report(self) -> str:

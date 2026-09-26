@@ -174,7 +174,7 @@ body {
 .firelist li.running { border-color: var(--info); }
 .firelist li.manual  { border-color: var(--warn); }
 .firelist li.failed  { border-color: var(--danger); }
-.firelist li.held    { border-color: var(--warn); border-style: dashed; }
+.firelist li.blocked { border-color: var(--warn); border-style: dashed; }
 .firelist .label   { color: var(--text); font-weight: 600; }
 .firelist .meta    { color: var(--muted); font-size: 11px; }
 .firelist .actions { display: flex; gap: 4px; align-items: center; }
@@ -386,7 +386,7 @@ body {
   cursor: pointer; transition: stroke .15s;
 }
 .transition-bg.enabled { stroke: var(--ok); }
-.transition-bg.held    { stroke: var(--warn); stroke-dasharray: 4 3; }
+.transition-bg.blocked { stroke: var(--warn); stroke-dasharray: 4 3; }
 .transition-bg.running { stroke: var(--info); }
 .transition-bg.failed  { stroke: var(--danger); }
 .transition-bg.manual-pending { stroke: var(--warn); }
@@ -458,7 +458,7 @@ body {
   cursor: pointer; transition: stroke .15s, fill .15s;
 }
 .macro-btn.enabled { stroke: var(--ok); fill: rgba(52,211,153,0.15); }
-.macro-btn.held    { stroke: var(--warn); stroke-dasharray: 3 2; }
+.macro-btn.blocked { stroke: var(--warn); stroke-dasharray: 3 2; }
 .macro-btn.running { stroke: var(--info); fill: rgba(56,189,248,0.2); }
 .macro-btn.failed  { stroke: var(--danger); fill: rgba(248,113,113,0.2); }
 .macro-btn.enabled:hover {

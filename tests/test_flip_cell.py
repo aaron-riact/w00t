@@ -25,7 +25,7 @@ def test_the_interlocks_trim_the_physics_and_strand_nothing(safe) -> None:
 
 
 def test_the_filter_refuses_closing_the_door_on_the_arm(safe) -> None:
-    refused = safe.refused()
+    refused = safe.blocked()
     assert ("close_door", "breaks never arm_in, door_closed") in refused
     for key in refused[("close_door", "breaks never arm_in, door_closed")]:
         assert "arm_in R1" in safe.describe(key)

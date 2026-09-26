@@ -2,8 +2,8 @@
 //
 // The render pass needs the same derived state in four places (arcs,
 // transitions, macros, and the click handler): which transitions are
-// enabled, which are running, which are failed, and which a workflow holds
-// back (`s.held`: transition id -> why). Building it once here
+// enabled, which are running, which are failed, and which a workflow blocks
+// (`s.blocked`: transition id -> why). Building it once here
 // instead of re-scanning s.instances / s.enabled in each _update* keeps
 // rendering O(n) rather than O(4n) and keeps the logic dribble-free.
 //
@@ -24,18 +24,18 @@ export function activityIndex(s) {
     if (i.state === "failed") failedSet.add(i.transition_id);
   }
 
-  // A held transition is one the physics allows but the workflow refuses:
+  // A blocked transition is one the physics allows but the workflow does not:
   // it is shown, with its reason, and never fired.
-  const heldMap = new Map(Object.entries(s.held || {}));
+  const blockedMap = new Map(Object.entries(s.blocked || {}));
 
   // A transition is enabled only if it appears in the enabled set, is not
   // currently running (a running instance owns its transition), and is
-  // not held back.
+  // not blocked.
   const isEnabled = (tid) =>
-    enabledSet.has(tid) && !runningSet.has(tid) && !heldMap.has(tid);
-  const isHeld = (tid) => heldMap.has(tid) && !runningSet.has(tid);
+    enabledSet.has(tid) && !runningSet.has(tid) && !blockedMap.has(tid);
+  const isBlocked = (tid) => blockedMap.has(tid) && !runningSet.has(tid);
 
-  return { enabledSet, runningSet, runningByTr, failedSet, heldMap, isEnabled, isHeld };
+  return { enabledSet, runningSet, runningByTr, failedSet, blockedMap, isEnabled, isBlocked };
 }
 
 // Does any child transition of the given macro have an enabled or running

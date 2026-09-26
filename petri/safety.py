@@ -234,7 +234,7 @@ class SafeSet:
                     frontier.append(k2)
         return moves, delivering, example
 
-    def refused(self) -> Dict[Tuple[str, str], List[Key]]:
+    def blocked(self) -> Dict[Tuple[str, str], List[Key]]:
         """The moves the filter refuses, as (transition, reason) -> the safe
         states it is refused in. A move is refused where it leads out of
         the safe set: into a state a rule forbids, or one that is doomed."""
@@ -267,9 +267,9 @@ class SafeSet:
                          f"{len(self._stranded())} of them doomed only by the rules")
         lines.append("the start can keep producing" if self.start in self.safe
                      else "THE START CANNOT KEEP PRODUCING under these rules")
-        refused = self.refused()
+        refused = self.blocked()
         if refused:
-            lines.append("moves the filter refuses:")
+            lines.append("moves the workflow blocks:")
         for (tid, reason), states in refused.items():
             lines.append(f"  {tid}  {reason}  (in {len(states)} states), e.g.")
             lines.append(f"      {self.describe(_simplest(states))}")
@@ -289,16 +289,16 @@ class SafeSet:
             "stranded": len(self._stranded()),
             "start_can_produce": self.start in self.safe,
             "prefer": self.prefer,
-            "refused": [
+            "blocked": [
                 {"transition": tid, "reason": reason, "states": len(ks),
-                 "example": self.frame(_simplest(ks), held={tid: reason})}
-                for (tid, reason), ks in self.refused().items()
+                 "example": self.frame(_simplest(ks), blocked={tid: reason})}
+                for (tid, reason), ks in self.blocked().items()
             ],
         }
 
-    def frame(self, key: Key, held: Optional[Dict[str, str]] = None) -> Dict[str, object]:
+    def frame(self, key: Key, blocked: Optional[Dict[str, str]] = None) -> Dict[str, object]:
         """A state shaped like a history frame, so the UI draws it the way it
-        draws a scrubbed one. `held` names a move to draw held — the move a
+        draws a scrubbed one. `blocked` names a move to draw blocked — the move a
         refused-move example is about. Supply shows the one raw part the
         model keeps; delivered parts are not drawn."""
         snap = self._load(self._examples[key]).snapshot()
@@ -306,7 +306,7 @@ class SafeSet:
                    for p in snap["net"]["places"]}
         marking.update(snap["merge_marking"])
         return {"tick": 0, "marking": marking, "enabled": snap["enabled"],
-                "instances": [], "held": held or {}, "description": self.describe(key)}
+                "instances": [], "blocked": blocked or {}, "description": self.describe(key)}
 
     # ------------------------------------------------------------------ #
     # Runtime                                                             #

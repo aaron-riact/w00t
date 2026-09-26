@@ -145,7 +145,7 @@ function _updateButtonStates() {
   $("scheduler").disabled = disabled;
   $("scenarioPicker").disabled = disabled;
   for (const btn of document.querySelectorAll(".firelist button, #detailsBody .actions button")) {
-    btn.disabled = !canAct() || btn.dataset.deviceOwned === "1" || btn.dataset.held === "1";
+    btn.disabled = !canAct() || btn.dataset.deviceOwned === "1" || btn.dataset.blocked === "1";
   }
 }
 
@@ -166,7 +166,7 @@ function viewState() {
       tick: f.tick,
       instances: f.instances || [],   // a rhythm frame shows what is under way
       enabled: f.enabled || [],
-      held: f.held || {},
+      blocked: f.blocked || {},
       _historyMarking: f.marking,
       _scrubbed: true,
     };
@@ -180,7 +180,7 @@ function viewState() {
     tick: f.tick,
     instances: f.instances || [],
     enabled: f.enabled || [],
-    held: {},          // frames do not record what a workflow held back
+    blocked: {},       // frames do not record what a workflow blocked
     _historyMarking: f.marking,
     _scrubbed: true,
   };
@@ -629,7 +629,7 @@ function _updateTransitions(s, act) {
 
     const cls = ["transition"];
     if (enabled)        cls.push("enabled");
-    if (act.isHeld(t.id)) cls.push("held");
+    if (act.isBlocked(t.id)) cls.push("blocked");
     if (inst)           cls.push("running");
     if (failed)         cls.push("failed");
     if (manualPending)  cls.push("manual-pending");
@@ -855,7 +855,7 @@ function _updateMacroTransitions(s, act) {
 
       const cls = ["macro-btn"];
       if (enabled)        cls.push("enabled");
-      if (act.isHeld(childId)) cls.push("held");
+      if (act.isBlocked(childId)) cls.push("blocked");
       if (inst)           cls.push("running");
       if (failed)         cls.push("failed");
 
@@ -1305,16 +1305,16 @@ function renderTransitionList(s) {
 function updateEnabledItem(li, e, s) {
   const t = s.net.transitions.find(t => t.id === e.transition_id);
   const bindings = e.bindings || [];
-  const why = (s.held || {})[e.transition_id];
+  const why = (s.blocked || {})[e.transition_id];
   li.querySelector(".label").textContent = t?.label || e.transition_id;
   li.querySelector(".meta").textContent = why
-    ? `held · ${why}`
+    ? `blocked · ${why}`
     : `${bindings.length} binding${bindings.length === 1 ? "" : "s"}`;
   // The physics allows it; the workflow does not. Shown, never fired — and
   // marked so _updateButtonStates keeps the button disabled.
-  li.className = why ? "held" : "enabled";
+  li.className = why ? "blocked" : "enabled";
   const btn = li.querySelector("button");
-  if (why) btn.dataset.held = "1"; else delete btn.dataset.held;
+  if (why) btn.dataset.blocked = "1"; else delete btn.dataset.blocked;
   btn.disabled = !!why || !canAct();
 }
 
@@ -1364,7 +1364,7 @@ function updateRunningItem(li, inst, s) {
   li.querySelector(".bar").style.width = `${pct}%`;
 }
 
-// The workflow report: what each rule removes, which moves are refused.
+// The workflow report: what each rule removes, which moves it blocks.
 // It depends only on the scenario and the workflow, so it is fetched once
 // per pair; "show" draws that entry's example state on the canvas. With no
 // workflow active the panel names the ones written for this net and how to
@@ -1415,8 +1415,8 @@ function safetyHtml(r, s) {
     + `</li>`;
   const rules = r.rules.map((x, i) =>
     row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example));
-  const refused = r.refused.map((x, i) =>
-    row("refused", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
+  const blocked = r.blocked.map((x, i) =>
+    row("blocked", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
   const rhythm = r.rhythm ? r.rhythm.cycle.map((x, i) =>
     row("rhythm", i, `+${x.tick} ${x.move ? name(x.move) : "<b>part delivered</b>"}`, "", x.example)) : [];
   const rate = r.rhythm
@@ -1427,7 +1427,7 @@ function safetyHtml(r, s) {
     + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + `</div>`
     + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
-    + (refused.length ? `<h4>Refused moves</h4><ul class="safety-list">${refused.join("")}</ul>` : "")
+    + (blocked.length ? `<h4>Blocked moves</h4><ul class="safety-list">${blocked.join("")}</ul>` : "")
     + (rhythm.length ? `<h4>Best rhythm — ${rate}</h4><ul class="safety-list">${rhythm.join("")}</ul>` : "");
 }
 
@@ -2150,8 +2150,8 @@ async function init() {
       const canFire = act.isEnabled(tid) && canAct();
       if (canFire) {
         fireTransition(tid);
-      } else if (act.isHeld(tid)) {
-        flash(`${nodeOf(s.net, tid)?.label || tid} is held: ${act.heldMap.get(tid)}`, "warn");
+      } else if (act.isBlocked(tid)) {
+        flash(`${nodeOf(s.net, tid)?.label || tid} is blocked: ${act.blockedMap.get(tid)}`, "warn");
         selectNode("transition", tid);
       } else {
         selectNode("transition", tid);

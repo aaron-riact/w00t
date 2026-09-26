@@ -369,7 +369,7 @@ class Session:
         # No timed plan, or it cannot say from here: steer by moves.
         return self.safety.fewest_moves(self.engine, allowed)
 
-    def held(self) -> Dict[str, str]:
+    def blocked(self) -> Dict[str, str]:
         """Enabled transitions the workflow holds back, and why."""
         if self.safety is None:
             return {}
@@ -393,15 +393,15 @@ class Session:
         if self.safety is not None:
             if token_ids is None:
                 allowed = {t.id: bindings for t, bindings in self.allowed()}
-                held = self.held()
+                blocked = self.blocked()
                 if transition_id in allowed:
                     token_ids = [tok.id for tok in allowed[transition_id][0][0]]
-                elif transition_id in held:
-                    raise RuntimeError(f"{transition_id!r} is held: {held[transition_id]}")
+                elif transition_id in blocked:
+                    raise RuntimeError(f"{transition_id!r} is blocked: {blocked[transition_id]}")
             else:
                 why = self.safety.verdict(self.engine, transition_id, token_ids)
                 if why is not None:
-                    raise RuntimeError(f"{transition_id!r} is held: {why}")
+                    raise RuntimeError(f"{transition_id!r} is blocked: {why}")
         return self.engine.fire(transition_id, token_ids)
 
     # ------------------------------------------------------------------ #
@@ -455,7 +455,7 @@ class Session:
         s["phases_from"] = self.phase_driver.source_name
         s["tick_ms"] = self.tick_ms
         s["workflow"] = self.workflow if self.safety is not None else None
-        s["held"] = self.held()
+        s["blocked"] = self.blocked()
         for inst in s.get("instances", []):
             if inst.get("phase_command"):
                 prog = self.device_monitor.progress(inst["id"])

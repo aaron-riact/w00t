@@ -222,9 +222,9 @@ python -m petri --scenario torquestation_goals --no-goals --workflow torquestati
 
 With `--workflow`, the side panel shows the workflow's report; **show**
 draws an entry's example state on the canvas — a refused move's example
-draws that move held — and **Live** returns. The pump and the operator's
-Fire both go through the filter. A move it refuses is shown **held** — dashed on the graph, its
-reason in the sidebar — and a held fire over HTTP is a 409 with the
+draws that move blocked — and **Live** returns. The pump and the operator's
+Fire both go through the filter. A move it will not allow is shown **blocked** — dashed on the graph, its
+reason in the sidebar — and firing a blocked move over HTTP is a 409 with the
 reason. Without the flag nothing changes.
 
 A workflow may also say what the pump should prefer among the moves it

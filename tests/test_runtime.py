@@ -449,7 +449,7 @@ def test_without_a_workflow_nothing_is_held():
     session = _torquestation_session()
     _v1_semi_v2_done(session)
     snap = session.snapshot()
-    assert snap["workflow"] is None and snap["held"] == {}
+    assert snap["workflow"] is None and snap["blocked"] == {}
     session.fire("do_machine")                 # the physics allows it
 
 
@@ -458,9 +458,9 @@ def test_a_workflow_holds_a_move_and_says_why():
     _v1_semi_v2_done(session)
     snap = session.snapshot()
     assert snap["workflow"] == "torquestation_routing"
-    assert snap["held"] == {"do_machine": "would break never ?machine_v1.part.state=done"}
+    assert snap["blocked"] == {"do_machine": "would break never ?machine_v1.part.state=done"}
     assert "do_machine" not in {t.id for t, _ in session.allowed()}
-    with pytest.raises(RuntimeError, match="is held: would break never"):
+    with pytest.raises(RuntimeError, match="is blocked: would break never"):
         session.fire("do_machine")
     session.fire("unload_V1")                  # what the workflow does allow
 

@@ -187,7 +187,7 @@ def test_the_command_prints_the_report(capsys) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# What the filter refuses, said so an author can check it                     #
+# What the workflow blocks, said so an author can check it                    #
 # --------------------------------------------------------------------------- #
 
 def test_describe_names_what_sits_where(safe) -> None:
@@ -198,7 +198,7 @@ def test_describe_names_what_sits_where(safe) -> None:
 def test_the_physics_alone_refuses_only_the_last_gripper_while_v2_is_full(safe) -> None:
     """The one doomed situation has one way in: pick_part lifting V1's semi
     into the last free gripper while the other holds a semi and V2 a part."""
-    refused = safe.refused()
+    refused = safe.blocked()
     assert list(refused) == [("pick_part", "dooms the cell")]
     for key in refused[("pick_part", "dooms the cell")]:
         line = safe.describe(key)
@@ -208,12 +208,12 @@ def test_the_physics_alone_refuses_only_the_last_gripper_while_v2_is_full(safe) 
 
 
 def test_the_routing_rules_refuse_the_moves_that_break_them(routed) -> None:
-    refused = routed.refused()
+    refused = routed.blocked()
     assert ("do_machine", "breaks never ?machine_v1.part.state=done") in refused
     assert ("pick", "breaks never ?station.vise=V2, ?station.part.state=raw") in refused
     assert ("pick_part", "dooms the cell") in refused
     report = routed.report()
-    assert "moves the filter refuses:" in report
+    assert "moves the workflow blocks:" in report
     assert "do_machine  breaks never ?machine_v1.part.state=done  (in 16 states), e.g." in report
 
 
@@ -333,9 +333,9 @@ def test_the_summary_carries_the_report_with_examples_to_draw(routed) -> None:
     assert [r["rule"] for r in summary["rules"]] == ROUTING
     assert [r["removes"] for r in summary["rules"]] == [46, 23, 23, 46]
     assert summary["stranded"] == 6 and summary["start_can_produce"]
-    for entry in summary["refused"]:
+    for entry in summary["blocked"]:
         # A refused move's example draws that move held, with its reason.
-        assert entry["example"]["held"] == {entry["transition"]: entry["reason"]}
+        assert entry["example"]["blocked"] == {entry["transition"]: entry["reason"]}
         assert entry["transition"] in {e["transition_id"] for e in entry["example"]["enabled"]}
 
 
@@ -343,7 +343,7 @@ def test_examples_are_the_state_with_the_least_work_in_flight(routed) -> None:
     """Of the 16 states where cutting would finish V1's semi in V1, the
     example is the one with nothing else going on: that one part, both
     vises in the CNC, grippers free."""
-    entry = next(e for e in routed.summary()["refused"] if e["transition"] == "do_machine")
+    entry = next(e for e in routed.summary()["blocked"] if e["transition"] == "do_machine")
     assert entry["example"]["description"] == (
         "gripper_free G1 G2 · machine_v1 V1[semi] · machine_v2 V2 · robot_free R1")
 
