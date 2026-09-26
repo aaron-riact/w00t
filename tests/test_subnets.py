@@ -56,10 +56,10 @@ places:
   source:        {x: 0,   y: 0}
   middle:        {x: 200, y: 0, capacity: 2}
   output:        {x: 400, y: 0}
-  first.buffer:  {label: "in transit", x: 100, y: 100, capacity: 1}
-  first.gate:    {label: "gate",       x: 100, y: 180}
-  second.buffer: {label: "in transit", x: 300, y: 100, capacity: 1}
-  second.gate:   {label: "gate",       x: 300, y: 180}
+  first.buffer:  {label: "in transit (first)", x: 100, y: 100, capacity: 1}
+  first.gate:    {label: "gate (first)",       x: 100, y: 180}
+  second.buffer: {label: "in transit (second)", x: 300, y: 100, capacity: 1}
+  second.gate:   {label: "gate (second)",       x: 300, y: 180}
 transitions:
   first.take:
     x: 40
@@ -117,6 +117,15 @@ def test_an_expanded_net_is_the_net_written_by_hand(scenarios) -> None:
     expanded = load_scenario(scenarios / "line.yaml").to_dict()
     by_hand = load_scenario(scenarios / "by_hand.yaml").to_dict()
     assert _without_ids(expanded) == _without_ids(by_hand)
+
+
+def test_a_labelled_node_says_which_instance_it_belongs_to(scenarios) -> None:
+    """Both legs' buffers are "in transit"; in a list of moves or places,
+    only the instance tells them apart."""
+    net = load_scenario(scenarios / "line.yaml")
+    assert net.places["first.buffer"].label == "in transit (first)"
+    assert net.places["second.buffer"].label == "in transit (second)"
+    assert net.transitions["first.take"].label == "first.take"   # unlabelled: its id already says
 
 
 def test_and_it_runs_the_same(scenarios) -> None:

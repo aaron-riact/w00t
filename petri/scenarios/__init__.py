@@ -227,6 +227,8 @@ def _expand_subnets(raw: Mapping[str, Any], subnet_dir: Path) -> Dict[str, Any]:
             node = dict(node or {})
             node["x"] = float(node.get("x", 0)) + dx
             node["y"] = float(node.get("y", 0)) + dy
+            if "label" in node:      # two instances, one template: say whose it is
+                node["label"] = f"{node['label']} ({inst})"
             return node
 
         for pid, pspec in (tpl.get("places") or {}).items():
