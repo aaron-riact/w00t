@@ -51,7 +51,9 @@ const state = {
   scenarios: {},
   transient: freshTransient(), // everything that dies on reset — see transient.js
   palette: buildPalette(null), // token colours, rebuilt from the live snapshot each render
-  rings: readPref("petri.rings") === "1", // draw a resource as a ring around what it holds
+  // Rings by default: each resource a ring around what it holds, so a part
+  // in a gripper shows the part's name; a viewer who turned them off keeps that.
+  rings: readPref("petri.rings") !== "0",
   closed: null,      // Set of group ids drawn closed, as one box; null = the default (subnets)
   view: null,        // {owner, boxes} — which closed box each node is drawn in, this render
 };
