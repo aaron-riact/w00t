@@ -2554,6 +2554,8 @@ async function init() {
     render();
   });
 
+  // On a narrow screen the legend would cover most of the graph: it starts closed.
+  if (window.matchMedia("(max-width: 800px)").matches) $("legend").open = false;
   $("legend").addEventListener("toggle", fitView);
   window.addEventListener("resize", fitView);
 

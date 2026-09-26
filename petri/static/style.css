@@ -99,7 +99,7 @@ body {
 
 /* buttons */
 .btn {
-  cursor: pointer;
+  cursor: pointer; white-space: nowrap;
   background: var(--bg-card);
   color: var(--text);
   border: 1px solid var(--line);
@@ -639,3 +639,20 @@ body {
 .legend-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 4px 0; }
 .legend-row > .muted { min-width: 58px; }
 .legend-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+
+/* Narrow screens: the graph above the panel, the page scrolls, the
+   toolbar wraps; a 16 px gutter; the scrubber stays at the bottom. */
+@media (max-width: 800px) {
+  html, body { height: auto; }
+  body { overflow-x: hidden; overflow-y: auto; }
+  .topbar { grid-template-columns: 1fr; gap: 8px; padding: 8px 16px; }
+  .controls { gap: 8px; }
+  .controls .speed input[type=range] { width: 90px; }
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .graph-panel { height: 62vh; min-height: 320px; }
+  .side { border-left: 0; border-top: 1px solid var(--line); overflow: visible; padding: 12px 16px 24px; }
+  .scrubber { position: sticky; bottom: 0; padding: 8px 16px; z-index: 5; }
+  #scrubLabel { min-width: 0; }
+  .view-banner { flex-wrap: wrap; }
+  .legend { font-size: 10px; }
+}
