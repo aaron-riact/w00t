@@ -1390,7 +1390,7 @@ function renderSafety(s) {
   api.safety().then(summary => {
     if (!fresh()) return;
     state.safety.summary = summary;
-    $("safetyBody").innerHTML = summary ? safetyHtml(summary) : `<span class="muted">no report</span>`;
+    $("safetyBody").innerHTML = summary ? safetyHtml(summary, s) : `<span class="muted">no report</span>`;
   });
 }
 
@@ -1402,7 +1402,13 @@ function workflowsHintHtml(scenario, names) {
     + `<ul class="safety-list">${items}</ul>`;
 }
 
-function safetyHtml(r) {
+// Transitions are named by their labels, as on the canvas; the id — what
+// the YAML and the text report use — shows on hover.
+function safetyHtml(r, s) {
+  const name = (tid) => {
+    const t = nodeOf(s.net, tid);
+    return `<b title="${escapeHTML(tid)}">${escapeHTML(t?.label || tid)}</b>`;
+  };
   const row = (kind, i, text, n, example) =>
     `<li><span class="text">${text}</span> <span class="muted">${n}</span>`
     + (example ? ` <button class="btn small ghost" data-show="${kind}" data-index="${i}">show</button>` : "")
@@ -1410,9 +1416,9 @@ function safetyHtml(r) {
   const rules = r.rules.map((x, i) =>
     row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example));
   const refused = r.refused.map((x, i) =>
-    row("refused", i, `<b>${escapeHTML(x.transition)}</b> ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
+    row("refused", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
   const rhythm = r.rhythm ? r.rhythm.cycle.map((x, i) =>
-    row("rhythm", i, `+${x.tick} <b>${escapeHTML(x.move || "part delivered")}</b>`, "", x.example)) : [];
+    row("rhythm", i, `+${x.tick} ${x.move ? name(x.move) : "<b>part delivered</b>"}`, "", x.example)) : [];
   const rate = r.rhythm
     ? `${r.rhythm.parts} part${r.rhythm.parts === 1 ? "" : "s"} every ${r.rhythm.ticks} ticks,`
       + ` after ${r.rhythm.lead_in} ticks of lead-in` : "";
@@ -2145,7 +2151,7 @@ async function init() {
       if (canFire) {
         fireTransition(tid);
       } else if (act.isHeld(tid)) {
-        flash(`${tid} is held: ${act.heldMap.get(tid)}`, "warn");
+        flash(`${nodeOf(s.net, tid)?.label || tid} is held: ${act.heldMap.get(tid)}`, "warn");
         selectNode("transition", tid);
       } else {
         selectNode("transition", tid);

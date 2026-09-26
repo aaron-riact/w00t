@@ -223,7 +223,7 @@ class Rhythm:
         cycle = []
         for tick, (action, after, delivered) in enumerate(loop):
             if action is not None or delivered:
-                what = action[0] if action else f"part delivered"
+                what = self._net.transitions[action[0]].label if action else "part delivered"
                 frame = self.frame(k)
                 frame["description"] = f"+{tick} of {len(loop)}: {what} — {frame['description']}"
                 cycle.append({"tick": tick, "move": action[0] if action else None,
