@@ -408,10 +408,10 @@ class Session:
         running = any(i.state is InstanceState.RUNNING for i in self.engine.instances.values())
         if not among:
             by = narrowed or self.scheduler_name
-            why = ("waits for what is running to land" if running
-                   else "nothing can fire — the pump rests")
+            why = ("waits for the running moves to finish" if running
+                   else "nothing can start — the pump rests")
             if narrowed == "plan" and running:
-                why = "the plan waits for what is running to land"
+                why = "the plan waits for the running moves to finish"
         elif narrowed is not None:
             by = narrowed
             why = preference[narrowed]
@@ -591,18 +591,21 @@ class Session:
 # This is a multi-user system: every connected client observes the same
 # pump via the SSE stream; toggling Run / Auto from one tab affects all.
 
-def _step_once(session: "Session", *, fire: bool = True) -> None:
-    """One pump iteration: fire the scheduled transition, then tick.
+def _step_once(session: "Session", *, fire: bool = True) -> Optional[str]:
+    """One pump iteration: fire the scheduled transition, then tick. Returns
+    the move it started, or None — a step that only ticked says so.
 
     `fire` is the caller's to say. The pump passes its mode — Run ticks
     without firing — but Step always fires: reading the pump's flag here
     made Step a bare tick for good once Run had been pressed."""
+    fired = None
     if fire:
         choice = session.scheduler.choose(session.scheduled())
         if choice is not None:
             t, consumed = choice
             try:
                 session.fire(t.id, [tok.id for tok in consumed])
+                fired = t.id
             except RuntimeError:
                 logger.warning(
                     "pump tried to fire %s but it was no longer enabled "
@@ -611,6 +614,7 @@ def _step_once(session: "Session", *, fire: bool = True) -> None:
     session.engine.tick()
     session.phase_driver.log_state(session.engine)
     session.device_monitor.dispatch()
+    return fired
 
 
 def _is_idle(session: "Session") -> bool:

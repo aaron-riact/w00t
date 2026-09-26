@@ -169,6 +169,14 @@ def test_fire_then_step_completes_pick(client):
     pytest.fail("pick never completed")
 
 
+def test_step_names_the_move_it_started_or_none():
+    """A step that only ticked says so, so the button can say why."""
+    with TestClient(create_app(scenario="flip_cell", goal_override=True,
+                               workflow="flip_cell_interlocks")) as c:
+        assert c.post("/api/step").json()["fired"] == "pick"
+        assert c.post("/api/step").json()["fired"] is None      # the plan waits for the pick
+
+
 def test_step_is_unified_with_auto(client):
     """Step should also fire enabled transitions, not just tick.
 

@@ -1531,7 +1531,7 @@ function renderSafety(s) {
   });
 }
 
-// This run, move by move — exactly what Step and Auto will do: the lead-in,
+// This run, move by move — exactly what Step and Play will do: the lead-in,
 // the loop that repeats (shown once, with how often), the lead-out. Where
 // the live cell stands on it is updateRunProgress's, each render.
 function batchHtml(b, row, name) {
@@ -2077,15 +2077,14 @@ function renderMeta(s) {
       ? "initial"
       : `after event #${state.scrubFrame - 1}`;
   }
-  // Pump buttons: Auto runs the simulation (with scheduler), Run only
-  // advances time. The active mode shows ⏸; the inactive ones show ▶.
+  // Pump buttons: Play runs the cell (the plan starts moves, time passes);
+  // Let time pass only advances the clock. The one running says how to stop.
   const running = !!s.running;
   const withSched = !!s.with_scheduler;
   const inAuto = running && withSched;
   const inRun  = running && !withSched;
-  $("btnAuto").textContent = inAuto ? "Auto ⏸" : "Auto ▶▶";
-  $("btnAuto").classList.toggle("primary", inAuto);
-  $("btnRun").textContent  = inRun  ? "Stop Run"  : "Run ▶";
+  $("btnAuto").textContent = inAuto ? "Pause ⏸" : "Play ▶";
+  $("btnRun").textContent  = inRun  ? "Stop time ■" : "Let time pass ▶";
   $("btnRun").classList.toggle("primary", inRun);
 }
 
@@ -2298,13 +2297,20 @@ async function init() {
   });
 
   $("btnTick").addEventListener("click", () => api.tick());
-  $("btnStep").addEventListener("click", () => api.step());
+  // A step that started nothing only let time pass; say so, and why.
+  $("btnStep").addEventListener("click", async () => {
+    const why = state.live?.next?.why;
+    try {
+      const r = await api.step();
+      if (!r.fired) flash(`Nothing started — one tick passed${why ? `: ${why}` : ""}.`, "info");
+    } catch (e) { flash(e.message, "warn"); }
+  });
   $("btnReset").addEventListener("click", async () => {
     _resetTransientView();
     const r = await api.reset();
     if (r && r.note) flash(r.note, "warn");
   });
-  // Auto = scheduler-fires + tick at interval; Run = tick only at interval.
+  // Play = scheduler fires + tick at interval; Let time pass = tick only.
   // Each button toggles its own mode; starting one stops the other (one
   // pump per session — multi-user state).
   $("btnAuto").addEventListener("click", () => {
@@ -2334,7 +2340,7 @@ async function init() {
     api.goalOverride(!(state.live && state.live.goal_override));
   });
   $("tickMs").addEventListener("input", (e) => {
-    $("tickMsLabel").textContent = `${e.target.value}ms`;
+    $("tickMsLabel").textContent = `${e.target.value} ms`;
   });
   $("tickMs").addEventListener("change", (e) => {
     if (state.live?.running) api.pump({ tick_ms: parseInt(e.target.value, 10) });
@@ -2375,7 +2381,7 @@ async function init() {
   $("btnSaveYaml").addEventListener("click", async () => {
     try {
       await _post("/api/layout/save-to-yaml");
-      flash("Layout saved to YAML");
+      flash("Layout saved to YAML", "info");
     } catch (err) {
       flash(err.message, "warn");
     }
@@ -2384,7 +2390,7 @@ async function init() {
   $("btnCompress").addEventListener("click", async () => {
     try {
       await _post("/api/layout/compress");
-      flash("Layout history compressed");
+      flash("Layout history compressed", "info");
     } catch (err) {
       flash(err.message, "warn");
     }

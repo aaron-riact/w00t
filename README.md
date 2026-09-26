@@ -154,7 +154,7 @@ petri/
 | `POST /api/fire`                             | Fire a transition                             |
 | `POST /api/tick`                             | Advance time by one tick (no firing)          |
 | `POST /api/step`                             | Fire one scheduler choice **and** tick        |
-| `POST /api/auto`                             | Configure server-side pump (Run/Auto/cadence) |
+| `POST /api/auto`                             | Configure server-side pump (Play / Let time pass / cadence) |
 | `POST /api/scheduler`                        | Swap scheduler                                |
 | `POST /api/reset`                            | Reset (optionally switching scenario)         |
 | `POST /api/complete-phase/{instance_id}`     | Confirm a manual phase                        |
@@ -176,21 +176,22 @@ petri/
 - **SSE, not polling.** `Session._publish()` fans out the latest snapshot
   to every subscriber's queue with drop-oldest backpressure. A slow
   client never blocks the engine.
-- **Step is unified with Auto.** `POST /api/step` runs exactly one
-  iteration of the auto-loop body (fire scheduler choice + tick), so the
-  Step button and the Auto loop produce identical traces.
+- **Step is unified with Play.** `POST /api/step` runs exactly one
+  iteration of the pump's body (fire scheduler choice + tick), so the
+  Step button and Play produce identical traces. Its answer names the
+  move it started, or `null` — the page then says the step only ticked.
 - **Time and firing are orthogonal verbs.** `/api/tick` advances the
   clock only — useful when a dwell-time guard (e.g. wash min-age) is
   blocking and you want to age tokens without provoking the scheduler.
   `/api/step` is one full pump iteration (fire + tick). The pump itself
-  has two modes via `/api/auto`: `with_scheduler=true` is **Auto** (full
-  simulation); `with_scheduler=false` is **Run** (time advances, no
-  firings — equivalent to repeated ticks). Run is a clock, not a job:
+  has two modes via `/api/auto`: `with_scheduler=true` is **Play** (full
+  simulation); `with_scheduler=false` is **Let time pass** (time advances,
+  no firings — equivalent to repeated **+1 tick**). It is a clock, not a job:
   it keeps ticking until explicitly stopped, even while no transition is
   currently running.
 - **Pump is server-side and shared.** This is a multi-user system: every
-  client subscribed to `/api/stream` sees the same pump. Toggling Run
-  or Auto from one tab affects every viewer. There is no client-side
+  client subscribed to `/api/stream` sees the same pump. Toggling Play
+  or Let time pass from one tab affects every viewer. There is no client-side
   auto-advance — that approach can't survive concurrent users.
 - **History frames are states, not events.** `/api/history/-1` is the
   initial marking. `/api/history/N` is the state after event `N`.
@@ -304,7 +305,7 @@ wins over either:
 - `throughput` — one plan from the workflow's `durations:`
   (`petri.rhythm`): the fastest finish of the parts left, and far from the
   end (over 50 parts) the steady rhythm it converges to. It picks one move
-  per state, so what the Workflow panel shows is what Step and Auto do:
+  per state, so what the Workflow panel shows is what Step and Play do:
   **This run**, move by move, as lead-in, loop x k and lead-out, **show**
   drawing the cell at each tick. The steady rate is a reference number.
   Torquestation, shipped durations: 9 parts in 400 ticks, against 8 for
@@ -321,15 +322,6 @@ the timer for timed phases, or confirms a manual one). Inside the
 transition's rect, one tiny progress bar per concurrent instance stacks
 along the bottom edge so multi-firing is visible at a glance.
 
-## Auto-advance
-
-The **auto-advance** toggle (default ON) and **Transition** delay
-slider in the topbar control what happens after you click an enabled
-transition: the client pumps `/api/step` at the chosen cadence until
-the firing finishes, so playing with a model is one click per intent
-rather than one click + N Step presses. Switch it off for fully
-manual stepping.
-
 ## Open questions / next round
 
 These are judgement calls made this round, recorded so they can be
@@ -344,10 +336,6 @@ revisited:
   rule but may be wrong for some scenarios (e.g. a part being held by
   a robot that itself is contended for). If "in transit" needs to count
   as dwell, aging would need to walk into composites.
-- **Auto-advance pump is client-side.** Closing the tab stops the
-  ticking, even mid-firing. Acceptable for an interactive UI but worth
-  remembering. The existing global Auto loop (`POST /api/auto`) is the
-  server-side alternative.
 - **`Advance ▸` short-circuits timed phases.** This is convenient for
   exploration but means the resulting trace is not a faithful
   simulation. May want a separate "skip" verb that records itself as

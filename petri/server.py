@@ -228,7 +228,8 @@ def create_app(
 
     @app.post("/api/step")
     async def step() -> Dict[str, Any]:
-        """Fire one scheduled transition AND tick once.
+        """Fire one scheduled transition AND tick once; `fired` names the
+        move started, or is None when the step only ticked.
 
         This is exactly one iteration of the pump in `with_scheduler`
         mode — Step and Auto produce identical traces, so the manual
@@ -236,9 +237,9 @@ def create_app(
         """
         session: Session = app.state.session
         async with session._lock:
-            _step_once(session)
+            fired = _step_once(session)
             session._publish()
-            return {"status": "accepted"}
+            return {"status": "accepted", "fired": fired}
 
     @app.post("/api/complete-phase/{instance_id}")
     async def complete_phase(instance_id: str) -> Dict[str, Any]:

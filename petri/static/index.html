@@ -14,16 +14,21 @@
       <select id="scenarioPicker" class="picker" title="Scenario"></select>
     </div>
     <div class="controls">
-      <button id="btnTick"  class="btn"        title="Advance time one tick (no firing)">Tick ▸</button>
-      <button id="btnRun"   class="btn"        title="Run time forward without scheduler firings">Run ▶</button>
-      <button id="btnStep"  class="btn"        title="Fire one scheduled transition AND advance time">Step ▸▸</button>
-      <button id="btnAuto"  class="btn primary" title="Run full simulation (scheduler fires + time advances)">Auto ▶▶</button>
-      <button id="btnReset" class="btn ghost"   title="Reload scenario">Reset</button>
-      <label class="speed">
-        Speed
-        <input id="tickMs" type="range" min="80" max="1500" value="400" step="20" />
-        <span id="tickMsLabel">400ms</span>
-      </label>
+      <div class="group">
+        <button id="btnStep" class="btn"         title="Start the next move the plan picks, then let one tick pass">Step ▸</button>
+        <button id="btnAuto" class="btn primary" title="Run the cell: moves start as the plan picks them, and time passes">Play ▶</button>
+        <label class="speed" title="How fast Play and Let time pass go">
+          one tick every
+          <input id="tickMs" type="range" min="80" max="1500" value="400" step="20" />
+          <span id="tickMsLabel">400 ms</span>
+        </label>
+      </div>
+      <div class="group" title="Time passes and running moves go on; no move is started">
+        <span class="group-label">time only</span>
+        <button id="btnTick" class="btn small">+1 tick</button>
+        <button id="btnRun"  class="btn small">Let time pass ▶</button>
+      </div>
+      <button id="btnReset" class="btn ghost" title="Start the scenario again from its first state">Reset</button>
       <label class="sched">
         Scheduler
         <select id="scheduler">
