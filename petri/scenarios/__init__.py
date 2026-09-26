@@ -240,6 +240,9 @@ def _expand_subnets(raw: Mapping[str, Any], subnet_dir: Path) -> Dict[str, Any]:
             for side in ("consume", "produce"):
                 t[side] = [{**arc, "place": place_of(str(arc["place"]), f"transition {tid!r}")}
                            for arc in (tspec or {}).get(side, [])]
+            if (tspec or {}).get("occupies"):
+                t["occupies"] = [place_of(str(pid), f"transition {tid!r}")
+                                 for pid in tspec["occupies"]]
             if t.get("condition"):
                 t["condition"] = _rename_places(str(t["condition"]),
                                                 lambda n: place_of(n, f"transition {tid!r}'s condition"))
@@ -423,6 +426,12 @@ def _build_transition(tid: str, spec: Mapping[str, Any]) -> Transition:
         ) or (Phase("run", 1),)
     consume = [_build_input_arc(a) for a in spec.get("consume", [])]
     produce = [_build_output_arc(a) for a in spec.get("produce", [])]
+    # `occupies: [arm]` — the move holds a token of each place while it
+    # runs and puts it back when it lands: a consume and its return.
+    for i, pid in enumerate(spec.get("occupies") or []):
+        var = f"_occupied{i}"
+        consume.append(InputArc(place=str(pid), bind=var))
+        produce.append(OutputArc(place=str(pid), expr=Ref(var), is_return=True))
     kwargs = dict(
         id=tid,
         label=str(spec.get("label", tid)),

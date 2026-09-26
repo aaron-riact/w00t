@@ -851,3 +851,32 @@ def test_ticks_and_phases_together_are_refused(tmp_path) -> None:
     with pytest.raises(ScenarioLoadError, match="give ticks or phases, not both"):
         _load_text(tmp_path, "places: {a: {}}\ntransitions:\n"
                              "  t: {ticks: 2, phases: [{name: p, duration: 2}]}\n")
+
+
+def test_occupies_holds_a_token_while_the_move_runs(tmp_path) -> None:
+    """`occupies: [arm]` is a consume of the arm and its return: gone while
+    the move runs, back when it lands, drawn as a return arc."""
+    net = _load_text(tmp_path, "places: {a: {}, b: {}, arm: {resource_pool: robot}}\n"
+                               "transitions:\n  move:\n    ticks: 2\n    occupies: [arm]\n"
+                               "    consume: [{place: a, bind: x}]\n"
+                               "    produce: [{place: b, ref: x}]\n"
+                               "marking: {a: [{label: P1}], arm: [{resource: robot, id: R1}]}\n")
+    assert {(a["src"], a["dst"], a["is_return"]) for a in net.arcs() if "arm" in (a["src"], a["dst"])} == {
+        ("arm", "move", False), ("move", "arm", True)}
+    engine = PetriEngine(net)
+    engine.fire("move")
+    assert not net.places["arm"].tokens
+    engine.tick(); engine.tick()
+    assert [t.resource_id for t in net.places["arm"].tokens] == ["R1"]
+    assert net.places["b"].tokens
+
+
+def test_a_template_occupies_the_parents_place(tmp_path) -> None:
+    (tmp_path / "subnets").mkdir()
+    (tmp_path / "subnets" / "step.yaml").write_text(
+        "ports: [src, dst, arm]\n"
+        "transitions:\n  go: {occupies: [arm], consume: [{place: src, bind: x}],"
+        " produce: [{place: dst, ref: x}]}\n")
+    net = _load_text(tmp_path, "places: {a: {}, b: {}, robot: {}}\n"
+                               "use:\n  s: {subnet: step, ports: {src: a, dst: b, arm: robot}}\n")
+    assert "robot" in {arc.place for arc in net.transitions["s.go"].consume}
