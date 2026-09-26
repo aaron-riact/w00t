@@ -23,53 +23,31 @@ places:
   both: {label: "gripped + held", x: 0, y: 0}
 transitions:
   insert:
-    label: "insert"
     x: -90
     y: -60
+    ticks: 1
     condition: "!in_holder, !both"             # the holder is empty
-    phases: [{name: insert, duration: 1}]
-    consume:
-      - {place: in_gripper,  bind: h, unpack: [gripper, part]}
-      - {place: arm,         bind: arm}
-      - {place: holder_open, bind: holder}     # nothing goes into a closed holder
-    produce:
-      - {place: both,        pack: [gripper, part]}
-      - {place: arm,         ref: arm, is_return: true}
-      - {place: holder_open, ref: holder, is_return: true}
+    occupies: [arm, holder_open]               # nothing goes into a closed holder
+    consume: [{place: in_gripper, bind: h, unpack: [gripper, part]}]
+    produce: [{place: both, pack: [gripper, part]}]
   release:
-    label: "release"
     x: 90
     y: -60
-    phases: [{name: release, duration: 1}]
-    consume:
-      - {place: both, bind: h, unpack: [gripper, part]}
-      - {place: arm,  bind: arm}
-    produce:
-      - {place: in_holder,    ref: part}
-      - {place: gripper_free, ref: gripper, is_return: true}
-      - {place: arm,          ref: arm, is_return: true}
+    ticks: 1
+    occupies: [arm]
+    consume: [{place: both, bind: h, unpack: [gripper, part]}]
+    produce: [{place: in_holder, ref: part}, {place: gripper_free, ref: gripper, is_return: true}]
   grip:
-    label: "grip"
     x: 90
     y: 60
-    phases: [{name: grip, duration: 1}]
-    consume:
-      - {place: in_holder,    bind: part}
-      - {place: gripper_free, bind: gripper}
-      - {place: arm,          bind: arm}
-    produce:
-      - {place: both, pack: [gripper, part]}
-      - {place: arm,  ref: arm, is_return: true}
+    ticks: 1
+    occupies: [arm]
+    consume: [{place: in_holder, bind: part}, {place: gripper_free, bind: gripper}]
+    produce: [{place: both, pack: [gripper, part]}]
   withdraw:
-    label: "withdraw"
     x: -90
     y: 60
-    phases: [{name: withdraw, duration: 1}]
-    consume:
-      - {place: both,        bind: h, unpack: [gripper, part]}
-      - {place: arm,         bind: arm}
-      - {place: holder_open, bind: holder}     # a clamped part does not come out
-    produce:
-      - {place: in_gripper,  pack: [gripper, part]}
-      - {place: arm,         ref: arm, is_return: true}
-      - {place: holder_open, ref: holder, is_return: true}
+    ticks: 1
+    occupies: [arm, holder_open]               # a clamped part does not come out
+    consume: [{place: both, bind: h, unpack: [gripper, part]}]
+    produce: [{place: in_gripper, pack: [gripper, part]}]

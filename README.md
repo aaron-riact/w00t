@@ -80,6 +80,22 @@ transitions:
       - { name: grasp, duration: 1 }
 ```
 
+Four shorthands keep a scenario short:
+
+```yaml
+places:
+  in_chuck:     {capacity: 1}            # no label: shown as "in chuck"
+  gripper_free: {resource_pool: gripper}
+transitions:
+  pick:
+    ticks: 4                             # one phase, named after the move
+    occupies: [arm_out]                  # held while the move runs, then given back
+    consume: [{place: source, bind: part}, {place: gripper_free, bind: gripper}]
+    produce: [{place: in_gripper, pack: [gripper, part]}]
+marking:
+  gripper_free: [G1, G2]                 # bare ids in a pool: resources of its type
+```
+
 A **subnet template** (`petri/scenarios/subnets/*.yaml`) is a piece of
 net used more than once. A scenario's `use:` expands it at load into
 ordinary places and transitions, prefixed with the instance name, and
