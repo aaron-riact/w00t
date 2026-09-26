@@ -511,6 +511,13 @@ body {
 #devicePanel.hidden { display: none; }
 #safetyPanel.hidden { display: none; }
 #safetyPanel h4 { margin: 8px 0 4px; font-size: 11px; color: var(--muted); font-weight: 600; }
+/* This run against the live cell: what is behind it, and the next move. */
+.run-status { margin: 2px 0 6px; line-height: 1.35; color: var(--muted); }
+.run-status.on       { color: var(--ok); }
+.run-status.left, .run-status.late { color: var(--warn); }
+.safety-list li.done  { opacity: 0.45; }
+.safety-list li.now   { box-shadow: inset 3px 0 0 var(--accent); padding-left: 6px; }
+.safety-list li.shown { background: rgba(124,92,255,0.14); }
 #safetyPanel .batch-section { margin: 6px 0 2px; font-size: 11px; color: var(--text); font-weight: 600; }
 .safety-list { list-style: none; margin: 0; padding: 0; font-size: 12px; }
 .safety-list li { display: flex; gap: 6px; align-items: baseline; padding: 3px 0;

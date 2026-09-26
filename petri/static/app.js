@@ -22,6 +22,7 @@ import { buildPalette, centre, containment, inkOn } from "./palette.js";
 import { tokenLayout } from "./token-layout.js";
 import { renderKeyedList } from "./keyed-list.js";
 import { moveDuration, predicateWords, reasonWords, termWords } from "./words.js";
+import { followSchedule } from "./schedule.js";
 
 const $  = (id) => document.getElementById(id);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -1318,6 +1319,7 @@ function renderSidebar(s) {
   renderNextLine(s);
   renderTransitionList(s);
   renderSafety(s);
+  updateRunProgress(s);
   renderEvents(s);
   renderDetails(s);
 }
@@ -1520,21 +1522,56 @@ function renderSafety(s) {
     if (!fresh()) return;
     state.safety.summary = summary;
     $("safetyBody").innerHTML = summary ? safetyHtml(summary, s) : `<span class="muted">no report</span>`;
+    updateRunProgress(s);
   });
 }
 
 // This run, move by move — exactly what Step and Auto will do: the lead-in,
-// the loop that repeats (shown once, with how often), the lead-out.
+// the loop that repeats (shown once, with how often), the lead-out. Where
+// the live cell stands on it is updateRunProgress's, each render.
 function batchHtml(b, row, name) {
   const title = (sec) => sec.name === "loop"
     ? `loop · ${sec.ticks} ticks × ${sec.repeats}` : `${sec.name} · ${sec.ticks} ticks`;
   return `<h4>This run — ${b.parts} part${b.parts === 1 ? "" : "s"}, ${b.ticks} ticks</h4>`
+    + `<div id="runStatus" class="run-status small"></div>`
     + b.sections.map((sec, si) =>
         `<div class="batch-section">${escapeHTML(title(sec))}</div><ul class="safety-list">`
         + sec.steps.map((x, i) =>
             row("batch", `${si}:${i}`, `+${x.tick} ${x.move ? name(x.move) : "<b>part delivered</b>"}`,
-                "", x.example)).join("")
+                x.move ? `${x.takes} tick${x.takes === 1 ? "" : "s"}` : "", x.example)).join("")
         + `</ul>`).join("");
+}
+
+// The schedule's rows marked against the live cell: done, now, and the one
+// drawn on the canvas; and a line saying whether the cell is on schedule.
+function updateRunProgress(s) {
+  const status = $("runStatus");
+  const b = state.safety?.summary?.batch;
+  if (!status || !b || !state.live) return;
+  const steps = b.sections.flatMap((sec, si) => sec.steps.map((x, i) => ({ ...x, key: `${si}:${i}` })));
+  const moves = steps.filter(x => x.move);
+  const fired = state.transient.accumulatedEvents
+    .filter(e => e.type === "transition_fired")
+    .map(e => ({ move: e.payload.transition_id, tick: e.t }));
+  const f = followSchedule(moves, fired, state.live.tick);
+  const label = labelIn(s);
+  const nowAt = f.state === "on" ? steps.indexOf(moves[f.done])
+    : f.state === "finished" ? steps.length : steps.indexOf(moves[f.done]);
+  for (const btn of $("safetyBody").querySelectorAll('[data-show="batch"]')) {
+    const at = steps.findIndex(x => x.key === btn.dataset.index);
+    const li = btn.closest("li");
+    li.classList.toggle("done", at < nowAt);
+    li.classList.toggle("now", f.state === "on" && at === nowAt);
+    li.classList.toggle("shown", state.example?.key === `batch:${btn.dataset.index}`);
+  }
+  status.className = `run-status small ${f.state}${f.late ? " late" : ""}`;
+  status.textContent = f.state === "finished" ? "The live cell has done every move of this run."
+    : f.state === "on"
+      ? `The live cell is on this schedule: ${f.done} of ${moves.length} moves done`
+        + (f.late ? `, ${f.late} tick${f.late === 1 ? "" : "s"} behind — time passed without the next move.` : ".")
+      : `The live cell left this schedule at move ${f.done + 1}: it did ${label(f.got.move)} at tick ${f.got.tick}`
+        + (f.want ? `, where this list has ${label(f.want.move)} at +${f.want.tick}.` : ".")
+        + " The plan still picks each move from where the cell stands; Reset to follow this list from the start.";
 }
 
 function workflowsHintHtml(scenario, names) {
@@ -2395,6 +2432,7 @@ async function init() {
       entry = summary[btn.dataset.show][Number(btn.dataset.index)];
     }
     state.example = {
+      key: `${btn.dataset.show}:${btn.dataset.index}`,
       frame: entry.example,
       title: entry.example.description,
     };

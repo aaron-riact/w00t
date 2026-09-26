@@ -382,8 +382,8 @@ class Rhythm:
 
     def batch_summary(self, parts: int) -> Dict[str, object]:
         """A batch's fastest schedule as data: its sections — lead-in, loop
-        with its repeats, lead-out — each move with a frame of the cell as it
-        stands at that tick."""
+        with its repeats, lead-out — each move with the ticks it takes and a
+        frame of the cell as it stands at that tick."""
         sections = []
         for name, steps, repeats in self.batch_sections(parts):
             rows = []
@@ -394,6 +394,7 @@ class Rhythm:
                 frame = self.frame(k)
                 frame["description"] = f"tick {tick}: {what} — {frame['description']}"
                 rows.append({"tick": tick, "move": action[0] if action else None,
+                             "takes": self.safe.ticks[action[0]] if action else 0,
                              "delivered": delivered, "example": frame})
             sections.append({"name": name, "repeats": repeats, "ticks": len(steps), "steps": rows})
         return {"parts": parts, "ticks": len(self.batch(parts)), "sections": sections}

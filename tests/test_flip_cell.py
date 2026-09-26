@@ -337,7 +337,7 @@ def test_the_batch_summary_shows_each_section_move_by_move(rhythm) -> None:
     assert [(s["name"], s["ticks"], s["repeats"]) for s in summary["sections"]] == [
         ("lead-in", 37, 1), ("loop", 68, 4), ("lead-out", 107, 1)]
     first = summary["sections"][0]["steps"][0]
-    assert (first["tick"], first["move"]) == (0, "pick")
+    assert (first["tick"], first["move"], first["takes"]) == (0, "pick", 4)
     assert first["example"]["description"].startswith("tick 0: pick raw part — ")
 
 
