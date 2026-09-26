@@ -46,6 +46,10 @@ from world.factory import WORLD_KINDS
 
 SCENARIO_DIR = Path(__file__).parent
 SCENARIO_GLOB = "*.yaml"
+# Subnet templates live in a directory of this name beside the scenario
+# files that use them; list_scenarios() never looks inside it.
+SUBNET_DIRNAME = "subnets"
+TEMPLATE_KEYS = {"description", "ports", "places", "transitions", "marking"}
 
 
 # --------------------------------------------------------------------------- #
@@ -61,6 +65,7 @@ def load_scenario(path: Path) -> PetriNet:
     raw = yaml.safe_load(path.read_text())
     if not isinstance(raw, Mapping):
         raise ScenarioLoadError(f"{path}: top-level must be a mapping")
+    raw = _expand_subnets(raw, path.parent / SUBNET_DIRNAME)
 
     net = PetriNet(
         name=str(raw.get("name", path.stem)),
@@ -160,6 +165,119 @@ def _tokens_binding(net: PetriNet, t: Transition, var: str) -> Optional[List[Tok
                     tok.parts[role] for tok in place.tokens if role in tok.parts
                 )
     return tokens
+
+
+# --------------------------------------------------------------------------- #
+# Subnets: templates expanded into the parent net at load                     #
+# --------------------------------------------------------------------------- #
+
+def _expand_subnets(raw: Mapping[str, Any], subnet_dir: Path) -> Dict[str, Any]:
+    """Replace each `use:` entry by a copy of its template, spliced in.
+
+    A template is a small net with named `ports`. An instance maps each port
+    to one of the parent's places; the template's own places and transitions
+    are copied under the instance's name (`load_chuck.clamp`), placed
+    relative to the instance's x/y, and grouped under it. Everything past
+    this point — engine, analysis, UI — sees an ordinary flat net.
+
+    A template may name only its ports and its own places, in arcs and in
+    conditions alike; anything else is refused, so it cannot reach into a
+    parent it does not know.
+    """
+    uses = raw.get("use") or {}
+    if not uses:
+        return dict(raw)
+    out: Dict[str, Any] = {k: v for k, v in raw.items() if k != "use"}
+    places = dict(raw.get("places") or {})
+    transitions = dict(raw.get("transitions") or {})
+    marking = {k: list(v) for k, v in (raw.get("marking") or {}).items()}
+    groups = dict(raw.get("groups") or {})
+    for inst, spec in uses.items():
+        where = f"use {inst!r}"
+        if not isinstance(spec, Mapping) or "subnet" not in spec:
+            raise ScenarioLoadError(f"{where}: needs a subnet to use")
+        tpl = _load_template(subnet_dir, str(spec["subnet"]), where)
+        declared = list(tpl.get("ports") or [])
+        given = dict(spec.get("ports") or {})
+        missing = sorted(set(declared) - set(given))
+        extra = sorted(set(given) - set(declared))
+        if missing or extra:
+            raise ScenarioLoadError(f"{where}: ports {spec['subnet']!r} declares {declared}; "
+                                    f"missing {missing}, unknown {extra}")
+        own = {pid: f"{inst}.{pid}" for pid in (tpl.get("places") or {})}
+        names = {**{port: str(given[port]) for port in declared}, **own}
+        dx, dy = float(spec.get("x", 0)), float(spec.get("y", 0))
+        children: List[str] = []
+
+        def place_of(name: str, context: str) -> str:
+            if name not in names:
+                raise ScenarioLoadError(
+                    f"{where}: {context} names {name!r}, which is neither a port of "
+                    f"{spec['subnet']!r} nor one of its places")
+            return names[name]
+
+        def fresh(nid: str) -> str:
+            new = f"{inst}.{nid}"
+            if new in places or new in transitions:
+                raise ScenarioLoadError(f"{where}: {new!r} is already in the net")
+            children.append(new)
+            return new
+
+        def moved(node: Mapping[str, Any]) -> Dict[str, Any]:
+            node = dict(node or {})
+            node["x"] = float(node.get("x", 0)) + dx
+            node["y"] = float(node.get("y", 0)) + dy
+            return node
+
+        for pid, pspec in (tpl.get("places") or {}).items():
+            places[fresh(pid)] = moved(pspec)
+        for tid, tspec in (tpl.get("transitions") or {}).items():
+            t = moved(tspec)
+            for side in ("consume", "produce"):
+                t[side] = [{**arc, "place": place_of(str(arc["place"]), f"transition {tid!r}")}
+                           for arc in (tspec or {}).get(side, [])]
+            if t.get("condition"):
+                t["condition"] = _rename_places(str(t["condition"]),
+                                                lambda n: place_of(n, f"transition {tid!r}'s condition"))
+            transitions[fresh(tid)] = t
+        for pid, toks in (tpl.get("marking") or {}).items():
+            if pid not in own:
+                raise ScenarioLoadError(f"{where}: a template marks only its own places, not {pid!r}")
+            marking.setdefault(own[pid], []).extend(toks)
+        groups[inst] = {"label": str(spec.get("label", inst)), "children": children}
+    out.update(places=places, transitions=transitions, marking=marking, groups=groups)
+    return out
+
+
+def _load_template(subnet_dir: Path, name: str, where: str) -> Mapping[str, Any]:
+    path = subnet_dir / f"{name}.yaml"
+    if not path.exists():
+        raise ScenarioLoadError(f"{where}: no subnet {name!r} in {subnet_dir}")
+    tpl = yaml.safe_load(path.read_text()) or {}
+    unknown = sorted(set(tpl) - TEMPLATE_KEYS)
+    if unknown:
+        raise ScenarioLoadError(f"subnet {name!r}: unknown keys {unknown} "
+                                f"(known: {sorted(TEMPLATE_KEYS)})")
+    return tpl
+
+
+def _rename_places(condition: str, rename) -> str:
+    """A condition with every place it names passed through `rename`.
+
+    The grammar's place terms are `place`, `!place`, `?place.role…` and
+    `?!place.role…`; `?var` (no dot), `$…` and `@goal …` name bindings and
+    goals, not places, and pass through unchanged."""
+    def term(raw: str) -> str:
+        t = raw.strip()
+        if not t or t.startswith("$") or t.startswith("@goal"):
+            return t
+        prefix = next(p for p in ("?!", "?", "!", "") if t.startswith(p))
+        body = t[len(prefix):]
+        if prefix.startswith("?") and "." not in body:
+            return t                               # a binding variable
+        name = body.split(".", 1)[0]
+        return prefix + rename(name) + body[len(name):]
+    return " | ".join(", ".join(term(x) for x in alt.split(",")) for alt in condition.split("|"))
 
 
 def _check_device_declared(

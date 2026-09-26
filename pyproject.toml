@@ -29,4 +29,4 @@ packages = ["petri", "petri.scenarios", "device", "world"]
 
 [tool.setuptools.package-data]
 petri = ["static/*", "workflows/*.yaml"]
-"petri.scenarios" = ["*.yaml"]
+"petri.scenarios" = ["*.yaml", "subnets/*.yaml"]
