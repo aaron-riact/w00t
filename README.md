@@ -80,6 +80,28 @@ transitions:
       - { name: grasp, duration: 1 }
 ```
 
+A **subnet template** (`petri/scenarios/subnets/*.yaml`) is a piece of
+net used more than once. A scenario's `use:` expands it at load into
+ordinary places and transitions, prefixed with the instance name, and
+maps the template's `ports` onto its own places. The shipped `handover`
+template is one pass of a part between a gripper and a workholding —
+`insert`, `release`, `grip`, `withdraw`, with `both` for "gripped and
+held". `flip_cell` uses it twice:
+
+```yaml
+use:
+  chuck:
+    subnet: handover
+    ports: {in_gripper: in_gripper, gripper_free: gripper_free, arm: arm_in,
+            holder_open: chuck_open, in_holder: in_chuck}
+```
+
+Which handover style a cell uses is a rule, not a second template:
+`never: "in_chuck, chuck_open"` leaves only both-closed (clamp before
+release, grip before unclamp). The nest in `flip_cell` has no such rule
+and no clamp — the part rests there loose, and the arm goes round it to
+pick it up by the other face.
+
 ## Architecture
 
 ```
@@ -219,7 +241,7 @@ condition holds:
 
 ```yaml
 never:
-  - "in_chuck, chuck_open, arm_out"   # no part left unclamped, unattended
+  - "in_chuck, chuck_open"            # never loose in the chuck: handovers both-closed
 never_fire:
   close_door: arm_in                  # the door never closes on the arm
 ```
@@ -250,7 +272,8 @@ wins over either:
   drawing the cell at each tick. The steady rate is a reference number.
   Torquestation, shipped durations: 9 parts in 400 ticks, against 8 for
   the hand-written goal table and 6 for `fewest_moves`; the flip cell's 4
-  parts in 132 ticks, the fastest finish there is.
+  parts in 144 ticks, the fastest finish there is (steady: 34 ticks a
+  part).
 
 ## Multi-firing transitions
 
