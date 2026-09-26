@@ -316,7 +316,7 @@ class Rhythm:
         marking, running = state
         # Supply never runs dry: one fresh raw part, the same for every step
         # tried from this state so token ids stay stable across reloads.
-        raw = Token(kind=self.safe.raw.kind, data=self.safe.raw.data)
+        raw = self.safe.supply()
         state = ({**marking, self.safe.source: [raw]}, running)
         engine = self._load(state)
         choices: Dict[Action, List[str]] = {None: []}

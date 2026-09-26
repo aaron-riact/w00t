@@ -181,3 +181,15 @@ def test_the_rhythm_summary_steps_through_one_cycle(rhythm) -> None:
     assert [i["transition_id"] for i in frame["instances"]] == ["do_machine"]
     # Captions name the move by its label, as the canvas does.
     assert frame["description"].startswith("+32 of 37: place done part — ")
+
+
+def test_example_parts_carry_no_label(rhythm) -> None:
+    """The analysis forgets part identity; its examples must not call every
+    part P1, as copying the declared raw part used to."""
+    labels = [t["data"].get("label") for e in rhythm.summary()["cycle"]
+              for toks in e["example"]["marking"].values() for t in toks
+              if t.get("kind") == "part"]
+    labels += [t["parts"]["part"]["data"].get("label") for e in rhythm.summary()["cycle"]
+               for toks in e["example"]["marking"].values() for t in toks
+               if "part" in t.get("parts", {})]
+    assert labels and set(labels) == {None}

@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Dict, Hashable, List, Mapping, Optional, Sequence, Set, Tuple
 
 import yaml
@@ -173,6 +174,13 @@ class SafeSet:
             if pid not in self.sinks and pid != self.source
         ))
 
+    def supply(self) -> Token:
+        """A fresh part from the endless supply: the declared raw part with
+        its identity forgotten — no label, so an example drawn from the
+        analysis does not call every part P1."""
+        return Token(kind=self.raw.kind, data=MappingProxyType(
+            {k: v for k, v in self.raw.data.items() if k != "label"}))
+
     def describe(self, key: Key) -> str:
         """One line naming what sits where in an abstract state."""
         return " · ".join(f"{pid} {' '.join(_describe(t) for t in toks)}"
@@ -202,7 +210,7 @@ class SafeSet:
         whether it delivered."""
         # Supply never runs dry: one fresh raw part, the same for every
         # firing tried from this state so token ids stay stable across reloads.
-        marking = {**marking, self.source: [Token(kind=self.raw.kind, data=self.raw.data)]}
+        marking = {**marking, self.source: [self.supply()]}
         choices = [(t.id, [tok.id for tok in consumed])
                    for t, bindings in self._load(marking).enabled_transitions()
                    for consumed, _ in bindings]
