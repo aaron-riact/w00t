@@ -103,6 +103,11 @@ handover: nothing can happen while the part is both in it and gripped.
 The nest in `flip_cell` is a plain station — put a part down, pick it up
 from the other side, which turns it over.
 
+The UI draws an instance closed: one box with its name, the parts inside,
+and what its moves are doing (running, next, or blocked). Click the box
+to open it in place; click its label to close it again. Hand-drawn
+`groups:` start open and close the same way.
+
 ## Architecture
 
 ```

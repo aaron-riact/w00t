@@ -13,7 +13,7 @@
 // debounce prevents duplicate fire requests without a hard lockout.
 
 import {
-  nodeOf, markingFor, macroChildIds, macroOf, isArcHidden,
+  nodeOf, markingFor, macroChildIds, macroOf, isArcHidden, closedOwners,
 } from "./net-index.js";
 import { activityIndex, macroHasActive } from "./activity-index.js";
 import { setAttrIfChanged } from "./set-attr.js";
@@ -49,6 +49,8 @@ const state = {
   transient: freshTransient(), // everything that dies on reset — see transient.js
   palette: buildPalette(null), // token colours, rebuilt from the live snapshot each render
   rings: readPref("petri.rings") === "1", // draw a resource as a ring around what it holds
+  closed: null,      // Set of group ids drawn closed, as one box; null = the default (subnets)
+  view: null,        // {owner, boxes} — which closed box each node is drawn in, this render
 };
 
 // --------------------------------------------------------------------------- //
@@ -205,6 +207,7 @@ function _resetTransientView() {
   // bars) must not survive a reset from the old run.
   state.transient = freshTransient();
   state._svgBuilt = false;
+  state.closed = null;
 }
 
 function _isArcHidden(arc) {
@@ -335,13 +338,17 @@ function render() {
     _buildGroups(s);
     state._svgBuilt = true;
   }
+  if (!state.closed) {
+    state.closed = new Set((s.net.groups || []).filter(g => g.subnet).map(g => g.id));
+  }
+  state.view = closedView(s);
   const act = activityIndex(s);
   _updateArcs(s, act);
   _updatePlaces(s);
   _updateMerges(s);
   _updateTransitions(s, act);
   _updateMacroTransitions(s, act);
-  _updateGroups(s);
+  _updateGroups(s, act);
   if (fresh) fitView();
   renderSidebar(s);
   renderMeta(s);
@@ -361,9 +368,41 @@ function fitView() {
   svg.setAttribute("viewBox", `${b.x - m} ${b.y - m} ${b.width + 2 * m} ${b.height + 2 * m}`);
 }
 
+// A closed group is drawn as one box, the size of a macro box, where its
+// contents would be; every node inside it is hidden and its arcs end at
+// the box. An arc between two nodes in the same box is not drawn.
+function closedView(s) {
+  const owner = closedOwners(s.net, state.closed);
+  const boxes = new Map();
+  for (const gid of new Set(owner.values())) {
+    const g = (s.net.groups || []).find(gr => gr.id === gid);
+    const b = computeGroupBounds(g, s);
+    boxes.set(gid, { id: gid, children: g.children,
+                     layout: { x: b.x + b.w / 2, y: b.y + b.h / 2 } });
+  }
+  return { owner, boxes };
+}
+
+// Where a node is drawn: itself, or the closed box it is inside.
+function drawnNode(net, id) {
+  const gid = state.view?.owner.get(id);
+  return gid ? state.view.boxes.get(gid) : nodeOf(net, id);
+}
+
+// Both ends inside the same closed box: nothing to draw between them.
+function arcInsideBox(arc) {
+  const gid = state.view?.owner.get(arc.src);
+  return !!gid && gid === state.view.owner.get(arc.dst);
+}
+
+function showNode(g, shown) {
+  setAttrIfChanged(g, "display", shown ? "inline" : "none");
+}
+
 function pulseArc(arc) {
-  const src = nodeOf(state.live.net, arc.src);
-  const dst = nodeOf(state.live.net, arc.dst);
+  if (arcInsideBox(arc)) return;
+  const src = drawnNode(state.live.net, arc.src);
+  const dst = drawnNode(state.live.net, arc.dst);
   if (!src || !dst) return;
   const [x1, y1, x2, y2] = arcEndpoints(src, dst);
   const len = Math.hypot(x2 - x1, y2 - y1);
@@ -387,8 +426,9 @@ function pulseArc(arc) {
 }
 
 function animateTokenAlongArc(arc, tokData, s, onDone) {
-  const src = nodeOf(s.net, arc.src);
-  const dst = nodeOf(s.net, arc.dst);
+  if (arcInsideBox(arc)) return false;
+  const src = drawnNode(s.net, arc.src);
+  const dst = drawnNode(s.net, arc.dst);
   if (!src || !dst) return false;
   const [x1, y1, x2, y2] = arcEndpoints(src, dst);
   const len = Math.hypot(x2 - x1, y2 - y1);
@@ -463,9 +503,14 @@ function _updateArcs(s, act) {
     macroHasActive({ children: macroChildren.get(id) || [] }, act);
 
   s.net.arcs.forEach((a, i) => {
-    const src = nodeOf(s.net, a.src);
-    const dst = nodeOf(s.net, a.dst);
+    const src = drawnNode(s.net, a.src);
+    const dst = drawnNode(s.net, a.dst);
     if (!src || !dst) return;
+    const shown = !arcInsideBox(a);
+    for (const m of [arcsG._lines, arcsG._ageLabels, arcsG._guardLabels]) {
+      if (m.get(i)) showNode(m.get(i), shown);
+    }
+    if (!shown) return;
     const [x1, y1, x2, y2] = arcEndpoints(src, dst);
     const live = act.runningSet.has(a.dst) || act.runningSet.has(a.src)
       || act.enabledSet.has(a.dst)
@@ -526,6 +571,7 @@ function _updatePlaces(s) {
   for (const p of s.net.places) {
     const g = placesG._byId.get(p.id);
     if (!g) continue;
+    showNode(g, !state.view.owner.has(p.id));
     setAttrIfChanged(g, "transform", `translate(${p.layout.x},${p.layout.y})`);
     const toks = markingFor(s, p.id);
     const pendingIds = state.transient.pendingProduced.get(p.id);
@@ -580,6 +626,7 @@ function _updateMerges(s) {
   for (const m of (s.net.merges || [])) {
     const g = mergesG._byId.get(m.id);
     if (!g) continue;
+    showNode(g, !state.view.owner.has(m.id));
     setAttrIfChanged(g, "transform", `translate(${m.layout.x},${m.layout.y})`);
     const toks = mergeMarkingFor(s, m.id);
     const selected = state.selection?.kind === "merge" && state.selection.id === m.id;
@@ -636,6 +683,7 @@ function _updateTransitions(s, act) {
     if (childTids.has(t.id)) continue;
     const g = trG._byId.get(t.id);
     if (!g) continue;
+    showNode(g, !state.view.owner.has(t.id));
     setAttrIfChanged(g, "transform", `translate(${t.layout.x},${t.layout.y})`);
 
     const insts = act.runningByTr.get(t.id) || [];
@@ -732,20 +780,33 @@ function _buildGroups(s) {
       class: "group-hit node",
       "data-id": g.id, "data-kind": "group",
     });
-    const lbl = el("text", { class: "group-label", "data-id": g.id });
-    lbl.textContent = g.label || "";
-    groupsG._byId.set(g.id, { vis, hit, lbl });
-    groupsG.appendChild(vis);
-    groupsG.appendChild(hit);
-    groupsG.appendChild(lbl);
+    // The label opens and closes the group.
+    const lbl = el("text", { class: "group-label", "data-id": g.id, "data-kind": "group-toggle" });
+    const toks = el("g", { class: "group-tokens" });
+    const status = el("text", { class: "group-status" });
+    groupsG._byId.set(g.id, { vis, hit, lbl, toks, status });
+    for (const e of [vis, hit, lbl, toks, status]) groupsG.appendChild(e);
   }
 }
 
-function _updateGroups(s) {
+function _updateGroups(s, act) {
   const groupsG = $("groups");
   for (const g of (s.net.groups || [])) {
-    const { vis, hit, lbl } = groupsG._byId.get(g.id) || {};
+    const { vis, hit, lbl, toks, status } = groupsG._byId.get(g.id) || {};
     if (!hit) continue;
+    const inBox = state.view.owner.has(g.id);        // inside another closed group
+    for (const e of [vis, hit, lbl, toks, status]) showNode(e, !inBox);
+    const closed = !inBox && state.view.boxes.has(g.id);
+    lbl.textContent = `${closed ? "▸" : "▾"} ${g.label || g.id}`;
+    vis.classList.toggle("closed", closed);
+    hit.classList.toggle("closed", closed);
+    clear(toks);
+    status.textContent = "";
+    if (closed) {
+      _updateClosedGroup(s, act, g, { vis, hit, lbl, toks, status });
+      continue;
+    }
+    for (const c of ["has-enabled", "next", "blocked", "running"]) vis.classList.remove(c);
     const bounds = computeGroupBounds(g, s);
     for (const rect of [vis, hit]) {
       if (!rect) continue;
@@ -757,10 +818,56 @@ function _updateGroups(s) {
     vis.classList.toggle("selected",
       state.selection?.kind === "group" && state.selection.id === g.id);
     if (lbl) {
+      setAttrIfChanged(lbl, "text-anchor", "start");
       setAttrIfChanged(lbl, "x", bounds.x + 10);
       setAttrIfChanged(lbl, "y", bounds.y + 18);
     }
   }
+}
+
+// A closed group: one box where its contents would be — its name, the
+// tokens in its own places, and what its moves are doing: the one running,
+// else the pump's next, else one the workflow blocks.
+function _updateClosedGroup(s, act, g, { vis, hit, lbl, toks, status }) {
+  const { x, y } = state.view.boxes.get(g.id).layout;
+  for (const rect of [vis, hit]) {
+    setAttrIfChanged(rect, "x", x - MACRO_W / 2);
+    setAttrIfChanged(rect, "y", y - MACRO_H / 2);
+    setAttrIfChanged(rect, "width", MACRO_W);
+    setAttrIfChanged(rect, "height", MACRO_H);
+  }
+  setAttrIfChanged(lbl, "text-anchor", "middle");
+  setAttrIfChanged(lbl, "x", x);
+  setAttrIfChanged(lbl, "y", y - MACRO_H / 2 + 16);
+
+  const inside = [...state.view.owner].filter(([, gid]) => gid === g.id).map(([id]) => id);
+  const tids = inside.filter(id => nodeOf(s.net, id)?.phases);
+  const label = (tid) => nodeOf(s.net, tid).label;
+  const running = tids.find(tid => act.runningSet.has(tid));
+  const next = tids.find(tid => act.isNext(tid));
+  const blocked = tids.find(tid => act.isBlocked(tid));
+  vis.classList.toggle("has-enabled", tids.some(tid => act.isEnabled(tid)));
+  vis.classList.toggle("running", !!running);
+  vis.classList.toggle("next", !running && !!next);
+  vis.classList.toggle("blocked", !running && !next && !!blocked);
+  if (running) {
+    const inst = act.runningByTr.get(running)[0];
+    status.textContent = `▸ ${label(running)} ${instPhaseLabel(inst)}`;
+  } else if (next) {
+    status.textContent = `next: ${label(next)}`;
+  } else if (blocked) {
+    status.textContent = `blocked: ${label(blocked)}`;
+  }
+  setAttrIfChanged(status, "x", x);
+  setAttrIfChanged(status, "y", y + MACRO_H / 2 - 10);
+
+  // Tokens held inside: one row, as large as the row allows.
+  const held = inside.filter(id => "capacity" in (nodeOf(s.net, id) || {}))
+                     .flatMap(id => markingFor(s, id));
+  const r = 10, stride = 2 * r + 4;
+  held.slice(0, 5).forEach((tok, i, row) => {
+    drawSingleToken(toks, tok, x + (i - (row.length - 1) / 2) * stride, y + 2, r);
+  });
 }
 
 // --------------------------------------------------------------------------- //
@@ -855,6 +962,7 @@ function _updateMacroTransitions(s, act) {
   for (const m of (s.net.macro_transitions || [])) {
     const g = macrosG._byId.get(m.id);
     if (!g) continue;
+    showNode(g, !state.view.owner.has(m.id));
 
     setAttrIfChanged(g, "transform", `translate(${m.layout.x},${m.layout.y})`);
 
@@ -2218,6 +2326,12 @@ async function init() {
       selectNode("merge", id);
     } else if (kind === "macro") {
       selectNode("macro", id);
+    } else if (kind === "group" && state.closed.has(id)) {
+      state.closed.delete(id);                     // open it in place
+      render();
+    } else if (kind === "group-toggle") {
+      if (!state.closed.delete(id)) state.closed.add(id);
+      render();
     } else if (kind === "group") {
       selectNode("group", id);
     }

@@ -352,6 +352,21 @@ body {
 }
 .group-label {
   fill: var(--accent); font-size: 11px; font-weight: 600;
+  cursor: pointer; user-select: none;       /* click: open or close the group */
+}
+/* A closed group: one solid box, lit like a transition by what its moves do. */
+.group-box.closed {
+  fill: var(--bg-card); stroke: var(--muted); stroke-width: 2; stroke-dasharray: none;
+}
+.group-box.closed.has-enabled { stroke: var(--ok); }
+.group-box.closed.next    { stroke: var(--accent); stroke-width: 3.5;
+                            filter: drop-shadow(0 0 5px var(--accent)); }
+.group-box.closed.blocked { stroke: var(--warn); stroke-dasharray: 4 3; }
+.group-box.closed.running { stroke: var(--info); }
+.group-hit.closed { pointer-events: all; cursor: pointer; }
+.group-tokens { pointer-events: none; }
+.group-status {
+  fill: var(--muted); font-size: 9px; text-anchor: middle;
   pointer-events: none; user-select: none;
 }
 
