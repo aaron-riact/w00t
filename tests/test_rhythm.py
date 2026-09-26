@@ -127,7 +127,7 @@ def _timed_run(rhythm, mode, ticks=400):
             best = rhythm.best_moves(engine, enabled) if mode == "throughput" else None
             if best is None:
                 fallbacks += mode == "throughput"
-                enabled = safe.progress(engine, enabled)
+                enabled = safe.fewest_moves(engine, enabled)
             else:
                 enabled = best
         choice = scheduler.choose(enabled)
@@ -149,16 +149,16 @@ def test_steering_by_the_rhythm_delivers_what_the_model_promises(rhythm) -> None
     assert delivered_at == list(range(first, 400, len(loop)))
 
 
-def test_the_rhythm_beats_the_goal_table_and_next_delivery(rhythm) -> None:
+def test_the_rhythm_beats_the_goal_table_and_fewest_moves(rhythm) -> None:
     throughput, _ = _timed_run(rhythm, "throughput")
     goal_table, _ = _timed_run(rhythm, "goal table")
-    next_delivery, _ = _timed_run(rhythm, "next_delivery")
-    assert (len(throughput), len(goal_table), len(next_delivery)) == (9, 8, 6)
+    fewest_moves, _ = _timed_run(rhythm, "fewest_moves")
+    assert (len(throughput), len(goal_table), len(fewest_moves)) == (9, 8, 6)
 
 
 def test_the_rhythm_stands_down_when_supply_runs_out(rhythm) -> None:
     """Its steady state counts on endless supply: with the source empty the
-    plan says nothing, and draining the cell falls to next_delivery."""
+    plan says nothing, and draining the cell falls to fewest_moves."""
     from petri.engine import PetriEngine
     from petri.scenarios import load_scenario
 

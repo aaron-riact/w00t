@@ -231,13 +231,13 @@ A workflow may also say what the pump should prefer among the moves it
 allows, with the goal table lifted (`--no-goals`) — an active goal table
 wins over either:
 
-- `next_delivery` — only moves on a shortest path to the next delivery.
+- `fewest_moves` — only moves on a shortest path to the next delivery.
   Keeps the cell producing, but serially.
 - `throughput` — the move that keeps the cell on its best rhythm, found
   from the workflow's `durations:` (`petri.rhythm`). On torquestation with
   the shipped durations: 9 parts in 400 ticks, against 8 for the
-  hand-written goal table and 6 for `next_delivery`. It is a plan for
-  endless supply: when the source runs out, `next_delivery` drains the cell.
+  hand-written goal table and 6 for `fewest_moves`. It is a plan for
+  endless supply: when the source runs out, `fewest_moves` drains the cell.
   The Workflow panel lists the rhythm move by move; **show** draws the
   cell at that tick, with what is running — the machine cutting while the
   robot works.

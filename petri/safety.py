@@ -59,7 +59,7 @@ WORKFLOW_DIR = Path(__file__).parent / "workflows"
 WORKFLOW_KEYS = {"net", "description", "never", "prefer", "durations"}
 # What a workflow may ask the pump to prefer among the moves it allows.
 PREFERENCES = {
-    "next_delivery",   # the next delivery in the fewest moves
+    "fewest_moves",    # the next delivery in the fewest moves
     "throughput",      # the most parts per tick, by the durations (petri.rhythm)
 }
 
@@ -151,7 +151,7 @@ class SafeSet:
                    for k, ms in self.moves.items() if k not in self.broken}
         self.safe = _can_reach_a_delivering_cycle(allowed, self._delivering)
         # Fewest moves from each safe state to its next delivery, never
-        # leaving the safe set — what `progress` steers by.
+        # leaving the safe set — what `fewest_moves` steers by.
         self.to_delivery = _moves_to_delivery(allowed, self.safe, self._delivering)
 
     # ------------------------------------------------------------------ #
@@ -350,7 +350,7 @@ class SafeSet:
         """The enabled set with every binding into an unsafe state removed."""
         return _keep(enabled, lambda tid, ids: self.verdict(engine, tid, ids) is None)
 
-    def progress(self, engine: PetriEngine,
+    def fewest_moves(self, engine: PetriEngine,
                  allowed: List[EnabledEntry]) -> List[EnabledEntry]:
         """Of the allowed moves, those on a shortest path to the next delivery.
 

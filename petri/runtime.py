@@ -367,7 +367,7 @@ class Session:
             if best is not None:
                 return best
         # No timed plan, or it cannot say from here: steer by moves.
-        return self.safety.progress(self.engine, allowed)
+        return self.safety.fewest_moves(self.engine, allowed)
 
     def held(self) -> Dict[str, str]:
         """Enabled transitions the workflow holds back, and why."""

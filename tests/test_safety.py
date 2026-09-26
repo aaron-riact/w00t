@@ -41,7 +41,7 @@ def _run(safe: SafeSet, seed: int, *, filtered: bool, steps: int = 300,
         if filtered:
             enabled = safe.filter(engine, enabled)
         if prefer:
-            enabled = safe.progress(engine, enabled)
+            enabled = safe.fewest_moves(engine, enabled)
         choice = scheduler.choose(enabled)
         if choice is not None:
             engine.fire(choice[0].id, [tok.id for tok in choice[1]])
