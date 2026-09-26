@@ -2056,6 +2056,16 @@ function renderMeta(s) {
     : "Active goal from the decision table — click to turn goal gating off";
   $("scenarioPicker").value = s.scenario;
   $("scheduler").value = s.scheduler;
+  // When a plan or a preference picks the live cell's move (next.by names
+  // it), the scheduler only chooses among moves rated the same: a tie-break.
+  const sched = $("scheduler");
+  const next = state.live?.next;
+  const tieBreak = !!next && ![...sched.options].some(o => o.value === next.by);
+  $("schedLabel").textContent = tieBreak ? "Tie-break" : "Scheduler";
+  sched.parentElement.title = tieBreak
+    ? `The ${next.by === "plan" ? "plan" : "workflow's preference"} picks each move; `
+      + "this only chooses among moves it rates the same."
+    : "Picks which of the allowed moves starts next.";
   const max = Math.max(0, s.event_count || 0);
   const scrub = $("scrub");
   scrub.max = max;

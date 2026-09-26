@@ -30,11 +30,11 @@
       </div>
       <button id="btnReset" class="btn ghost" title="Start the scenario again from its first state">Reset</button>
       <label class="sched">
-        Scheduler
+        <span id="schedLabel">Scheduler</span>
         <select id="scheduler">
-          <option value="round_robin">round-robin</option>
-          <option value="first">first-available</option>
-          <option value="random">random</option>
+          <option value="round_robin" title="Takes turns among the moves">round-robin</option>
+          <option value="first" title="Takes the first move listed">first-available</option>
+          <option value="random" title="Picks a move at random">random</option>
         </select>
       </label>
       <button id="toggleResources" class="btn small" title="Show resources, hide returns">res</button>
