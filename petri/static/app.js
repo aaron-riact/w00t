@@ -1318,6 +1318,7 @@ function clipRect(ux, uy, w, h) {
 // --------------------------------------------------------------------------- //
 
 function renderSidebar(s) {
+  renderCell(s);
   renderWorld(s);
   renderDevices(s);
   renderResources(s);
@@ -1627,6 +1628,20 @@ function safetyHtml(r, s) {
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
     + (blocked.length ? `<h4>Blocked moves</h4><ul class="safety-list">${blocked.join("")}</ul>` : "")
     + (r.batch ? batchHtml(r.batch, row, name) : "");
+}
+
+// What this cell is: the scenario's description, its first paragraph
+// shown and the rest a click away. Set once per scenario.
+function renderCell(s) {
+  const panel = $("cellPanel");
+  if (panel.dataset.scenario === s.scenario) return;
+  panel.dataset.scenario = s.scenario;
+  const [first, ...rest] = (s.net.description || "").trim().split(/\n\s*\n/);
+  panel.classList.toggle("hidden", !first);
+  $("cellName").textContent = s.net.name || s.scenario;
+  $("cellSummary").textContent = (first || "").replace(/\s+/g, " ");
+  $("cellMore").innerHTML = rest.map(p => `<p>${escapeHTML(p.replace(/\s+/g, " "))}</p>`).join("");
+  $("cellAbout").classList.toggle("single", !rest.length);
 }
 
 function renderWorld(s) {

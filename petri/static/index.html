@@ -97,6 +97,13 @@
     </section>
 
     <aside class="side">
+      <section class="panel cell hidden" id="cellPanel">
+        <h3 id="cellName">Cell</h3>
+        <details id="cellAbout">
+          <summary id="cellSummary" class="small"></summary>
+          <div id="cellMore" class="small"></div>
+        </details>
+      </section>
       <section class="panel world hidden" id="worldPanel">
         <h3>World</h3>
         <div id="worldBody"></div>
@@ -114,13 +121,13 @@
         <div id="nextLine" class="next-line small hidden"></div>
         <ul id="transitionList" class="firelist"></ul>
       </section>
-      <section class="panel safety hidden" id="safetyPanel">
-        <h3>Workflow <span class="muted small" id="safetyName"></span></h3>
-        <div id="safetyBody"></div>
-      </section>
       <section class="panel details">
         <h3 id="detailsTitle">Details</h3>
         <div id="detailsBody" class="muted">Click a place, transition or resource.</div>
+      </section>
+      <section class="panel safety hidden" id="safetyPanel">
+        <h3>Workflow <span class="muted small" id="safetyName"></span></h3>
+        <div id="safetyBody"></div>
       </section>
       <section class="panel events">
         <h3>Events <span class="muted small" id="eventCount"></span></h3>

@@ -612,3 +612,13 @@ body {
 .need.met     { color: var(--ok); }
 .need.unmet   { color: var(--danger); }
 .need.unknown { color: var(--muted); }
+
+/* The cell's description: its first paragraph, the rest behind a click. */
+#cellPanel.hidden { display: none; }
+#cellPanel h3 { text-transform: none; letter-spacing: .02em; font-size: 13px; color: var(--text); }
+#cellAbout summary { color: var(--muted); line-height: 1.4; cursor: pointer; }
+#cellAbout summary::after { content: " more"; color: var(--accent); }
+#cellAbout[open] summary::after { content: " less"; }
+#cellAbout.single summary { cursor: default; list-style: none; }
+#cellAbout.single summary::after { content: none; }
+#cellMore p { margin: 6px 0 0; line-height: 1.4; color: var(--muted); }
