@@ -50,6 +50,11 @@ Action = Optional[Tuple[str, Tuple[Hashable, ...]]]  # (transition, consumed sha
 TimedKey = Tuple[Key, Tuple[Hashable, ...]]
 Step = Tuple[Action, TimedKey, int]                  # (action, next state, parts delivered)
 
+# Up to this many parts left in the source, the pump follows the exact
+# fastest finish; beyond it, the steady rhythm, which the finish converges
+# to anyway — and whose tables do not grow with the batch.
+BATCH_HORIZON = 50
+
 
 def _howard(steps: Dict[TimedKey, List[Step]]) -> Tuple[
         Dict[TimedKey, Fraction], Dict[TimedKey, Fraction], Dict[TimedKey, int]]:
@@ -275,6 +280,26 @@ class Rhythm:
             elif self._table(left).get(k2) == d - 1:
                 best.add(action)
         return best
+
+    def batch_moves(self, engine: PetriEngine,
+                    allowed: List[EnabledEntry]) -> Optional[List[EnabledEntry]]:
+        """Of the allowed moves, those on a fastest finish of the batch — the
+        parts in the cell and those left in the source; [] when waiting is as
+        fast. None when the cell stands somewhere the search never reached,
+        or no fastest move is possible right now."""
+        left = len(engine.net.places[self.safe.source].tokens)
+        best = self._finishing_steps(self.live_key(engine), left)
+        if not best:
+            return None
+        if None in best:
+            return []
+        out = []
+        for t, bindings in allowed:
+            kept = [(c, x) for c, x in bindings
+                    if (t.id, tuple(_shape(tok) for tok in c)) in best]
+            if kept:
+                out.append((t, kept))
+        return out or None
 
     def batch(self, parts: int) -> List[Tuple[TimedKey, Step]]:
         """The fastest schedule for a batch of `parts` from the start: each

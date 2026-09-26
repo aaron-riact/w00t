@@ -106,11 +106,14 @@ def _pump(workflow, steps=600):
     return asyncio.run(run()).engine
 
 
-def test_with_the_workflow_every_part_is_made_and_the_pump_rests() -> None:
+def test_with_the_workflow_every_part_is_made_in_the_fastest_time() -> None:
+    """The pump follows the batch plan to the last part: it rests at the
+    fastest finish there is — 132 ticks, where the steady rhythm with a
+    greedy finish took 138."""
     engine = _pump("flip_cell_interlocks")
     assert [t.data["state"] for t in engine.net.places["output"].tokens] == ["done"] * 4
     assert len(engine.net.places["catcher"].tokens) == 4
-    assert engine.clock < 600                      # idle once supply ran out
+    assert engine.clock == 132
 
 
 def test_without_the_rules_round_robin_drives_into_the_closed_door(safe) -> None:

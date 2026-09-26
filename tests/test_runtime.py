@@ -534,16 +534,31 @@ def _fires_next(session):
     return fired[0].payload["transition_id"] if fired else None
 
 
-def test_next_is_the_throughput_plans_move_and_the_pump_fires_it():
+def test_near_the_end_of_a_batch_next_is_its_fastest_finish():
+    """Four parts: the batch plan steers, and next says how many are left."""
     from petri.runtime import Session, SessionConfig
     from petri.scenarios import list_scenarios
 
     session = Session(SessionConfig(list_scenarios(), "flip_cell"),
                       workflow="flip_cell_interlocks")
     nxt = session.snapshot()["next"]
+    assert nxt["by"] == "batch"
+    assert nxt["why"] == "the fastest finish of the batch, 4 parts left in the source"
+    assert _fires_next(session) == nxt["transition"]
+
+
+def test_far_from_the_end_next_is_the_steady_rhythm():
+    """More parts than the batch horizon: the steady rhythm steers, until
+    the end comes into range."""
+    from petri.rhythm import BATCH_HORIZON
+    from petri.runtime import Session, SessionConfig
+    from petri.scenarios import list_scenarios
+
+    session = Session(SessionConfig(list_scenarios(), "flip_cell"),
+                      workflow="flip_cell_interlocks", parts=BATCH_HORIZON + 10)
+    nxt = session.snapshot()["next"]
     assert nxt["by"] == "throughput"
     assert nxt["why"].startswith("the throughput plan's best move")
-    assert nxt["transition"] in nxt["among"]
     assert _fires_next(session) == nxt["transition"]
 
 

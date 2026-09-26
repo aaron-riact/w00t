@@ -23,7 +23,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .layout import LAYOUT_DIR, load_layout
-from .rhythm import Rhythm
+from .rhythm import BATCH_HORIZON, Rhythm
 from .safety import SafeSet, list_workflows, load_workflow
 from .scenarios import load_scenario, override_source_parts
 from .scheduler import EnabledEntry, FirstAvailable, RandomChoice, RoundRobin, Scheduler
@@ -371,10 +371,17 @@ class Session:
         if self.engine.net.goals and not self.engine.goal_override:
             return allowed, None
         if self.rhythm is not None:
+            # Near the end of a batch, its exact fastest finish; before that,
+            # the steady rhythm the finish converges to.
+            left = len(self.engine.net.places[self.safety.source].tokens)
+            if left <= BATCH_HORIZON:
+                finish = self.rhythm.batch_moves(self.engine, allowed)
+                if finish is not None:
+                    return finish, "batch"
             best = self.rhythm.best_moves(self.engine, allowed)
             if best is not None:
                 return best, "throughput"
-            # It cannot say from here: steer by moves.
+            # Neither plan can say from here: steer by moves.
             return self.safety.fewest_moves(self.engine, allowed), "fewest_moves_standing_in"
         return self.safety.fewest_moves(self.engine, allowed), "fewest_moves"
 
@@ -391,11 +398,16 @@ class Session:
         among = [t.id for t, _ in entries]
         pick = self.scheduler.peek(entries)
         picker = SCHEDULER_NAMES[self.scheduler_name]
+        left = (len(self.engine.net.places[self.safety.source].tokens)
+                if self.safety is not None else 0)
         preference = {
+            "batch": f"the fastest finish of the batch, {left} part{'s' * (left != 1)} "
+                     f"left in the source",
             "throughput": "the throughput plan's best move",
             "fewest_moves": "on the shortest path to the next delivery",
             "fewest_moves_standing_in": "on the shortest path to the next delivery — "
-                                        "the throughput plan does not apply here",
+                                        "neither the batch plan nor the rhythm "
+                                        "knows where the cell stands",
         }
         running = any(i.state is InstanceState.RUNNING for i in self.engine.instances.values())
         if not among:
