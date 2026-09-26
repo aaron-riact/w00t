@@ -1439,7 +1439,10 @@ function safetyHtml(r, s) {
     + (example ? ` <button class="btn small ghost" data-show="${kind}" data-index="${i}">show</button>` : "")
     + `</li>`;
   const rules = r.rules.map((x, i) =>
-    row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example));
+    row("rules", i, `never <code>${escapeHTML(x.rule)}</code>`, `removes ${x.removes}`, x.example))
+    .concat((r.bans || []).map((x, i) =>
+      row("bans", i, `never fire ${name(x.transition)} when <code>${escapeHTML(x.when)}</code>`,
+          `bans it in ${x.states}`, x.example)));
   const blocked = r.blocked.map((x, i) =>
     row("blocked", i, `${name(x.transition)} ${escapeHTML(x.reason)}`, `in ${x.states}`, x.example));
   const rhythm = r.rhythm ? r.rhythm.cycle.map((x, i) =>
@@ -1448,7 +1451,7 @@ function safetyHtml(r, s) {
     ? `${r.rhythm.parts} part${r.rhythm.parts === 1 ? "" : "s"} every ${r.rhythm.ticks} ticks,`
       + ` after ${r.rhythm.lead_in} ticks of lead-in` : "";
   return `<div class="muted small">${r.states} states · ${r.doomed_by_physics} doomed by the physics`
-    + (r.rules.length ? ` · ${r.stranded} only by the rules` : "")
+    + (r.rules.length || (r.bans || []).length ? ` · ${r.stranded} only by the rules` : "")
     + (r.prefer ? ` · prefers ${escapeHTML(r.prefer)}` : "") + `</div>`
     + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
