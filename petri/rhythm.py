@@ -332,7 +332,7 @@ class Rhythm:
                 if self._projected_key(engine) not in self.safe.safe:
                     continue          # the filter would refuse it at runtime
             engine.tick()
-            delivered = sum(len(self._net.places[s].tokens) for s in self.safe.sinks)
+            delivered = sum(len(self._net.places[s].tokens) for s in self.safe.delivers)
             out.append((action, self._capture(engine), delivered))
         return out
 

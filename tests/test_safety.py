@@ -375,3 +375,24 @@ def test_durations_are_checked_against_the_net(change, message) -> None:
     durations = {k: v for k, v in durations.items() if v is not None}
     with pytest.raises(ValueError, match=message):
         SafeSet(TORQUESTATION, durations=durations)
+
+
+def test_deliver_names_the_sinks_that_count(tmp_path) -> None:
+    """A cell with a scrap bin: offcuts land in a sink too, and must not
+    count as delivered parts."""
+    net = tmp_path / "scrap.yaml"
+    net.write_text(
+        "places: {source: {}, work: {capacity: 1}, output: {}, scrap: {}}\n"
+        "transitions:\n"
+        "  cut: {consume: [{place: source, bind: p}],\n"
+        "        produce: [{place: work, ref: p}, {place: scrap, pack: [], kind: offcut}]}\n"
+        "  out: {consume: [{place: work, bind: p}], produce: [{place: output, ref: p}]}\n"
+        "marking: {source: [{label: P1}]}\n")
+    everything = SafeSet(net)
+    parts_only = SafeSet(net, deliver=["output"])
+    assert everything.delivers == {"output", "scrap"}
+    assert parts_only.delivers == {"output"}
+    # Cutting drops an offcut in the scrap bin: a delivery only by default.
+    assert len(everything._delivering) > len(parts_only._delivering)
+    with pytest.raises(ValueError, match=r"not sinks: \['work'\]"):
+        SafeSet(net, deliver=["work"])

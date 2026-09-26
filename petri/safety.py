@@ -56,7 +56,7 @@ Move = Tuple[str, Key]          # (transition id, the state it leads to)
 # Workflows live apart from nets: a workflow names the net it trims, so no
 # scenario file changes and nothing that runs a scenario ever reads one.
 WORKFLOW_DIR = Path(__file__).parent / "workflows"
-WORKFLOW_KEYS = {"net", "description", "never", "prefer", "durations"}
+WORKFLOW_KEYS = {"net", "description", "never", "prefer", "durations", "deliver"}
 # What a workflow may ask the pump to prefer among the moves it allows.
 PREFERENCES = {
     "fewest_moves",    # the next delivery in the fewest moves
@@ -93,7 +93,8 @@ class SafeSet:
 
     def __init__(self, path: Path, *, source: str = "source",
                  never: Sequence[str] = (), prefer: Optional[str] = None,
-                 durations: Optional[Mapping[str, int]] = None) -> None:
+                 durations: Optional[Mapping[str, int]] = None,
+                 deliver: Optional[Sequence[str]] = None) -> None:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
         self.prefer = prefer
@@ -119,6 +120,13 @@ class SafeSet:
             if merge.id in consumed:
                 consumed.update(merge.inputs)
         self.sinks = frozenset(net.places) - consumed
+        # The sinks a finished part lands in. Every sink by default; a cell
+        # with a scrap bin names its output, or offcuts count as deliveries.
+        unknown = sorted(set(deliver or ()) - self.sinks)
+        if unknown:
+            raise ValueError(f"deliver names places that are not sinks: {unknown} "
+                             f"(sinks: {sorted(self.sinks)})")
+        self.delivers = frozenset(deliver) if deliver else self.sinks
         # One scratch engine, cleared and refilled for every state tried: the
         # net never changes, so neither need its validated conditions.
         self._engine = PetriEngine(self._net, history=False)
@@ -202,7 +210,7 @@ class SafeSet:
         for tid, token_ids in choices:
             self._load(marking).fire(tid, token_ids)
             after = self._marking()
-            out.append((tid, after, any(after[s] for s in self.sinks)))
+            out.append((tid, after, any(after[s] for s in self.delivers)))
         return out
 
     def _explore(self, start: Marking) -> Tuple[
@@ -327,7 +335,7 @@ class SafeSet:
         except RuntimeError:
             return None
         after = self._marking()
-        return self.key(after), any(after[s] for s in self.sinks)
+        return self.key(after), any(after[s] for s in self.delivers)
 
     def verdict(self, engine: PetriEngine, transition_id: str,
                 token_ids: Sequence[str]) -> Optional[str]:
@@ -470,7 +478,8 @@ def load_workflow(path: Path) -> SafeSet:
         raise ValueError(f"{path.name}: net {raw.get('net')!r} is not a scenario "
                          f"(known: {sorted(scenarios)})")
     return SafeSet(scenarios[raw["net"]], never=[str(r) for r in raw.get("never") or []],
-                   prefer=raw.get("prefer"), durations=raw.get("durations"))
+                   prefer=raw.get("prefer"), durations=raw.get("durations"),
+                   deliver=raw.get("deliver"))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
