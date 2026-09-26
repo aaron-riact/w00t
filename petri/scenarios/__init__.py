@@ -235,18 +235,18 @@ def _expand_subnets(raw: Mapping[str, Any], subnet_dir: Path) -> Dict[str, Any]:
             children.append(new)
             return new
 
-        def moved(node: Mapping[str, Any]) -> Dict[str, Any]:
+        def moved(node: Mapping[str, Any], nid: str) -> Dict[str, Any]:
             node = dict(node or {})
             node["x"] = float(node.get("x", 0)) + dx
             node["y"] = float(node.get("y", 0)) + dy
-            if "label" in node:      # two instances, one template: say whose it is
-                node["label"] = f"{node['label']} ({inst})"
+            # Two instances, one template: every node says whose it is.
+            node["label"] = f"{_label(node, nid)} ({inst})"
             return node
 
         for pid, pspec in (tpl.get("places") or {}).items():
-            places[fresh(pid)] = moved(pspec)
+            places[fresh(pid)] = moved(pspec, pid)
         for tid, tspec in (tpl.get("transitions") or {}).items():
-            t = moved(tspec)
+            t = moved(tspec, tid)
             for side in ("consume", "produce"):
                 t[side] = [{**arc, "place": place_of(str(arc["place"]), f"transition {tid!r}")}
                            for arc in (tspec or {}).get(side, [])]

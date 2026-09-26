@@ -62,6 +62,7 @@ places:
   second.gate:   {label: "gate (second)",       x: 300, y: 180}
 transitions:
   first.take:
+    label: "take (first)"
     x: 40
     y: 100
     condition: "!first.buffer"
@@ -69,11 +70,13 @@ transitions:
     produce: [{place: first.buffer, ref: p}, {place: first.gate, ref: g, is_return: true}]
     phases: [{name: take, duration: 2}]
   first.give:
+    label: "give (first)"
     x: 160
     y: 100
     consume: [{place: first.buffer, bind: p}]
     produce: [{place: middle, ref: p}]
   second.take:
+    label: "take (second)"
     x: 240
     y: 100
     condition: "!second.buffer"
@@ -81,6 +84,7 @@ transitions:
     produce: [{place: second.buffer, ref: p}, {place: second.gate, ref: g, is_return: true}]
     phases: [{name: take, duration: 2}]
   second.give:
+    label: "give (second)"
     x: 360
     y: 100
     consume: [{place: second.buffer, bind: p}]
@@ -129,13 +133,13 @@ def test_an_instance_group_names_its_subnet(scenarios) -> None:
     assert plain and all("subnet" not in g for g in plain)   # a hand-drawn group stays open
 
 
-def test_a_labelled_node_says_which_instance_it_belongs_to(scenarios) -> None:
+def test_every_node_says_which_instance_it_belongs_to(scenarios) -> None:
     """Both legs' buffers are "in transit"; in a list of moves or places,
     only the instance tells them apart."""
     net = load_scenario(scenarios / "line.yaml")
     assert net.places["first.buffer"].label == "in transit (first)"
     assert net.places["second.buffer"].label == "in transit (second)"
-    assert net.transitions["first.take"].label == "first.take"   # unlabelled: its id already says
+    assert net.transitions["first.take"].label == "take (first)"    # unlabelled: its id
 
 
 def test_and_it_runs_the_same(scenarios) -> None:
