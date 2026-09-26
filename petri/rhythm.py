@@ -365,6 +365,36 @@ class Rhythm:
             k = step[1]
         return path[:seen[k]], path[seen[k]:], k
 
+    def batch_summary(self, parts: int) -> Dict[str, object]:
+        """A batch's fastest schedule as data: its sections — lead-in, loop
+        with its repeats, lead-out — each move with a frame of the cell as it
+        stands at that tick."""
+        sections = []
+        for name, steps, repeats in self.batch_sections(parts):
+            rows = []
+            for tick, k, (action, _, delivered) in steps:
+                if action is None and not delivered:
+                    continue
+                what = self._net.transitions[action[0]].label if action else "part delivered"
+                frame = self.frame(k)
+                frame["description"] = f"tick {tick}: {what} — {frame['description']}"
+                rows.append({"tick": tick, "move": action[0] if action else None,
+                             "delivered": delivered, "example": frame})
+            sections.append({"name": name, "repeats": repeats, "ticks": len(steps), "steps": rows})
+        return {"parts": parts, "ticks": self.finish_ticks(self.start, parts), "sections": sections}
+
+    def batch_report(self, parts: int) -> str:
+        lines = [f"a batch of {parts}: {self.finish_ticks(self.start, parts)} ticks, "
+                 f"the fastest finish"]
+        for name, steps, repeats in self.batch_sections(parts):
+            lines.append(f"  {name}: {len(steps)} ticks" + (f" x {repeats}" if repeats > 1 else ""))
+            for tick, _, (action, _, delivered) in steps:
+                if action is not None:
+                    lines.append(f"    +{tick:<4} {action[0]}")
+                if delivered:
+                    lines.append(f"    +{tick:<4} {'part' if delivered == 1 else f'{delivered} parts'} delivered")
+        return "\n".join(lines)
+
     def summary(self) -> Dict[str, object]:
         """The rhythm as data: its rate, and each move of one cycle with a
         frame of the cell as it stands at that tick — running instances too."""

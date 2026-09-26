@@ -276,3 +276,31 @@ def test_a_batch_splits_into_lead_in_loop_and_lead_out(rhythm) -> None:
 def test_a_short_batch_has_no_loop_to_show(rhythm) -> None:
     ((name, steps, repeats),) = rhythm.batch_sections(4)
     assert (name, repeats, len(steps)) == ("whole batch", 1, 132)
+
+
+def test_the_batch_summary_shows_each_section_move_by_move(rhythm) -> None:
+    summary = rhythm.batch_summary(12)
+    assert (summary["parts"], summary["ticks"]) == (12, 380)
+    assert [(s["name"], s["ticks"], s["repeats"]) for s in summary["sections"]] == [
+        ("lead-in", 18, 1), ("loop", 62, 5), ("lead-out", 52, 1)]
+    first = summary["sections"][0]["steps"][0]
+    assert (first["tick"], first["move"]) == (0, "pick")
+    assert first["example"]["description"].startswith("tick 0: pick raw part — ")
+
+
+def test_the_report_and_the_api_carry_the_batch() -> None:
+    import io
+    from contextlib import redirect_stdout
+    from fastapi.testclient import TestClient
+    from petri.safety import main
+    from petri.server import create_app
+
+    out = io.StringIO()
+    with redirect_stdout(out):
+        main(["flip_cell_interlocks"])
+    assert "a batch of 4: 132 ticks, the fastest finish" in out.getvalue()
+    with TestClient(create_app(scenario="flip_cell", workflow="flip_cell_interlocks",
+                               parts=12)) as c:
+        batch = c.get("/api/safety").json()["batch"]
+    assert (batch["parts"], batch["ticks"]) == (12, 380)
+    assert [s["name"] for s in batch["sections"]] == ["lead-in", "loop", "lead-out"]

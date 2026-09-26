@@ -562,8 +562,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             else SafeSet(scenarios[name]))
     print(safe.report())
     if safe.ticks is not None:
-        from .rhythm import Rhythm        # rhythm builds on this module
-        print(Rhythm(safe).report())
+        from .rhythm import BATCH_HORIZON, Rhythm   # rhythm builds on this module
+        rhythm = Rhythm(safe)
+        print(rhythm.report())
+        stock = len(load_scenario(safe.path).places[safe.source].tokens)
+        if 0 < stock <= BATCH_HORIZON:
+            print(rhythm.batch_report(stock))
 
 
 def _moves_to_delivery(

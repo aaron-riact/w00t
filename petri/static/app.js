@@ -1419,6 +1419,20 @@ function renderSafety(s) {
   });
 }
 
+// The batch the cell started with, fastest schedule first to last: the
+// lead-in, the loop that repeats (shown once, with how often), the lead-out.
+function batchHtml(b, row, name) {
+  const title = (sec) => sec.name === "loop"
+    ? `loop · ${sec.ticks} ticks × ${sec.repeats}` : `${sec.name} · ${sec.ticks} ticks`;
+  return `<h4>Batch of ${b.parts} — ${b.ticks} ticks, the fastest finish</h4>`
+    + b.sections.map((sec, si) =>
+        `<div class="batch-section">${escapeHTML(title(sec))}</div><ul class="safety-list">`
+        + sec.steps.map((x, i) =>
+            row("batch", `${si}:${i}`, `+${x.tick} ${x.move ? name(x.move) : "<b>part delivered</b>"}`,
+                "", x.example)).join("")
+        + `</ul>`).join("");
+}
+
 function workflowsHintHtml(scenario, names) {
   const items = names.map(n =>
     `<li><code>--workflow ${escapeHTML(n)}</code></li>`).join("");
@@ -1456,7 +1470,8 @@ function safetyHtml(r, s) {
     + (r.start_can_produce ? "" : `<div class="device-error">The start cannot keep producing under these rules.</div>`)
     + (rules.length ? `<h4>Rules</h4><ul class="safety-list">${rules.join("")}</ul>` : "")
     + (blocked.length ? `<h4>Blocked moves</h4><ul class="safety-list">${blocked.join("")}</ul>` : "")
-    + (rhythm.length ? `<h4>Best rhythm — ${rate}</h4><ul class="safety-list">${rhythm.join("")}</ul>` : "");
+    + (rhythm.length ? `<h4>Best rhythm — ${rate}</h4><ul class="safety-list">${rhythm.join("")}</ul>` : "")
+    + (r.batch ? batchHtml(r.batch, row, name) : "");
 }
 
 function renderWorld(s) {
@@ -2213,8 +2228,14 @@ async function init() {
     const btn = ev.target.closest("[data-show]");
     const summary = state.safety?.summary;
     if (!btn || !summary) return;
-    const list = btn.dataset.show === "rhythm" ? summary.rhythm.cycle : summary[btn.dataset.show];
-    const entry = list[Number(btn.dataset.index)];
+    let entry;
+    if (btn.dataset.show === "batch") {
+      const [si, i] = btn.dataset.index.split(":").map(Number);
+      entry = summary.batch.sections[si].steps[i];
+    } else {
+      const list = btn.dataset.show === "rhythm" ? summary.rhythm.cycle : summary[btn.dataset.show];
+      entry = list[Number(btn.dataset.index)];
+    }
     state.example = {
       frame: entry.example,
       title: entry.example.description,

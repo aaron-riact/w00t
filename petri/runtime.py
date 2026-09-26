@@ -301,6 +301,9 @@ class Session:
             raise UnknownScenario(f"unknown scenario: {scenario_id}")
         net = load_scenario(self.config.scenarios[scenario_id])
         override_source_parts(net, self.parts)
+        # The batch this engine starts with: what the batch plan is shown for.
+        source = self.safety.source if self.safety is not None else "source"
+        self.batch_size = len(net.places[source].tokens) if source in net.places else 0
         layouts = load_layout(scenario_id)
         if layouts:
             net = net.with_layout(layouts)
