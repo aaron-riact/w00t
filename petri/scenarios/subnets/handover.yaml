@@ -20,10 +20,10 @@ description: |
     in_holder     the part in the holder, released
 ports: [in_gripper, gripper_free, arm, holder_open, in_holder]
 places:
-  both: {label: "gripped and held", x: 0, y: 0}
+  both: {label: "gripped + held", x: 0, y: 0}
 transitions:
   insert:
-    label: "insert into holder"
+    label: "insert"
     x: -90
     y: -60
     condition: "!in_holder, !both"             # the holder is empty
@@ -37,7 +37,7 @@ transitions:
       - {place: arm,         ref: arm, is_return: true}
       - {place: holder_open, ref: holder, is_return: true}
   release:
-    label: "release gripper"
+    label: "release"
     x: 90
     y: -60
     phases: [{name: release, duration: 1}]
@@ -49,7 +49,7 @@ transitions:
       - {place: gripper_free, ref: gripper, is_return: true}
       - {place: arm,          ref: arm, is_return: true}
   grip:
-    label: "grip in holder"
+    label: "grip"
     x: 90
     y: 60
     phases: [{name: grip, duration: 1}]
@@ -61,7 +61,7 @@ transitions:
       - {place: both, pack: [gripper, part]}
       - {place: arm,  ref: arm, is_return: true}
   withdraw:
-    label: "withdraw from holder"
+    label: "withdraw"
     x: -90
     y: 60
     phases: [{name: withdraw, duration: 1}]
