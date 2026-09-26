@@ -19,7 +19,7 @@ import uuid
 from abc import ABC
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .engine import InstanceState, PetriEngine, TransitionInstance
 from .layout import LAYOUT_DIR, load_layout
@@ -42,6 +42,9 @@ SCHEDULERS: Dict[str, type[Scheduler]] = {
     "random": RandomChoice,
     "round_robin": RoundRobin,
 }
+# How each scheduler is named where a person reads why a move comes next.
+SCHEDULER_NAMES = {"first": "first available", "random": "random choice",
+                   "round_robin": "round robin"}
 
 
 class UnknownScenario(LookupError):
@@ -357,17 +360,63 @@ class Session:
         allowed move next — and an active goal table is the author's
         explicit answer, so it wins: the preference applies only where the
         net has no goal table or it is lifted."""
+        return self._schedule()[0]
+
+    def _schedule(self) -> Tuple[List[EnabledEntry], Optional[str]]:
+        """scheduled(), and which preference narrowed it — the one decision
+        the pump acts on and the UI explains, so the two cannot differ."""
         allowed = self.allowed()
         if self.safety is None or self.safety.prefer is None:
-            return allowed
+            return allowed, None
         if self.engine.net.goals and not self.engine.goal_override:
-            return allowed
+            return allowed, None
         if self.rhythm is not None:
             best = self.rhythm.best_moves(self.engine, allowed)
             if best is not None:
-                return best
-        # No timed plan, or it cannot say from here: steer by moves.
-        return self.safety.fewest_moves(self.engine, allowed)
+                return best, "throughput"
+            # It cannot say from here: steer by moves.
+            return self.safety.fewest_moves(self.engine, allowed), "fewest_moves_standing_in"
+        return self.safety.fewest_moves(self.engine, allowed), "fewest_moves"
+
+    def next_move(self) -> Dict[str, Any]:
+        """What the pump's next step would fire, and what decided it.
+
+        `transition` is the move, or None when it cannot be known ahead (the
+        random scheduler) or nothing will fire; `among` is what the scheduler
+        chooses from; `by` names the mechanism that settled it; `why` says so
+        in a sentence. The chain it reports is the pump's own: the goal table
+        decides what is enabled, the workflow blocks, a preference narrows,
+        the scheduler picks."""
+        entries, narrowed = self._schedule()
+        among = [t.id for t, _ in entries]
+        pick = self.scheduler.peek(entries)
+        picker = SCHEDULER_NAMES[self.scheduler_name]
+        preference = {
+            "throughput": "the throughput plan's best move",
+            "fewest_moves": "on the shortest path to the next delivery",
+            "fewest_moves_standing_in": "on the shortest path to the next delivery — "
+                                        "the throughput plan does not apply here",
+        }
+        running = any(i.state is InstanceState.RUNNING for i in self.engine.instances.values())
+        if not among:
+            by = narrowed or self.scheduler_name
+            why = ("waits for what is running to land" if running
+                   else "nothing can fire — the pump rests")
+            if narrowed == "throughput" and running:
+                why = "the throughput plan waits for what is running to land"
+        elif narrowed is not None:
+            by = narrowed
+            why = preference[narrowed]
+            if len(among) > 1:
+                why += f"; {picker} picks among {len(among)} equally good moves"
+        else:
+            by = self.scheduler_name
+            why = (f"random choice: any of {len(among)} allowed moves" if pick is None
+                   else f"{picker}'s pick among {len(among)} allowed move{'s' * (len(among) > 1)}")
+        if self.engine.net.goals and not self.engine.goal_override:
+            why += f"; the goal table (goal {self.engine.goal}) decides what is enabled"
+        return {"transition": pick[0].id if pick else None, "among": among,
+                "by": by, "why": why}
 
     def blocked(self) -> Dict[str, str]:
         """Enabled transitions the workflow holds back, and why."""
@@ -456,6 +505,7 @@ class Session:
         s["tick_ms"] = self.tick_ms
         s["workflow"] = self.workflow if self.safety is not None else None
         s["blocked"] = self.blocked()
+        s["next"] = self.next_move()
         for inst in s.get("instances", []):
             if inst.get("phase_command"):
                 prog = self.device_monitor.progress(inst["id"])

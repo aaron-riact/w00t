@@ -3055,3 +3055,18 @@ def test_part_states_follow_the_nets_state_tables() -> None:
     assert load_scenario(list_scenarios()["machine_tending"]).part_states() == []
     net = load_scenario(list_scenarios()["torquestation_goals"])
     assert net.to_dict()["part_states"] == ["raw", "semi", "done"]
+
+
+def test_peek_says_what_choose_will_pick_without_moving_on() -> None:
+    f = _one_step_net(src_tokens=1)
+    f.place("other")
+    f.transition("two", consume=[consume("other", "y")], produce=[emit("dst", "y")])
+    f.net.places["other"].add(Token())
+    eng = PetriEngine(f.build())
+    enabled = eng.enabled_transitions()
+    rr = RoundRobin()
+    assert rr.peek(enabled)[0].id == rr.peek(enabled)[0].id == "work"   # peeking moves nothing
+    assert rr.choose(enabled)[0].id == "work"
+    assert rr.peek(enabled)[0].id == rr.choose(enabled)[0].id == "two"
+    assert FirstAvailable().peek(enabled)[0].id == "work"
+    assert RandomChoice(0).peek(enabled) is None                           # cannot be known ahead

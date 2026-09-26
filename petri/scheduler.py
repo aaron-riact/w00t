@@ -19,10 +19,16 @@ Choice = Tuple[Transition, List[Token]]
 
 
 class Scheduler:
-    """Base class. `choose` returns one (transition, consumed) pair, or None."""
+    """Base class. `choose` returns one (transition, consumed) pair, or None.
+
+    `peek` says what `choose` would return now, without moving any state a
+    choice moves — or None where that cannot be known ahead (random)."""
 
     def choose(self, enabled: List[EnabledEntry]) -> Optional[Choice]:
         raise NotImplementedError
+
+    def peek(self, enabled: List[EnabledEntry]) -> Optional[Choice]:
+        return None
 
     @staticmethod
     def _flatten(enabled: List[EnabledEntry]) -> List[Choice]:
@@ -33,6 +39,8 @@ class FirstAvailable(Scheduler):
     def choose(self, enabled):
         flat = self._flatten(enabled)
         return flat[0] if flat else None
+
+    peek = choose   # nothing to advance
 
 
 class RandomChoice(Scheduler):
@@ -50,11 +58,14 @@ class RoundRobin(Scheduler):
     def __init__(self) -> None:
         self._cursor = 0
 
-    def choose(self, enabled):
+    def peek(self, enabled):
         if not enabled:
             return None
-        idx = self._cursor % len(enabled)
-        self._cursor = (self._cursor + 1) % max(len(enabled), 1)
-        t, bindings = enabled[idx]
-        consumed, _ = bindings[0]
-        return (t, consumed)
+        t, bindings = enabled[self._cursor % len(enabled)]
+        return (t, bindings[0][0])
+
+    def choose(self, enabled):
+        choice = self.peek(enabled)
+        if choice is not None:
+            self._cursor = (self._cursor + 1) % len(enabled)
+        return choice

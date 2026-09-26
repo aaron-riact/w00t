@@ -519,3 +519,52 @@ def test_an_active_goal_table_wins_over_the_workflows_preference():
 
     session = asyncio.run(run())
     assert len(session.engine.net.places["output"].tokens) == 4
+
+
+# --------------------------------------------------------------------------- #
+# next: what the pump's next step fires, and which mechanism decided it       #
+# --------------------------------------------------------------------------- #
+
+def _fires_next(session):
+    """Run one pump step; the transition it fired."""
+    from petri.runtime import _step_once
+    before = len(session.engine.events)
+    _step_once(session)
+    fired = [e for e in list(session.engine.events)[before:] if e.type == "transition_fired"]
+    return fired[0].payload["transition_id"] if fired else None
+
+
+def test_next_is_the_throughput_plans_move_and_the_pump_fires_it():
+    from petri.runtime import Session, SessionConfig
+    from petri.scenarios import list_scenarios
+
+    session = Session(SessionConfig(list_scenarios(), "flip_cell"),
+                      workflow="flip_cell_interlocks")
+    nxt = session.snapshot()["next"]
+    assert nxt["by"] == "throughput"
+    assert nxt["why"].startswith("the throughput plan's best move")
+    assert nxt["transition"] in nxt["among"]
+    assert _fires_next(session) == nxt["transition"]
+
+
+def test_without_a_preference_next_is_the_schedulers_turn():
+    """torquestation_goals with its goal table on: the goal table decides
+    what is enabled, round robin picks — and next says both."""
+    session = _torquestation_session()
+    session.goal_override = False
+    session.engine.set_goal_override(False)
+    async def step():      # its device commands dispatch on the event loop
+        return session.next_move(), _fires_next(session)
+
+    nxt, fired = asyncio.run(step())
+    assert nxt["by"] == "round_robin"
+    assert "round robin's pick" in nxt["why"] and "the goal table (goal" in nxt["why"]
+    assert fired == nxt["transition"]
+
+
+def test_a_random_scheduler_can_only_name_the_candidates():
+    session = _torquestation_session()
+    session.set_scheduler("random")
+    nxt = session.next_move()
+    assert nxt["transition"] is None and nxt["among"]
+    assert nxt["why"].startswith("random choice: any of")
