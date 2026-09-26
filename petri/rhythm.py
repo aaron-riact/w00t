@@ -58,61 +58,74 @@ _NO_PLAN = object()     # the plan has nothing to say from here
 BATCH_HORIZON = 50
 
 
+# Gains and biases are floats: exact fractions cost 90% of the time on a
+# cell of 9000 states, and with every step one tick long the values are
+# small rationals whose float error sits far below this.
+EPS = 1e-9
+
+
 def _howard(steps: Dict[TimedKey, List[Step]]) -> Tuple[
-        Dict[TimedKey, Fraction], Dict[TimedKey, Fraction], Dict[TimedKey, int]]:
+        Dict[TimedKey, float], Dict[TimedKey, float], Dict[TimedKey, int]]:
     """Howard's policy iteration for the maximum mean cycle, every step one
-    tick long and worth the parts it delivers. Exact: gains are fractions.
+    tick long and worth the parts it delivers.
 
     Returns per state its gain, its bias, and the index of a best step.
     Improves the gain first, then — among steps of equal gain — the bias,
-    and changes a state's step only when strictly better, so it ends."""
-    policy = {v: max(range(len(s)), key=lambda i: s[i][2]) for v, s in steps.items()}
+    and changes a state's step only when better by more than EPS, so it ends.
+    Runs on state numbers: hashing a whole state per lookup was most of it."""
+    keys = list(steps)
+    number = {k: n for n, k in enumerate(keys)}
+    out = [[(number[k2], r) for _, k2, r in steps[k]] for k in keys]
+    policy = [max(range(len(s)), key=lambda i: s[i][1]) for s in out]
     while True:
-        gain, bias = _evaluate(steps, policy)
+        gain, bias = _evaluate(out, policy)
         changed = False
-        for v, s in steps.items():
-            best = max(range(len(s)), key=lambda i: gain[s[i][1]])
-            if gain[s[best][1]] > gain[v]:
+        for v, s in enumerate(out):
+            best = max(range(len(s)), key=lambda i: gain[s[i][0]])
+            if gain[s[best][0]] > gain[v] + EPS:
                 policy[v], changed = best, True
         if changed:
             continue
-        for v, s in steps.items():
-            value = lambda i: s[i][2] - gain[v] + bias[s[i][1]]
-            best = max((i for i in range(len(s)) if gain[s[i][1]] == gain[v]), key=value)
-            if value(best) > bias[v]:
+        for v, s in enumerate(out):
+            g = gain[v]
+            value = lambda i: s[i][1] - g + bias[s[i][0]]
+            best = max((i for i in range(len(s)) if abs(gain[s[i][0]] - g) <= EPS), key=value)
+            if value(best) > bias[v] + EPS:
                 policy[v], changed = best, True
         if not changed:
-            return gain, bias, policy
+            return ({k: gain[n] for n, k in enumerate(keys)},
+                    {k: bias[n] for n, k in enumerate(keys)},
+                    {k: policy[n] for n, k in enumerate(keys)})
 
 
-def _evaluate(steps: Dict[TimedKey, List[Step]], policy: Dict[TimedKey, int]) -> Tuple[
-        Dict[TimedKey, Fraction], Dict[TimedKey, Fraction]]:
+def _evaluate(out: List[List[Tuple[int, int]]], policy: List[int]) -> Tuple[List[float], List[float]]:
     """Gain and bias of a policy: each state follows its one chosen step, so
     the policy graph is a set of cycles with trees running into them."""
-    succ = {v: steps[v][policy[v]] for v in steps}
-    gain: Dict[TimedKey, Fraction] = {}
-    bias: Dict[TimedKey, Fraction] = {}
-    state: Dict[TimedKey, int] = {}          # 1 = on the current walk, 2 = done
-    for root in steps:
+    n = len(out)
+    succ = [out[v][policy[v]] for v in range(n)]
+    gain, bias = [0.0] * n, [0.0] * n
+    state = [0] * n                          # 1 = on the current walk, 2 = done
+    for root in range(n):
         walk = []
         v = root
-        while v not in state:
+        while not state[v]:
             state[v] = 1
             walk.append(v)
-            v = succ[v][1]
+            v = succ[v][0]
         if state[v] == 1:                    # closed a new cycle at v
-            loop = walk[walk.index(v):]
-            g = Fraction(sum(succ[u][2] for u in loop), len(loop))
-            gain[v], bias[v] = g, Fraction(0)
+            at = walk.index(v)
+            loop = walk[at:]
+            g = sum(succ[u][1] for u in loop) / len(loop)
+            gain[v], bias[v] = g, 0.0
             for u in reversed(loop[1:]):
-                w = succ[u][1]
-                gain[u], bias[u] = g, succ[u][2] - g + bias[w]
+                w = succ[u][0]
+                gain[u], bias[u] = g, succ[u][1] - g + bias[w]
             for u in loop:
                 state[u] = 2
-            walk = walk[:walk.index(v)]
+            walk = walk[:at]
         for u in reversed(walk):             # trees run into what is known
-            w = succ[u][1]
-            gain[u], bias[u] = gain[w], succ[u][2] - gain[w] + bias[w]
+            w = succ[u][0]
+            gain[u], bias[u] = gain[w], succ[u][1] - gain[w] + bias[w]
             state[u] = 2
     return gain, bias
 
@@ -153,7 +166,9 @@ class Rhythm:
         # gain: parts per tick sustainable from each state; bias: how much
         # sooner than a steady rhythm it gets there; policy: a best step.
         self.gain, self.bias, self.policy = _howard(self.steps)
-        self.best = self.gain[self.start]
+        # The best rate, exact: the parts the steady cycle delivers over its ticks.
+        _, loop, _ = self._walk()
+        self.best = Fraction(sum(d for _, _, d in loop), len(loop))
         # For batches: which moves take a part from the supply, the steps that
         # do and do not, reversed for the search, and the tables built so far.
         self._takes_supply = {tid for tid, t in self._net.transitions.items()
@@ -261,7 +276,7 @@ class Rhythm:
         """The steps from `key` that keep the best steady rhythm."""
         g, b = self.gain[key], self.bias[key]
         return {a for a, k2, r in self.steps[key]
-                if self.gain[k2] == g and r - g + self.bias[k2] == b}
+                if abs(self.gain[k2] - g) <= EPS and abs(r - g + self.bias[k2] - b) <= EPS}
 
     def _plan_step(self, key: TimedKey, left: int):
         """The one step the plan takes from `key` with `left` parts still in

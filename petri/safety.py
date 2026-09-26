@@ -100,7 +100,7 @@ class SafeSet:
                  durations: Optional[Mapping[str, int]] = None,
                  deliver: Optional[Sequence[str]] = None,
                  never_fire: Optional[Mapping[str, str]] = None,
-                 max_states: int = 5_000) -> None:
+                 max_states: int = 50_000) -> None:
         if prefer is not None and prefer not in PREFERENCES:
             raise ValueError(f"unknown preference {prefer!r} (known: {sorted(PREFERENCES)})")
         self.prefer = prefer
@@ -258,7 +258,8 @@ class SafeSet:
             if k in moves:
                 continue
             if len(moves) >= self._max_states:
-                raise ValueError(_unbounded(example, self._max_states))
+                raise ValueError(_unbounded(example, self._max_states,
+                                            skip={self.source, *self.sinks}))
             moves[k] = set()
             for tid, after, delivered in self._successors(example[k]):
                 k2 = self.key(after)
@@ -473,13 +474,15 @@ def _transition_ticks(net: PetriNet, durations: Mapping[str, int]) -> Dict[str, 
     return ticks
 
 
-def _unbounded(examples: Mapping[Key, Marking], limit: int) -> str:
+def _unbounded(examples: Mapping[Key, Marking], limit: int, skip: Set[str]) -> str:
     """Why a search passed its limit, naming the place most likely to blame:
-    with endless supply, a place with no capacity can fill without end."""
+    with endless supply, a place with no capacity can fill without end. The
+    source and the sinks are not part of the state, so never to blame."""
     fullest: Dict[str, int] = {}
     for marking in examples.values():
         for pid, toks in marking.items():
-            fullest[pid] = max(fullest.get(pid, 0), len(toks))
+            if pid not in skip:
+                fullest[pid] = max(fullest.get(pid, 0), len(toks))
     pid = max(fullest, key=fullest.get)
     return (f"the state space passed {limit} states — with endless supply, a place "
             f"with no capacity can fill without end: {pid!r} reached "
