@@ -23,7 +23,7 @@ description: |
 places:
   source:        {label: "raw tray",        x:   80, y: 220}
   output:        {label: "finished tray",   x:   80, y:  60}
-  held:          {label: "in gripper",      x:  320, y: 140}
+  in_gripper:    {label: "in gripper",      x:  320, y: 140}
   gripper_free:  {label: "gripper free",    x:  320, y: 380, resource_pool: gripper}
   arm_out:       {label: "arm outside",     x:  520, y: 380, resource_pool: robot}
   arm_in:        {label: "arm in CNC",      x:  760, y: 380}
@@ -50,7 +50,7 @@ transitions:
       - {place: gripper_free, bind: gripper}
       - {place: arm_out,      bind: arm}
     produce:
-      - {place: held,    pack: [gripper, part]}
+      - {place: in_gripper,    pack: [gripper, part]}
       - {place: arm_out, ref: arm, is_return: true}
 
   put:
@@ -60,7 +60,7 @@ transitions:
     phases: [{name: put, duration: 2}]
     condition: "$part.state=done"
     consume:
-      - {place: held,    bind: h, unpack: [gripper, part]}
+      - {place: in_gripper,    bind: h, unpack: [gripper, part]}
       - {place: arm_out, bind: arm}
     produce:
       - {place: output,       ref: part}
@@ -130,7 +130,7 @@ transitions:
     y: 60
     phases: [{name: place, duration: 1}]
     consume:
-      - {place: held,       bind: h, unpack: [gripper, part]}
+      - {place: in_gripper,       bind: h, unpack: [gripper, part]}
       - {place: arm_in,     bind: arm}
       - {place: chuck_open, bind: chuck}   # a clamped chuck takes nothing
     produce:
@@ -150,7 +150,7 @@ transitions:
       - {place: arm_in,       bind: arm}
       - {place: chuck_open,   bind: chuck}  # a clamped part does not come out
     produce:
-      - {place: held,       pack: [gripper, part]}
+      - {place: in_gripper,       pack: [gripper, part]}
       - {place: arm_in,     ref: arm, is_return: true}
       - {place: chuck_open, ref: chuck, is_return: true}
 
@@ -161,10 +161,10 @@ transitions:
     phases: [{name: reorient, duration: 2}]
     condition: "$part.state=op1"
     consume:
-      - {place: held,   bind: h, unpack: [gripper, part]}
+      - {place: in_gripper,   bind: h, unpack: [gripper, part]}
       - {place: arm_in, bind: arm}
     produce:
-      - {place: held,   pack: {gripper: gripper, part: {ref: part, state: {op1: flipped}}}}
+      - {place: in_gripper,   pack: {gripper: gripper, part: {ref: part, state: {op1: flipped}}}}
       - {place: arm_in, ref: arm, is_return: true}
 
   # --- the machine cuts: behind a closed door, on a clamped part --
